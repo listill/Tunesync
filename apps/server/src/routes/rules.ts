@@ -29,6 +29,7 @@ import {
 import {
   platformAccounts,
   playlistSnapshots,
+  pruneOrphanedTrackCatalogCache,
   syncRules,
   syncRuns,
   syncTrackMappings,
@@ -590,6 +591,7 @@ export function registerRuleRoutes(
 
     let deletedMappings = 0;
     let deletedSnapshots = 0;
+    let prunedCacheTracks = 0;
 
     if (parsed.data.mode === 'unmatched') {
       const res = ctx.db
@@ -602,6 +604,7 @@ export function registerRuleRoutes(
         )
         .run();
       deletedMappings = res.changes;
+      prunedCacheTracks = pruneOrphanedTrackCatalogCache(ctx);
     } else if (parsed.data.mode === 'snapshots') {
       const res = ctx.db.delete(playlistSnapshots).where(eq(playlistSnapshots.ruleId, id)).run();
       deletedSnapshots = res.changes;
@@ -612,15 +615,18 @@ export function registerRuleRoutes(
       deletedMappings = mRes.changes;
       deletedSnapshots = sRes.changes;
       syncService.clearLiveRuleCounts(id);
+      prunedCacheTracks = pruneOrphanedTrackCatalogCache(ctx);
     }
 
-    return { mode: parsed.data.mode, deletedMappings, deletedSnapshots };
+    return { mode: parsed.data.mode, deletedMappings, deletedSnapshots, prunedCacheTracks };
   });
 
   app.delete('/api/rules/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     scheduler.unscheduleRule(id);
+    syncService.clearLiveRuleCounts(id);
     ctx.db.delete(syncRules).where(eq(syncRules.id, id)).run();
+    pruneOrphanedTrackCatalogCache(ctx);
     return reply.code(204).send();
   });
 

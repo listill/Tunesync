@@ -35,7 +35,13 @@ function toSanitizeSummary(
     strippedCount: res.strippedCount,
   };
 }
-import { decryptJson, encryptJson, platformAccounts, type DbContext } from '../db/index.js';
+import {
+  decryptJson,
+  encryptJson,
+  platformAccounts,
+  pruneOrphanedTrackCatalogCache,
+  type DbContext,
+} from '../db/index.js';
 import {
   AdapterRegistry,
   BilibiliAdapter,
@@ -2044,6 +2050,7 @@ export function registerAccountRoutes(
   app.delete('/api/accounts/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     ctx.db.delete(platformAccounts).where(eq(platformAccounts.id, id)).run();
+    pruneOrphanedTrackCatalogCache(ctx);
     return reply.code(204).send();
   });
 }

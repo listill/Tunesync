@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type {
   AiSettings,
   CanonicalTrack,
+  InsightsOverviewDto,
   Platform,
   PlaylistSummary,
   ReviewAiTriageResultDto,
@@ -34,6 +35,7 @@ import {
 import { classifyReviewBucket } from './core/review-triage.js';
 import { encryptJson } from './db/crypto.js';
 import {
+  libraryTrackAnnotations,
   platformAccounts,
   reviewQueue,
   syncRules,
@@ -841,5 +843,173 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
     });
     const afterList = afterListRes.json() as ReviewListResponseDto;
     expect(afterList.counts).toEqual({ actionable: 0, unmatched: 0, resolved: 5 });
+  });
+
+  it('prunes orphaned track_catalog_cache on DELETE /api/rules/:id so Insights stays clean while preserving shared cache and annotations', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-prune-cache-'));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    const { app, ctx } = await buildServer({ dataDir: tmpDir });
+    cleanups.push(async () => {
+      await app.close();
+      ctx.sqlite.close();
+    });
+
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-1',
+        platform: 'qqmusic',
+        displayName: 'QQ',
+        credentialsEncrypted: encryptJson({ cookie: 'x' } as PlatformCredentials, tmpDir),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-2',
+        platform: 'netease',
+        displayName: 'NE',
+        credentialsEncrypted: encryptJson({ cookie: 'y' } as PlatformCredentials, tmpDir),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+
+    ctx.db
+      .insert(syncRules)
+      .values({
+        id: 'rule-keep',
+        name: 'Keep Rule',
+        sourceAccountId: 'acc-1',
+        sourcePlaylistId: 'pl-1',
+        targetAccountId: 'acc-2',
+        targetPlaylistId: 'pl-2',
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: 'KEEP_ORIGINAL',
+        pollIntervalMinutes: 60,
+        enabled: true,
+        createdAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(syncRules)
+      .values({
+        id: 'rule-del',
+        name: 'Delete Rule',
+        sourceAccountId: 'acc-1',
+        sourcePlaylistId: 'pl-3',
+        targetAccountId: 'acc-2',
+        targetPlaylistId: 'pl-4',
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: 'KEEP_ORIGINAL',
+        pollIntervalMinutes: 60,
+        enabled: true,
+        createdAt: now,
+      })
+      .run();
+
+    const insertCache = (key: string, platform: Platform, trackId: string, title: string) => {
+      ctx.db
+        .insert(trackCatalogCache)
+        .values({
+          cacheKey: key,
+          platform,
+          trackId,
+          title,
+          artistsJson: JSON.stringify(['周杰伦']),
+          versionType: 'STUDIO',
+          versionConfidence: 0.9,
+          classifierSource: 'RULE',
+          updatedAt: now,
+        })
+        .run();
+    };
+    insertCache('qqmusic:shared', 'qqmusic', 'shared', '晴天');
+    insertCache('netease:shared', 'netease', 'shared', '晴天');
+    insertCache('qqmusic:only-del', 'qqmusic', 'only-del', '稻香');
+    insertCache('netease:only-del', 'netease', 'only-del', '稻香');
+
+    ctx.db
+      .insert(libraryTrackAnnotations)
+      .values({
+        cacheKey: 'qqmusic:only-del',
+        tagsJson: JSON.stringify(['收藏']),
+        starred: true,
+        archived: false,
+        updatedAt: now,
+      })
+      .run();
+
+    ctx.db
+      .insert(syncTrackMappings)
+      .values({
+        id: 'm-keep',
+        ruleId: 'rule-keep',
+        direction: 'FORWARD',
+        sourceTrackKey: 'qqmusic:shared',
+        targetTrackKey: 'netease:shared',
+        status: 'SYNCED',
+        matchScore: 0.95,
+        lastSyncedAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(syncTrackMappings)
+      .values({
+        id: 'm-del-shared',
+        ruleId: 'rule-del',
+        direction: 'FORWARD',
+        sourceTrackKey: 'qqmusic:shared',
+        targetTrackKey: 'netease:shared',
+        status: 'SYNCED',
+        matchScore: 0.95,
+        lastSyncedAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(syncTrackMappings)
+      .values({
+        id: 'm-del-only',
+        ruleId: 'rule-del',
+        direction: 'FORWARD',
+        sourceTrackKey: 'qqmusic:only-del',
+        targetTrackKey: 'netease:only-del',
+        status: 'SYNCED',
+        matchScore: 0.95,
+        lastSyncedAt: now,
+      })
+      .run();
+
+    // Before delete: 4 cached tracks in Insights
+    const beforeInsights = (
+      await app.inject({ method: 'GET', url: '/api/insights/overview?range=all' })
+    ).json() as InsightsOverviewDto;
+    expect(beforeInsights.summary.totalCachedTracks).toBe(4);
+
+    // Delete rule-del -> should prune only-del cache rows, keep shared cache rows and annotations
+    const delRes = await app.inject({ method: 'DELETE', url: '/api/rules/rule-del' });
+    expect(delRes.statusCode).toBe(204);
+
+    const afterInsights = (
+      await app.inject({ method: 'GET', url: '/api/insights/overview?range=all' })
+    ).json() as InsightsOverviewDto;
+    expect(afterInsights.summary.totalCachedTracks).toBe(2);
+
+    const remainingKeys = ctx.db
+      .select()
+      .from(trackCatalogCache)
+      .all()
+      .map((r) => r.cacheKey)
+      .sort();
+    expect(remainingKeys).toEqual(['netease:shared', 'qqmusic:shared']);
+
+    // User annotation is preserved
+    const annotations = ctx.db.select().from(libraryTrackAnnotations).all();
+    expect(annotations).toHaveLength(1);
+    expect(annotations[0]?.starred).toBe(true);
   });
 });

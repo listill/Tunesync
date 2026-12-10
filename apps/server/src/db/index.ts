@@ -322,5 +322,29 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   return { db, sqlite, dataDir };
 }
 
+/**
+ * Deletes `track_catalog_cache` entries that are no longer referenced by any active
+ * `sync_track_mappings` row or open `dead_track_findings` row. Preserves `library_track_annotations`
+ * and `lyrics_cache` so user stars/tags and lyrics remain intact if a rule is recreated later.
+ */
+export function pruneOrphanedTrackCatalogCache(ctx: DbContext): number {
+  const result = ctx.sqlite
+    .prepare(
+      `DELETE FROM track_catalog_cache
+       WHERE NOT EXISTS (
+         SELECT 1 FROM sync_track_mappings m
+         WHERE m.source_track_key = track_catalog_cache.cache_key
+            OR m.target_track_key = track_catalog_cache.cache_key
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM dead_track_findings d
+         WHERE d.status = 'OPEN'
+           AND (d.platform || ':' || d.track_id) = track_catalog_cache.cache_key
+       )`,
+    )
+    .run();
+  return result.changes;
+}
+
 export * from './schema.js';
 export * from './crypto.js';
