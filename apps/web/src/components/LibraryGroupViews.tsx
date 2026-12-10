@@ -32,7 +32,7 @@ function GroupCover({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="size-full object-cover"
+          className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.05]"
         />
       ) : roundedFull ? (
         <User className="size-5 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
@@ -96,13 +96,13 @@ export function LibraryArtistsGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 animate-ts-page">
       {items.map((item) => (
         <button
           key={item.artist}
           type="button"
           onClick={() => onSelectArtist(item.artist)}
-          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:shadow-sm p-3.5 flex flex-col gap-2.5 transition-all cursor-pointer"
+          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 p-3.5 flex flex-col gap-2.5 transition-[border-color,box-shadow,transform] duration-200 ease-out cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
             <GroupCover src={item.coverUrl} alt={item.artist} roundedFull />
@@ -199,13 +199,13 @@ export function LibraryAlbumsGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 animate-ts-page">
       {items.map((item) => (
         <button
           key={item.album}
           type="button"
           onClick={() => onSelectAlbum(item.album)}
-          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:shadow-sm p-3.5 flex flex-col gap-2.5 transition-all cursor-pointer"
+          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 p-3.5 flex flex-col gap-2.5 transition-[border-color,box-shadow,transform] duration-200 ease-out cursor-pointer"
         >
           <div className="flex items-start gap-3 min-w-0">
             <GroupCover src={item.coverUrl} alt={item.album} />

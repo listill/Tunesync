@@ -64,6 +64,7 @@ import {
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
+  AudioEqualizer,
   Button,
   Card,
   EmptyState,
@@ -1569,19 +1570,21 @@ export function LibraryPage({
       />
 
       {section === 'audit' ? (
-        <LibraryAuditPanel
-          accounts={accounts}
-          rules={rules}
-          filtersMeta={filtersMeta}
-          activePreviewKey={playerTrack?.cacheKey ?? null}
-          previewLoadingKey={previewLoadingKey}
-          isPlaying={isPlaying}
-          onPlayPreview={(tr) => void handlePreviewTrack(tr)}
-          onNotify={onNotify}
-          onLibraryChanged={handleRefreshAll}
-        />
+        <div key="library-audit" className="animate-ts-page">
+          <LibraryAuditPanel
+            accounts={accounts}
+            rules={rules}
+            filtersMeta={filtersMeta}
+            activePreviewKey={playerTrack?.cacheKey ?? null}
+            previewLoadingKey={previewLoadingKey}
+            isPlaying={isPlaying}
+            onPlayPreview={(tr) => void handlePreviewTrack(tr)}
+            onNotify={onNotify}
+            onLibraryChanged={handleRefreshAll}
+          />
+        </div>
       ) : (
-        <>
+        <div key="library-browse" className="space-y-5 animate-ts-page">
       {/* Filter Toolbar */}
       <Card padded className="space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1848,7 +1851,7 @@ export function LibraryPage({
 
         {/* Collapsible Advanced Filter Drawer */}
         {showAdvancedFilters && (
-          <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-3">
+          <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 space-y-3 animate-ts-panel">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               <Select
                 size="sm"
@@ -2008,7 +2011,7 @@ export function LibraryPage({
 
       {/* Batch Organization Workbench Bar */}
       {dimension === 'tracks' && selectedKeys.size > 0 && (
-        <div className="sticky top-2 z-20 rounded-xl border border-blue-300/90 dark:border-blue-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
+        <div className="sticky top-2 z-20 rounded-xl border border-blue-300/90 dark:border-blue-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap animate-ts-panel">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -2165,7 +2168,10 @@ export function LibraryPage({
           }
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+        <div
+          key={`grid-${page}`}
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 animate-ts-page"
+        >
           {tracks.map((track, trackIdx) => {
             const isCurrentPlayer = playerTrack?.cacheKey === track.cacheKey;
             const isTrackPlaying = isCurrentPlayer && isPlaying;
@@ -2183,11 +2189,11 @@ export function LibraryPage({
               <div
                 key={track.cacheKey}
                 className={cn(
-                  'group bg-white dark:bg-zinc-900 border rounded-xl shadow-xs overflow-hidden flex flex-col transition-all',
+                  'group bg-white dark:bg-zinc-900 border rounded-xl shadow-xs overflow-hidden flex flex-col transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md',
                   isSelected
                     ? 'border-blue-500 ring-1 ring-blue-500/30'
                     : isCurrentPlayer
-                      ? 'border-blue-400 dark:border-blue-500 ring-1 ring-blue-500/20'
+                      ? 'border-blue-400 dark:border-blue-500 ring-1 ring-blue-500/25 shadow-sm'
                       : 'border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
                 )}
               >
@@ -2196,7 +2202,7 @@ export function LibraryPage({
                   <CoverArt
                     src={track.coverUrl}
                     alt={track.title}
-                    className="size-full transition-transform duration-300 group-hover:scale-[1.02]"
+                    className="size-full transition-transform duration-300 ease-out group-hover:scale-[1.03]"
                     iconClassName="size-10"
                   />
 
@@ -2255,7 +2261,7 @@ export function LibraryPage({
                         }
                         title={track.starred ? t('library.unstarAction') : t('library.starAction')}
                         className={cn(
-                          'size-5 rounded-md flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer',
+                          'size-5 rounded-md flex items-center justify-center backdrop-blur-xs transition-[opacity,background-color,color,transform] duration-150 active:scale-90 cursor-pointer',
                           track.starred
                             ? 'bg-amber-500/90 text-white opacity-100'
                             : 'bg-slate-950/55 text-white/85 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-amber-500',
@@ -2300,18 +2306,24 @@ export function LibraryPage({
                         : t('library.preview30s')
                     }
                     className={cn(
-                      'absolute bottom-2 right-2 size-8 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer',
+                      'absolute bottom-2 right-2 size-8 rounded-full flex items-center justify-center shadow-lg transition-[opacity,transform,background-color] duration-200 ease-out active:scale-90 cursor-pointer',
                       isTrackPlaying
-                        ? 'bg-blue-600 text-white opacity-100 scale-100'
-                        : 'bg-blue-600/95 hover:bg-blue-700 text-white opacity-95 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100',
+                        ? 'bg-blue-600 text-white opacity-100 translate-y-0 scale-100'
+                        : 'bg-blue-600/95 hover:bg-blue-700 text-white opacity-95 sm:opacity-0 sm:translate-y-1.5 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 sm:focus-visible:opacity-100 sm:focus-visible:translate-y-0',
                     )}
                   >
+                    {isTrackPlaying && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full bg-blue-500/60 animate-ts-playing-ring"
+                      />
+                    )}
                     {isPreviewLoading ? (
-                      <Loader2 className="size-3.5 animate-spin" />
+                      <Loader2 className="relative size-3.5 animate-spin" />
                     ) : isTrackPlaying ? (
-                      <Pause className="size-3.5" />
+                      <Pause className="relative size-3.5" />
                     ) : (
-                      <Play className="size-3.5 translate-x-[1px]" />
+                      <Play className="relative size-3.5 translate-x-[1px]" />
                     )}
                   </button>
                 </div>
@@ -2320,12 +2332,25 @@ export function LibraryPage({
                 <div className="p-3 flex-1 flex flex-col gap-2 min-w-0">
                   {/* Row 1: Title + Single-line Artist · Album */}
                   <div className="min-w-0 space-y-0.5">
-                    <h3
-                      title={track.isrc ? `${track.title} (ISRC: ${track.isrc})` : track.title}
-                      className="text-[13px] font-semibold text-slate-900 dark:text-zinc-100 truncate leading-snug"
-                    >
-                      {track.title}
-                    </h3>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isCurrentPlayer && (
+                        <AudioEqualizer
+                          playing={isPlaying}
+                          className="text-blue-600 dark:text-blue-400"
+                        />
+                      )}
+                      <h3
+                        title={track.isrc ? `${track.title} (ISRC: ${track.isrc})` : track.title}
+                        className={cn(
+                          'text-[13px] font-semibold truncate leading-snug',
+                          isCurrentPlayer
+                            ? 'text-blue-700 dark:text-blue-300'
+                            : 'text-slate-900 dark:text-zinc-100',
+                        )}
+                      >
+                        {track.title}
+                      </h3>
+                    </div>
                     <p
                       title={subtitle}
                       className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate"
@@ -2434,7 +2459,7 @@ export function LibraryPage({
         </div>
       ) : (
         /* List View: Aligned tabular layout with clear column headers */
-        <Card divided>
+        <Card key={`list-${page}`} divided className="animate-ts-page">
           {/* Desktop Column Header */}
           <div className="hidden md:flex items-center gap-3 px-4 py-2.5 bg-slate-50/80 dark:bg-zinc-950/50 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-zinc-400 select-none">
             <button
@@ -2511,7 +2536,7 @@ export function LibraryPage({
                       />
                       <span
                         className={cn(
-                          'absolute inset-0 bg-slate-950/45 text-white flex items-center justify-center transition-opacity',
+                          'absolute inset-0 bg-slate-950/50 text-white flex items-center justify-center transition-opacity duration-150',
                           isTrackPlaying || isPreviewLoading
                             ? 'opacity-100'
                             : 'opacity-0 group-hover/thumb:opacity-100',
@@ -2520,7 +2545,10 @@ export function LibraryPage({
                         {isPreviewLoading ? (
                           <Loader2 className="size-3.5 animate-spin" />
                         ) : isTrackPlaying ? (
-                          <Pause className="size-3.5" />
+                          <>
+                            <AudioEqualizer playing className="group-hover/thumb:hidden" />
+                            <Pause className="size-3.5 hidden group-hover/thumb:block" />
+                          </>
                         ) : (
                           <Play className="size-3.5 translate-x-[1px]" />
                         )}
@@ -2704,7 +2732,7 @@ export function LibraryPage({
 
                 {/* Inline Expandable Mini-Section: Alternate Versions */}
                 {isVersionsExpanded && otherVersions.length > 0 && (
-                  <div className="bg-slate-50/80 dark:bg-zinc-950/60 border-t border-slate-100 dark:border-zinc-800/80 px-4 py-2.5 md:pl-16 space-y-2">
+                  <div className="bg-slate-50/80 dark:bg-zinc-950/60 border-t border-slate-100 dark:border-zinc-800/80 px-4 py-2.5 md:pl-16 space-y-2 animate-ts-panel">
                     <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">
                       <Layers className="size-3 text-blue-600 dark:text-blue-400" />
                       {t('library.alternateVersionsHeading', { count: otherVersions.length })}
@@ -2895,22 +2923,39 @@ export function LibraryPage({
           </div>
         </div>
       )}
-        </>
+        </div>
       )}
 
       {/* Sticky Bottom 30s Audio Preview Mini-Player */}
       {playerTrack && (
         <div className="fixed bottom-4 left-4 right-4 lg:left-[268px] z-40 pointer-events-none flex justify-center">
-          <div className="pointer-events-auto w-full max-w-4xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200 dark:border-zinc-700 rounded-2xl shadow-xl px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-            <div className="flex items-center gap-3 min-w-0 sm:w-64 shrink-0">
-              <CoverArt
-                src={playerTrack.coverUrl}
-                alt={playerTrack.title}
-                className="size-11 rounded-lg"
-                iconClassName="size-5"
-              />
+          <div className="pointer-events-auto w-full max-w-4xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200 dark:border-zinc-700 rounded-2xl shadow-xl px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4 animate-ts-player">
+            <div
+              key={playerTrack.cacheKey}
+              className="flex items-center gap-3 min-w-0 sm:w-64 shrink-0 animate-ts-page"
+            >
+              <div className="relative shrink-0">
+                <CoverArt
+                  src={playerTrack.coverUrl}
+                  alt={playerTrack.title}
+                  className={cn(
+                    'size-11 rounded-lg transition-transform duration-300',
+                    isPlaying && 'ring-2 ring-blue-500/35',
+                  )}
+                  iconClassName="size-5"
+                />
+              </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
+                  <AudioEqualizer
+                    playing={isPlaying}
+                    className={cn(
+                      'transition-colors duration-200',
+                      isPlaying
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-300 dark:text-zinc-600',
+                    )}
+                  />
                   <span className="text-xs font-semibold text-slate-900 dark:text-zinc-100 truncate">
                     {playerTrack.title}
                   </span>
@@ -2928,20 +2973,28 @@ export function LibraryPage({
 
             {/* Play/Pause + Interactive Progress Bar */}
             <div className="flex items-center gap-3 flex-1 min-w-0">
-              <Button
-                variant="primary"
-                size="sm"
-                iconOnly
-                onClick={togglePlayerPlayPause}
-                aria-label={isPlaying ? t('library.pause') : t('library.play')}
-                className="rounded-full"
-              >
-                {isPlaying ? (
-                  <Pause className="size-4" />
-                ) : (
-                  <Play className="size-4 translate-x-[1px]" />
+              <div className="relative shrink-0">
+                {isPlaying && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-full bg-blue-500/45 animate-ts-playing-ring"
+                  />
                 )}
-              </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconOnly
+                  onClick={togglePlayerPlayPause}
+                  aria-label={isPlaying ? t('library.pause') : t('library.play')}
+                  className="relative rounded-full"
+                >
+                  {isPlaying ? (
+                    <Pause className="size-4" />
+                  ) : (
+                    <Play className="size-4 translate-x-[1px]" />
+                  )}
+                </Button>
+              </div>
 
               <div className="flex items-center gap-2.5 flex-1 min-w-0">
                 <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums w-9 text-right shrink-0">

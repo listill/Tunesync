@@ -186,6 +186,182 @@
   animation: lockscreen-shake 0.36s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
+/* ==========================================================================
+   Subtle UI Motion Primitives (GPU-composited transform + opacity)
+   ========================================================================== */
+
+@keyframes ts-page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ts-panel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ts-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ts-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ts-drawer-in {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ts-popover-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ts-popover-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ts-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, -4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ts-player-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ts-eq-bar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ts-playing-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.animate-ts-page {
+  animation: ts-page-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-panel {
+  animation: ts-panel-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-backdrop {
+  animation: ts-backdrop-in 160ms ease-out both;
+}
+
+.animate-ts-modal {
+  animation: ts-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-drawer {
+  animation: ts-drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-popover-down {
+  transform-origin: top center;
+  animation: ts-popover-down 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-popover-up {
+  transform-origin: bottom center;
+  animation: ts-popover-up 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-toast {
+  animation: ts-toast-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-player {
+  animation: ts-player-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ts-eq-1 {
+  transform-origin: bottom center;
+  animation: ts-eq-bar 0.78s ease-in-out infinite;
+}
+
+.animate-ts-eq-2 {
+  transform-origin: bottom center;
+  animation: ts-eq-bar 0.62s ease-in-out 0.18s infinite;
+}
+
+.animate-ts-eq-3 {
+  transform-origin: bottom center;
+  animation: ts-eq-bar 0.86s ease-in-out 0.32s infinite;
+}
+
+.animate-ts-playing-ring {
+  animation: ts-playing-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-lockscreen-a,
   .animate-lockscreen-b,
@@ -193,7 +369,20 @@
   .animate-water-slow,
   .animate-water-mid,
   .animate-water-fast,
-  .animate-lockscreen-orbit {
-    animation: none;
+  .animate-lockscreen-orbit,
+  .animate-ts-page,
+  .animate-ts-panel,
+  .animate-ts-backdrop,
+  .animate-ts-modal,
+  .animate-ts-drawer,
+  .animate-ts-popover-down,
+  .animate-ts-popover-up,
+  .animate-ts-toast,
+  .animate-ts-player,
+  .animate-ts-eq-1,
+  .animate-ts-eq-2,
+  .animate-ts-eq-3,
+  .animate-ts-playing-ring {
+    animation: none !important;
   }
 }

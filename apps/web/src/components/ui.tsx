@@ -214,7 +214,7 @@ export function StatCard({ label, value, meta, icon, onClick, className }: StatC
         onClick={onClick}
         className={cn(
           baseClass,
-          'cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+          'cursor-pointer transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-slate-300 dark:hover:border-zinc-700 hover:shadow-sm active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
           className,
         )}
       >
@@ -287,6 +287,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={cn(
         'inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0',
+        'transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] disabled:active:scale-100',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
         'disabled:opacity-50 disabled:cursor-not-allowed',
         BUTTON_VARIANT_CLASSES[variant],
@@ -308,7 +309,7 @@ export function Button({
 export type ControlSize = 'sm' | 'md' | 'lg';
 
 const CONTROL_BASE =
-  'w-full bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus-visible:border-blue-500 dark:focus-visible:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 rounded-lg text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed';
+  'w-full bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus-visible:border-blue-500 dark:focus-visible:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 rounded-lg text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed transition-[border-color,box-shadow,background-color] duration-150';
 
 const CONTROL_SIZE_CLASSES: Record<ControlSize, string> = {
   sm: 'h-8 px-2.5 text-xs',
@@ -603,7 +604,7 @@ export function Select({
         </span>
         <ChevronDown
           className={cn(
-            'size-3.5 text-slate-400 dark:text-zinc-500 shrink-0',
+            'size-3.5 text-slate-400 dark:text-zinc-500 shrink-0 transition-transform duration-150 ease-out',
             open && 'rotate-180 text-slate-700 dark:text-zinc-200',
           )}
           aria-hidden="true"
@@ -625,7 +626,10 @@ export function Select({
               top: menuPos.openUpward ? undefined : `${menuPos.top}px`,
               bottom: menuPos.openUpward ? `${window.innerHeight - menuPos.top}px` : undefined,
             }}
-            className="z-[100] rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 shadow-lg p-1 max-h-64 overflow-y-auto"
+            className={cn(
+              'z-[100] rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 shadow-lg p-1 max-h-64 overflow-y-auto',
+              menuPos.openUpward ? 'animate-ts-popover-up' : 'animate-ts-popover-down',
+            )}
           >
             {parsedOptions.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-slate-400 dark:text-zinc-500 text-center">
@@ -645,7 +649,7 @@ export function Select({
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={() => !opt.disabled && commitValue(opt.value)}
                     className={cn(
-                      'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] text-left cursor-pointer',
+                      'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] text-left cursor-pointer transition-colors duration-100',
                       mono && 'font-mono text-xs',
                       opt.disabled && 'opacity-45 cursor-not-allowed',
                       highlighted &&
@@ -772,7 +776,7 @@ export function Switch({
     <span
       aria-hidden="true"
       className={cn(
-        'relative inline-flex shrink-0 items-center rounded-full transition-colors',
+        'relative inline-flex shrink-0 items-center rounded-full transition-colors duration-200 ease-out',
         trackSize,
         checked
           ? 'bg-blue-600 dark:bg-blue-500 group-hover:bg-blue-700 dark:group-hover:bg-blue-400'
@@ -781,7 +785,7 @@ export function Switch({
     >
       <span
         className={cn(
-          'inline-block rounded-full bg-white shadow-xs transition-transform',
+          'inline-block rounded-full bg-white shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.34,1.36,0.64,1)] group-active:scale-95',
           thumbSize,
           thumbTranslate,
         )}
@@ -938,7 +942,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-1 text-xs rounded-full whitespace-nowrap',
+              'px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98]',
               active
                 ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-medium shadow-xs'
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100',
@@ -1150,7 +1154,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px] animate-ts-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -1161,7 +1165,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         className={cn(
-          'w-full max-h-[85vh] bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl rounded-2xl flex flex-col overflow-hidden',
+          'w-full max-h-[85vh] bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shadow-2xl rounded-2xl flex flex-col overflow-hidden animate-ts-modal',
           MODAL_SIZE_CLASSES[size],
           className,
         )}
@@ -1196,5 +1200,43 @@ export function Modal({
         )}
       </div>
     </div>
+  );
+}
+
+/* ==========================================================================
+   Audio Equalizer Indicator (Live Playing Micro-Animation)
+   ========================================================================== */
+
+export function AudioEqualizer({
+  playing = true,
+  className,
+}: {
+  playing?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('inline-flex items-end gap-[2px] h-3 w-3 shrink-0', className)}
+    >
+      <span
+        className={cn(
+          'w-[2.5px] h-full rounded-full bg-current transition-transform duration-200',
+          playing ? 'animate-ts-eq-1' : 'scale-y-[0.35]',
+        )}
+      />
+      <span
+        className={cn(
+          'w-[2.5px] h-full rounded-full bg-current transition-transform duration-200',
+          playing ? 'animate-ts-eq-2' : 'scale-y-[0.55]',
+        )}
+      />
+      <span
+        className={cn(
+          'w-[2.5px] h-full rounded-full bg-current transition-transform duration-200',
+          playing ? 'animate-ts-eq-3' : 'scale-y-[0.4]',
+        )}
+      />
+    </span>
   );
 }

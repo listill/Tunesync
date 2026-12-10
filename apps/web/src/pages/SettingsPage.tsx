@@ -686,7 +686,7 @@ export function SettingsPage({
         </div>
       </div>
 
-      <div className="max-w-3xl space-y-6">
+      <div key={activeTab} className="max-w-3xl space-y-6 animate-ts-page">
         {/* Tab 1: Pluggable AI Engine & Open Metadata */}
         {activeTab === 'ai' && (
           <div className="space-y-6">
@@ -710,7 +710,7 @@ export function SettingsPage({
                       aria-pressed={active}
                       onClick={() => selectMode(opt.mode)}
                       className={cn(
-                        'p-4 rounded-xl border text-left flex flex-col gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                        'p-4 rounded-xl border text-left flex flex-col gap-2.5 transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                         active
                           ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30 ring-1 ring-blue-500/30'
                           : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50 hover:bg-slate-50 dark:hover:bg-zinc-800/50 hover:border-slate-300 dark:hover:border-zinc-700',
@@ -1074,7 +1074,7 @@ export function SettingsPage({
                         setNotif((prev) => ({ ...prev, provider: opt.provider }));
                       }}
                       className={cn(
-                        'p-4 rounded-xl border text-left flex flex-col gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                        'p-4 rounded-xl border text-left flex flex-col gap-2.5 transition-[border-color,background-color,box-shadow,transform] duration-150 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                         active
                           ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30 ring-1 ring-blue-500/30'
                           : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50 hover:bg-slate-50 dark:hover:bg-zinc-800/50 hover:border-slate-300 dark:hover:border-zinc-700',

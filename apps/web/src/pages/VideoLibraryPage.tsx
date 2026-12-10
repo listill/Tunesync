@@ -948,7 +948,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           </CardBody>
         </Card>
       ) : (
-        <div className="space-y-5">
+        <div
+          key={`${selectedAccountId}-${selectedPlaylistId}-${safePage}`}
+          className="space-y-5 animate-ts-page"
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {pagedItems.map((item) => {
             const { video, linkedTracks } = item;
@@ -960,7 +963,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
               <div
                 key={video.trackId}
                 className={cn(
-                  'rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden flex flex-col transition-colors',
+                  'rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden flex flex-col transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md',
                   isDead
                     ? 'border-rose-300/90 dark:border-rose-900/70'
                     : 'border-slate-200/90 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
@@ -991,8 +994,8 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                   )}
 
                   {/* Subtle hover play overlay */}
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors grid place-items-center">
-                    <span className="size-10 rounded-full bg-black/65 text-white grid place-items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors duration-200 grid place-items-center">
+                    <span className="size-10 rounded-full bg-black/65 text-white grid place-items-center opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 transition-[opacity,transform] duration-200 ease-out">
                       <Play className="size-4 fill-current ml-0.5" />
                     </span>
                   </div>

@@ -170,11 +170,12 @@ export function App() {
   const [syncingAll, setSyncingAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
-  const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
+  const [toast, setToast] = useState<{ id: number; msg: string; isError: boolean } | null>(null);
 
   const lastSseAtRef = useRef<number>(0);
   const lastLiveRefreshRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef<number>(0);
   const tRef = useRef(t);
   tRef.current = t;
   const isEnRef = useRef(isEn);
@@ -182,12 +183,13 @@ export function App() {
 
   const notify = useCallback((rawMsg: string, isError = false) => {
     const msg = localizeAlertMessage(rawMsg, isEnRef.current);
-    setToast({ msg, isError });
+    const id = ++toastSeqRef.current;
+    setToast({ id, msg, isError });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
-      setToast((prev) => (prev?.msg === msg ? null : prev));
+      setToast((prev) => (prev?.id === id ? null : prev));
       toastTimerRef.current = null;
     }, 4500);
   }, []);
@@ -651,7 +653,7 @@ export function App() {
                     aria-current={active ? 'page' : undefined}
                     title={collapsed ? item.label : undefined}
                     className={cn(
-                      'w-full flex items-center rounded-lg text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                      'w-full flex items-center rounded-lg text-[13px] font-medium transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                       collapsed
                         ? 'justify-center p-2 relative'
                         : 'justify-between gap-2.5 px-2.5 py-1.5',
@@ -948,7 +950,7 @@ export function App() {
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          'hidden lg:flex lg:flex-col shrink-0 bg-slate-100 dark:bg-zinc-950 sticky top-0 h-screen',
+          'hidden lg:flex lg:flex-col shrink-0 bg-slate-100 dark:bg-zinc-950 sticky top-0 h-screen transition-[width] duration-200 ease-out overflow-x-hidden',
           sidebarCollapsed ? 'w-[68px]' : 'w-60 xl:w-64',
         )}
       >
@@ -959,13 +961,13 @@ export function App() {
       {mobileNavOpen && (
         <>
           <div
-            className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] lg:hidden"
+            className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[2px] lg:hidden animate-ts-backdrop"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
           <aside
             aria-label={t('app.mobileNavigation')}
-            className="fixed inset-y-0 left-0 z-40 w-[264px] max-w-[82%] bg-slate-100 dark:bg-zinc-950 shadow-2xl flex flex-col lg:hidden"
+            className="fixed inset-y-0 left-0 z-40 w-[264px] max-w-[82%] bg-slate-100 dark:bg-zinc-950 shadow-2xl flex flex-col lg:hidden animate-ts-drawer"
           >
             {renderNavContent(false)}
           </aside>
@@ -1128,7 +1130,10 @@ export function App() {
 
         {/* Main Content Area */}
         <main className="px-4 py-5 sm:px-6 lg:px-9 lg:py-7 flex-1 min-h-0">
-          <div className="w-full max-w-[90rem] mx-auto space-y-6 lg:space-y-8">
+          <div
+            key={tab}
+            className="w-full max-w-[90rem] mx-auto space-y-6 lg:space-y-8 animate-ts-page"
+          >
             {tab === 'dashboard' && (
               <DashboardPage
                 accounts={accounts}
@@ -1223,9 +1228,10 @@ export function App() {
       {/* Floating Toast */}
       {toast && (
         <div
+          key={toast.id}
           role={toast.isError ? 'alert' : 'status'}
           aria-live="polite"
-          className="fixed top-16 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto"
+          className="fixed top-16 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] sm:w-auto animate-ts-toast"
         >
           <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3">
             {toast.isError ? (
