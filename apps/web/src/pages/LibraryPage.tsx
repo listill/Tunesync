@@ -1497,8 +1497,23 @@ export function LibraryPage({
       ? Math.min(100, Math.max(0, (displayedAudioTimeMs / audioDurationMs) * 100))
       : 0;
 
+  const allSelectedStarred = useMemo(() => {
+    if (selectedKeys.size === 0) return false;
+    const matched = tracks.filter((tr) => selectedKeys.has(tr.cacheKey));
+    return matched.length > 0 && matched.every((tr) => tr.starred);
+  }, [selectedKeys, tracks]);
+
   return (
-    <div className={cn('space-y-5', playerTrack && 'pb-24')}>
+    <div
+      className={cn(
+        'space-y-5',
+        playerTrack && dimension === 'tracks' && selectedKeys.size > 0
+          ? 'pb-36'
+          : playerTrack || (dimension === 'tracks' && selectedKeys.size > 0)
+            ? 'pb-24'
+            : undefined,
+      )}
+    >
       <PageHeader
         title={
           <span className="inline-flex items-center gap-2.5 flex-wrap">
@@ -2011,93 +2026,125 @@ export function LibraryPage({
         )}
       </Card>
 
-      {/* Batch Organization Workbench Bar */}
-      {dimension === 'tracks' && selectedKeys.size > 0 && (
-        <div className="sticky top-2 z-20 rounded-xl border border-blue-300/90 dark:border-blue-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 flex-wrap animate-ts-panel">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={toggleSelectAllOnPage}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
-            >
-              {allPageSelected ? (
-                <CheckSquare className="size-4 text-blue-600 dark:text-blue-400" />
-              ) : (
-                <Square className="size-4 text-slate-400" />
-              )}
-              <span>{t('library.selectPageAll')}</span>
-            </button>
-            <Pill tone="info" mono>
-              {t('library.batchSelectedCount', { count: selectedKeys.size })}
-            </Pill>
-          </div>
+      {/* Floating Batch Selection Command Pill (portaled to body so zero grid layout jump) */}
+      {dimension === 'tracks' &&
+        selectedKeys.size > 0 &&
+        createPortal(
+          <div
+            className={cn(
+              'fixed left-4 right-4 lg:left-[268px] z-40 pointer-events-none flex justify-center',
+              playerTrack ? 'bottom-[132px] sm:bottom-[88px]' : 'bottom-5',
+            )}
+          >
+            <div className="pointer-events-auto max-w-full rounded-2xl sm:rounded-full border border-slate-200/90 dark:border-zinc-700/90 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md shadow-xl px-2.5 py-1.5 flex items-center gap-1 flex-wrap justify-center animate-ts-player">
+              <button
+                type="button"
+                onClick={toggleSelectAllOnPage}
+                className="inline-flex items-center gap-1.5 h-7 px-2 rounded-full text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer shrink-0"
+              >
+                {allPageSelected ? (
+                  <CheckSquare className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                ) : (
+                  <Square className="size-3.5 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
+                )}
+                <span>{t('library.selectPageAll')}</span>
+              </button>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={organizing}
-              onClick={() => setTagModalTarget({ keys: Array.from(selectedKeys) })}
-            >
-              <Tag className="size-3.5" aria-hidden="true" />
-              {t('library.tagAction')}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={organizing}
-              onClick={() => void handleOrganizeAction(Array.from(selectedKeys), 'star')}
-            >
-              <Star className="size-3.5 text-amber-500" aria-hidden="true" />
-              {t('library.starAction')}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={organizing}
-              onClick={() => void handleOrganizeAction(Array.from(selectedKeys), 'unstar')}
-            >
-              {t('library.unstarAction')}
-            </Button>
-            <Button
-              variant="primary"
-              size="xs"
-              disabled={organizing}
-              onClick={() => setAddToPlaylistOpen(true)}
-            >
-              <ListPlus className="size-3.5" aria-hidden="true" />
-              {t('library.addToPlaylistAction')}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={organizing}
-              onClick={() =>
-                void handleOrganizeAction(
-                  Array.from(selectedKeys),
-                  showArchived ? 'unarchive' : 'archive',
-                  undefined,
-                  true,
-                )
-              }
-            >
-              {showArchived ? (
-                <ArchiveRestore className="size-3.5" aria-hidden="true" />
-              ) : (
-                <Archive className="size-3.5" aria-hidden="true" />
-              )}
-              {showArchived ? t('library.unarchiveAction') : t('library.archiveAction')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => setSelectedKeys(new Set())}
-            >
-              {t('library.clearSelection')}
-            </Button>
-          </div>
-        </div>
-      )}
+              <span className="inline-flex items-center h-6 px-2 rounded-full bg-slate-100 dark:bg-zinc-800 text-[11.5px] font-medium font-mono tabular-nums text-slate-700 dark:text-zinc-200 shrink-0">
+                {t('library.batchSelectedCount', { count: selectedKeys.size })}
+              </span>
+
+              <span
+                aria-hidden="true"
+                className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-zinc-700 mx-1 shrink-0"
+              />
+
+              <button
+                type="button"
+                disabled={organizing}
+                onClick={() => setTagModalTarget({ keys: Array.from(selectedKeys) })}
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer transition-transform duration-100 active:scale-[0.98]"
+              >
+                <Tag className="size-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
+                <span>{t('library.tagAction')}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={organizing}
+                onClick={() =>
+                  void handleOrganizeAction(
+                    Array.from(selectedKeys),
+                    allSelectedStarred ? 'unstar' : 'star',
+                  )
+                }
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer transition-transform duration-100 active:scale-[0.98]"
+              >
+                <Star
+                  className={cn(
+                    'size-3.5',
+                    allSelectedStarred
+                      ? 'text-amber-500 fill-current'
+                      : 'text-amber-500',
+                  )}
+                  aria-hidden="true"
+                />
+                <span>
+                  {allSelectedStarred ? t('library.unstarAction') : t('library.starAction')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={organizing}
+                onClick={() =>
+                  void handleOrganizeAction(
+                    Array.from(selectedKeys),
+                    showArchived ? 'unarchive' : 'archive',
+                    undefined,
+                    true,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer transition-transform duration-100 active:scale-[0.98]"
+              >
+                {showArchived ? (
+                  <ArchiveRestore className="size-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
+                ) : (
+                  <Archive className="size-3.5 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
+                )}
+                <span>
+                  {showArchived ? t('library.unarchiveAction') : t('library.archiveAction')}
+                </span>
+              </button>
+
+              <span
+                aria-hidden="true"
+                className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-zinc-700 mx-1 shrink-0"
+              />
+
+              <button
+                type="button"
+                disabled={organizing}
+                onClick={() => setAddToPlaylistOpen(true)}
+                className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-xs font-medium bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white shadow-xs disabled:opacity-50 cursor-pointer transition-transform duration-100 active:scale-[0.98]"
+              >
+                <ListPlus className="size-3.5" aria-hidden="true" />
+                <span>{t('library.addToPlaylistAction')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(new Set())}
+                aria-label={t('library.clearSelection')}
+                title={t('library.clearSelection')}
+                className="size-7 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Main Content */}
       {dimension === 'artists' ? (
