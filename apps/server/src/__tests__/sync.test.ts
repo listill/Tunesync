@@ -1623,6 +1623,27 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       expect(diffComplex.duplicateInTarget?.[0]?.track.trackId).toBe('sp-fushi-2');
       expect(diffComplex.duplicateInTarget?.[0]?.reason).toContain('富士山下');
 
+      // Duet vs solo (蔡依林/五月天 玫瑰少年 Live vs 五月天 玫瑰少年 Studio) and same-artist Live vs Studio
+      // must NOT be falsely collapsed into duplicateInSource!
+      qqAdapter.playlists['5001']!.push(
+        { platform: 'qqmusic', trackId: 'qq-rose-solo', title: '玫瑰少年', artists: ['五月天'], durationMs: 235_000, versionType: 'STUDIO' },
+        { platform: 'qqmusic', trackId: 'qq-rose-duet-live', title: '玫瑰少年 (Live)', artists: ['蔡依林', '五月天'], durationMs: 235_000, versionType: 'LIVE' },
+        { platform: 'qqmusic', trackId: 'qq-fushi-live', title: '富士山下 (Live)', artists: ['陈奕迅'], durationMs: 270_000, versionType: 'LIVE' },
+      );
+      spAdapter.playlists['sp-target']!.push(
+        { platform: 'spotify', trackId: 'sp-rose-solo', title: '玫瑰少年', artists: ['五月天'], durationMs: 235_000, versionType: 'STUDIO' },
+      );
+      const diffDuetLive = (
+        await app.inject({ method: 'GET', url: `/api/rules/${rule.id}/diff` })
+      ).json() as {
+        onlyInSource: Array<{ track: { trackId: string } }>;
+        duplicateInSourceCount?: number;
+        duplicateInSource?: Array<{ track: { trackId: string } }>;
+      };
+      expect(diffDuetLive.duplicateInSourceCount).toBe(0);
+      expect(diffDuetLive.onlyInSource.map((t) => t.track.trackId)).toContain('qq-rose-duet-live');
+      expect(diffDuetLive.onlyInSource.map((t) => t.track.trackId)).toContain('qq-fushi-live');
+
       // 1. Copy duplicate sp-fushi-2 to a backup playlist with removeAfterCopy=true (move!)
       spAdapter.playlists['sp-backup'] = [];
       const copyRes = await app.inject({

@@ -64,6 +64,7 @@ import {
   areTitlesMutuallyExclusive,
   artistSimilarity,
   buildArtistAliasLookup,
+  findMissingDuetArtists,
   hasCjkChars,
   isCrossScriptArtistPair,
   matchTrackAcrossPlatforms,
@@ -3906,6 +3907,36 @@ export class SyncService {
         ...getCachedAliases(sTrack.artists),
         ...getCachedAliases(tTrack.artists),
       ];
+
+      // Duet vs solo & Live vs Studio distinction in unmapped diff equivalence / duplicate detection:
+      // Intentional cross-version syncs (e.g. Live -> Studio) are already matched via Pass 1 sync_track_mappings;
+      // unmapped Pass 2/3 must NOT conflate duet vs solo (蔡依林/五月天 vs 五月天) or Live vs Studio copies.
+      const SOLO_EDITION_RE = /(?:独唱版|\bsolo\s*version\b)/i;
+      const DUET_EDITION_RE = /(?:合唱版|对唱版|\bduet\s*version\b)/i;
+      if (
+        SOLO_EDITION_RE.test(sTrack.title) !== SOLO_EDITION_RE.test(tTrack.title) ||
+        DUET_EDITION_RE.test(sTrack.title) !== DUET_EDITION_RE.test(tTrack.title) ||
+        findMissingDuetArtists(sTrack, tTrack, dynamicAliases).length > 0 ||
+        findMissingDuetArtists(tTrack, sTrack, dynamicAliases).length > 0
+      ) {
+        return { score: 0, reason: '' };
+      }
+
+      const sEffVer: TrackVersionType =
+        sTrack.versionType && sTrack.versionType !== 'UNKNOWN'
+          ? sTrack.versionType
+          : classifyTrackByRules(sTrack).versionType;
+      const tEffVer: TrackVersionType =
+        tTrack.versionType && tTrack.versionType !== 'UNKNOWN'
+          ? tTrack.versionType
+          : classifyTrackByRules(tTrack).versionType;
+      if (
+        (sEffVer === 'LIVE' && (tEffVer === 'STUDIO' || tEffVer === 'ACOUSTIC')) ||
+        (tEffVer === 'LIVE' && (sEffVer === 'STUDIO' || sEffVer === 'ACOUSTIC'))
+      ) {
+        return { score: 0, reason: '' };
+      }
+
       const aSim = artistSimilarity(sTrack.artists, tTrack.artists, dynamicAliases);
 
       if (tSim >= 0.88 && aSim >= 0.65) {
@@ -4034,6 +4065,20 @@ export class SyncService {
 
     // Pass 3: Duplicate / alternate-edition check with explicit explanations so tracks that ALREADY
     // exist on the other side under another album edition or duplicate entry are surfaced clearly
+    const resolveEffectiveVersion = (tr: CanonicalTrack): TrackVersionType => {
+      if (tr.versionType && tr.versionType !== 'UNKNOWN') return tr.versionType;
+      return classifyTrackByRules(tr).versionType;
+    };
+    const isLiveVsStudioDistinct = (a: CanonicalTrack, b: CanonicalTrack | undefined): boolean => {
+      if (!b) return false;
+      const va = resolveEffectiveVersion(a);
+      const vb = resolveEffectiveVersion(b);
+      return (
+        (va === 'LIVE' && (vb === 'STUDIO' || vb === 'ACOUSTIC')) ||
+        (vb === 'LIVE' && (va === 'STUDIO' || va === 'ACOUSTIC'))
+      );
+    };
+
     const duplicateInTarget: RuleDiffDuplicateItem[] = [];
     const firstTargetPosByKey = new Map<string, number>();
     for (let idx = 0; idx < targetTracks.length; idx++) {
@@ -4070,9 +4115,15 @@ export class SyncService {
       }
 
       if (bestSource && bestRes.score >= 0.85) {
-        matchedTargetKeys.add(tKey);
         const sKey = makeTrackCacheKey(bestSource.platform, bestSource.trackId);
         const primarySameSide = primaryTargetBySourceKey.get(sKey);
+        if (
+          isLiveVsStudioDistinct(tTrack, bestSource) ||
+          isLiveVsStudioDistinct(tTrack, primarySameSide)
+        ) {
+          continue;
+        }
+        matchedTargetKeys.add(tKey);
         const albumHint =
           primarySameSide && primarySameSide.album && tTrack.album && primarySameSide.album !== tTrack.album
             ? `（当前副本专辑《${tTrack.album}》，目标歌单主版本专辑《${primarySameSide.album}》）`
@@ -4125,9 +4176,15 @@ export class SyncService {
       }
 
       if (bestTarget && bestRes.score >= 0.85) {
-        matchedSourceKeys.add(sKey);
         const tKey = makeTrackCacheKey(bestTarget.platform, bestTarget.trackId);
         const primarySameSide = primarySourceByTargetKey.get(tKey);
+        if (
+          isLiveVsStudioDistinct(sTrack, bestTarget) ||
+          isLiveVsStudioDistinct(sTrack, primarySameSide)
+        ) {
+          continue;
+        }
+        matchedSourceKeys.add(sKey);
         const albumHint =
           primarySameSide && primarySameSide.album && sTrack.album && primarySameSide.album !== sTrack.album
             ? `（当前副本专辑《${sTrack.album}》，源歌单主版本专辑《${primarySameSide.album}》）`

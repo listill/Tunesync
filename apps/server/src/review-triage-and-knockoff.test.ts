@@ -1368,6 +1368,31 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
         makeTrack({ platform: 'spotify', trackId: 'ok3c', title: '孤單心事', artists: ['Shadya Lan'] }),
       ),
     ).toBe(false);
+    // Prefix + subtitle / feat / bilingual suffix must NOT be falsely marked mutually exclusive
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok4', title: '被动 (Live)', artists: ['徐佳莹', '伍佰'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok4c', title: '被動 feat. 伍佰 - Live', artists: ['徐佳瑩', '伍佰'] }),
+      ),
+    ).toBe(false);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok5', title: 'Yes! Ok!', artists: ['Youth With You'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok5c', title: 'YES! OK! + YOUTH WITH YOU 2 THEME SONG', artists: ['Youth With You', 'THE9'] }),
+      ),
+    ).toBe(false);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok6', title: '半城烟沙 (合唱版)', artists: ['许嵩', '金莎'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok6c', title: '半城煙沙（合唱版）·新天龍八部懷舊服推廣曲', artists: ['許嵩', '金莎'] }),
+      ),
+    ).toBe(false);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok7', title: '三角题 Triangle', artists: ['戴佩妮'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok7c', title: '三角題', artists: ['戴佩妮'] }),
+      ),
+    ).toBe(false);
 
     // 2. Multi-song live medleys & mixtapes
     const naYingSrc = makeTrack({

@@ -576,7 +576,23 @@ export function areTitlesMutuallyExclusive(
     const ratio =
       Math.min(compactA.length, compactB.length) / Math.max(compactA.length, compactB.length);
     if (ratio < 0.42) {
-      return true;
+      const [shorterNorm, longerNorm] =
+        srcClean.length <= candClean.length ? [srcClean, candClean] : [candClean, srcClean];
+      const [shorterCompact, longerCompact] =
+        compactA.length <= compactB.length ? [compactA, compactB] : [compactB, compactA];
+      // Allow legitimate prefix + subtitle/feat/bilingual suffix (e.g. "被动" vs "被动 feat 伍佰",
+      // "yes ok" vs "yes ok youth with you 2 theme song", "三角题" vs "三角题 triangle",
+      // "半城烟沙" vs "半城烟沙 新天龙八部怀旧服推广曲").
+      // Block mid-title coincidences ("angel" inside "the cruel angel s thesis") and continuous CJK
+      // phrase collisions ("追风" inside "追风赶月的人" with no space/boundary after the prefix).
+      const isCleanPrefixWithBoundary =
+        longerNorm.startsWith(`${shorterNorm} `) ||
+        (hasCjkChars(shorterCompact) &&
+          longerCompact.startsWith(shorterCompact) &&
+          /^[a-z0-9]/i.test(longerCompact.slice(shorterCompact.length)));
+      if (!isCleanPrefixWithBoundary) {
+        return true;
+      }
     }
   }
 
