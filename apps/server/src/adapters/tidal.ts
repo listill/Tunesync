@@ -12,6 +12,7 @@ import {
   type SearchQuery,
   type TidalCredentials,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const DEFAULT_TIDAL_API_BASE = 'https://openapi.tidal.com/v2';
 const DEFAULT_TIDAL_AUTH_BASE = 'https://auth.tidal.com/v1/oauth2/token';
@@ -340,15 +341,34 @@ function resolveNextUrl(base: string, nextLink: string): string {
   return `${base}/${nextLink}`;
 }
 
+function parseRetryAfterSec(header: string | null, fallback = 5): number {
+  if (!header) return fallback;
+  const trimmed = header.trim();
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return Math.ceil(numeric);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const deltaSec = Math.ceil((dateMs - Date.now()) / 1000);
+    if (deltaSec > 0) return deltaSec;
+  }
+  return fallback;
+}
+
 export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
   readonly platform = 'tidal' as const;
-  private readonly limiter = new MinIntervalLimiter(200, 100);
+  private readonly limiter = new MinIntervalLimiter(550, 150);
   private readonly itemIdCache = new Map<string, string[]>();
+  private cooldownUntil = 0;
 
   private async throttle(): Promise<void> {
-    if (!process.env.VITEST) {
-      await this.limiter.wait();
+    if (process.env.VITEST) return;
+    const waitCooldown = this.cooldownUntil - Date.now();
+    if (waitCooldown > 0) {
+      await new Promise((r) => setTimeout(r, waitCooldown));
     }
+    await this.limiter.wait();
   }
 
   private getCountryCode(account: AccountContext<TidalCredentials>): string {
@@ -425,6 +445,7 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
     pathOrUrl: string,
     init: RequestInit = {},
     allowRefreshRetry = true,
+    rateLimitRetries = 3,
   ): Promise<{ status: number; data: T | null }> {
     await this.throttle();
     const token = await this.ensureAccessToken(account);
@@ -440,8 +461,30 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
     const res = await fetchWithRetry(url, { ...init, headers }, { retries: 2, timeoutMs: 15_000 });
 
     if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after') ?? 5);
-      const sec = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5;
+      await res.arrayBuffer().catch(() => {});
+      const sec = parseRetryAfterSec(res.headers.get('retry-after'), 5);
+      // Automatically wait and retry short Tidal OpenAPI v2 rate limits (<= 45s) just like SpotifyAdapter
+      if (rateLimitRetries > 0 && sec <= 45) {
+        const waitSec = Math.max(2, sec + 1);
+        if (!process.env.VITEST) {
+          this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + waitSec * 1000);
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `Tidal 触发限流 (HTTP 429)，等待 ${waitSec} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+        } else {
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        return this.apiRequest<T>(
+          account,
+          pathOrUrl,
+          init,
+          allowRefreshRetry,
+          rateLimitRetries - 1,
+        );
+      }
       throw new RateLimitError('tidal', sec, `Tidal 触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
     }
 
@@ -453,7 +496,7 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
     ) {
       await res.arrayBuffer().catch(() => {});
       await this.refreshAccessToken(account);
-      return this.apiRequest<T>(account, pathOrUrl, init, false);
+      return this.apiRequest<T>(account, pathOrUrl, init, false, rateLimitRetries);
     }
 
     if (res.status === 204) {

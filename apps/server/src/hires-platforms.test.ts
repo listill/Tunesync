@@ -140,6 +140,7 @@ interface MockTidalServer {
   authUrl: string;
   validTokens: Set<string>;
   rateLimitMe: boolean;
+  rateLimitMeCount: number;
   playlists: Map<string, MockTidalPlaylist>;
   catalog: Map<string, MockTidalTrack>;
   addedLog: Array<{ playlistId: string; trackIds: string[] }>;
@@ -204,6 +205,7 @@ async function startMockTidalServer(options?: {
     authUrl: '',
     validTokens: new Set(options?.validTokens ?? ['tidal-valid-token']),
     rateLimitMe: false,
+    rateLimitMeCount: 0,
     playlists: new Map([
       [
         playlistUuid1,
@@ -336,8 +338,9 @@ async function startMockTidalServer(options?: {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (method === 'GET' && pathname === '/v2/users/me') {
-      if (state.rateLimitMe) {
-        res.writeHead(429, { 'Retry-After': '3', 'Content-Type': 'application/json' });
+      if (state.rateLimitMe || state.rateLimitMeCount > 0) {
+        if (state.rateLimitMeCount > 0) state.rateLimitMeCount -= 1;
+        res.writeHead(429, { 'Retry-After': '4', 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ errors: [{ detail: 'Rate limit exceeded' }] }));
         return;
       }
@@ -1219,7 +1222,13 @@ describe('TidalAdapter', () => {
     const expired = await adapter.checkAuthHealth(badAccount);
     expect(expired.status).toBe('EXPIRED');
 
-    // 429 -> RATE_LIMITED
+    // Transient 429 (e.g. 2 consecutive 429s with Retry-After: 4) auto-recovers transparently!
+    mock.rateLimitMeCount = 2;
+    const recovered = await adapter.checkAuthHealth(okAccount);
+    expect(recovered.status).toBe('ACTIVE');
+    expect(mock.rateLimitMeCount).toBe(0);
+
+    // Persistent 429 -> RATE_LIMITED
     mock.rateLimitMe = true;
     const rateLimited = await adapter.checkAuthHealth(okAccount);
     expect(rateLimited.status).toBe('RATE_LIMITED');

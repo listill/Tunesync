@@ -1195,6 +1195,7 @@ export function localizeAlertMessage(
     .replace(/Spotify 授权失效[：:]\s*/g, 'Spotify authorization failed: ')
     .replace(/Tidal OAuth 换取 Token 失败 HTTP (\d+):\s*/g, 'Tidal OAuth token exchange failed HTTP $1: ')
     .replace(/Tidal 刷新 Token 失败 HTTP (\d+):\s*/g, 'Tidal token refresh failed HTTP $1: ')
+    .replace(/Tidal 触发限流 \(HTTP 429\)，等待\s*(\d+)\s*秒后自动重试\.\.\./g, 'Tidal rate limited (HTTP 429); retrying in $1s...')
     .replace(/Tidal 触发限流 \(HTTP 429\)，需等待约\s*(\d+)\s*秒/g, 'Tidal rate limited (HTTP 429); retry in ~$1s')
     .replace(/Deezer 触发限流 \(HTTP 429\)，需等待约\s*(\d+)\s*秒/g, 'Deezer rate limited (HTTP 429); retry in ~$1s')
     .replace(/Deezer 触发限流 \(code 4\):\s*/g, 'Deezer rate limited (code 4): ')
