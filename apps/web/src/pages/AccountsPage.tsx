@@ -1579,7 +1579,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseYoutubeMusicConnection'),
       subtitle: t('accounts.noGoogleCloudApi'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.ytOauthModeTitle')}
             tag={t('accounts.recommended3')}
@@ -2014,7 +2014,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.ytChooseMode'),
       subtitle: t('accounts.ytModeSubtitle'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.ytOauthModeTitle')}
             tag={t('accounts.recommended3')}
