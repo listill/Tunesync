@@ -993,7 +993,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseSpotifySearchStrategy'),
       subtitle: t('accounts.playlistWritesAlwaysUse'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.standardQuotaSaver')}
             tag={t('accounts.recommended')}
@@ -1138,7 +1138,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseQqMusicConnection'),
       subtitle: t('accounts.choosePublicModeOn'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.publicPlaylistsMode')}
             tag={t('accounts.noLogin')}
@@ -1289,7 +1289,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseNeteaseMusicConnection'),
       subtitle: t('accounts.choosePublicModeOn2'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.publicPlaylistsMode')}
             tag={t('accounts.noLogin')}
@@ -1863,7 +1863,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.biliChooseMode'),
       subtitle: t('accounts.biliModeSubtitle'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.biliCookieModeTitle')}
             tag={t('accounts.recommended3')}
@@ -2275,7 +2275,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseTidalConnectionMode'),
       subtitle: t('accounts.supportsOpenapiV2Batch'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.quickAccessToken')}
             tag={t('accounts.recommended3')}
@@ -2521,7 +2521,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       subtitle: t('accounts.deezerHasPausedNew'),
       body: (
         <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-3">
             <ModeCard
               title={t('accounts.arlCookieMode')}
               tag={t('accounts.recommendedRW')}
@@ -2726,7 +2726,7 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
       title: t('accounts.chooseQobuzAuthenticationMethod'),
       subtitle: t('accounts.supportsQobuzApiV0'),
       body: (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-3">
           <ModeCard
             title={t('accounts.userAuthTokenMode')}
             tag={t('common.recommended')}

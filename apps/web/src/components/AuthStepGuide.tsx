@@ -612,15 +612,15 @@ export function ModeCard({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       className={cn(
-        'text-left rounded-xl p-4 flex flex-col justify-start gap-2.5 w-full h-full border',
+        'text-left rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col justify-start gap-2.5 w-full border transition-colors',
         onClick && 'cursor-pointer',
         selected
           ? 'bg-blue-50/50 dark:bg-blue-950/30 border-blue-500 dark:border-blue-400 ring-1 ring-blue-500/30'
           : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
       )}
     >
-      <div className="flex items-start justify-between gap-2 w-full">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-3 w-full">
+        <div className="flex items-center gap-2.5 min-w-0">
           {onClick && (
             <span
               aria-hidden="true"
@@ -640,7 +640,7 @@ export function ModeCard({
         </div>
         <span
           className={cn(
-            'text-[11px] px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 font-medium',
+            'text-[11px] px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 font-medium',
             selected
               ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
               : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
@@ -649,7 +649,12 @@ export function ModeCard({
           {tag}
         </span>
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1.5 text-xs leading-relaxed w-full">
+      <dl
+        className={cn(
+          'grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1.5 text-xs leading-relaxed w-full',
+          onClick && 'pl-6',
+        )}
+      >
         {bullets.map((b) => (
           <div key={b.label} className="contents">
             <dt className="text-slate-400 dark:text-zinc-500 whitespace-nowrap">{b.label}</dt>
