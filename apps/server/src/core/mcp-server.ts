@@ -8,6 +8,8 @@ import {
   LibraryAuditRemoveItemSchema,
   LibraryAuditScopeSchema,
   LibraryOrganizeActionSchema,
+  MusicContentCategorySchema,
+  MusicContentVerdictSchema,
   PlatformSchema,
   PreferredCreatorSchema,
   ScrobbleRangeSchema,
@@ -20,7 +22,7 @@ import {
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
 
-export const MCP_TOOL_COUNT = 58;
+export const MCP_TOOL_COUNT = 61;
 
 export interface McpRuntimeDeps {
   app: FastifyInstance;
@@ -417,6 +419,11 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
         enabled: z.boolean().optional().default(true),
         skipInstrumental: z.boolean().optional().default(false),
         skipRemix: z.boolean().optional().default(false),
+        skipNonMusic: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('Auto-exclude non-music videos (podcasts, vlogs, commentary, tutorials) via AI + rules'),
         excludeKeywords: z.string().optional(),
         deleteCircuitRatio: z.number().int().min(5).max(100).optional().default(30),
         videoOptions: VideoMatchOptionsSchema.optional().describe(
@@ -1753,6 +1760,87 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
           },
         ),
       ),
+  );
+
+  // ===========================================================================
+  // 14. AI Music Content Classifier & Purifier (3)
+  // ===========================================================================
+  server.registerTool(
+    'scan_playlist_music_content',
+    {
+      title: 'Scan Playlist for Music vs Non-Music Content (AI + Rules)',
+      description:
+        'Classify tracks/videos in a YouTube, YouTube Music, Bilibili, or any connected playlist into MUSIC, NON_MUSIC (podcasts, vlogs, commentary, tutorials, gaming), or UNCERTAIN using cached manual overrides, fast heuristics, and the configured AI model.',
+      inputSchema: {
+        accountId: z.string().min(1),
+        playlistId: z.string().min(1),
+        playlistName: z.string().max(200).optional(),
+        useAi: z.boolean().optional().default(true),
+        forceReclassify: z.boolean().optional().default(false),
+        maxItems: z.number().int().min(1).max(5000).optional(),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) =>
+      toToolResponse(await callInternalApi(deps, 'POST', '/api/music-purifier/scan', args)),
+  );
+
+  server.registerTool(
+    'override_music_content_classification',
+    {
+      title: 'Manually Mark Items as Music or Non-Music',
+      description:
+        'Persist manual MUSIC or NON_MUSIC overrides for specific platform track/video IDs. Manual overrides are never overwritten by future scans and are automatically respected by sync rules with skipNonMusic enabled.',
+      inputSchema: {
+        overrides: z
+          .array(
+            z.object({
+              platform: PlatformSchema,
+              trackId: z.string().min(1),
+              verdict: MusicContentVerdictSchema,
+              category: MusicContentCategorySchema.optional(),
+              reason: z.string().max(300).optional(),
+            }),
+          )
+          .min(1)
+          .max(500),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/music-purifier/override', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'extract_pure_music_playlist',
+    {
+      title: 'Extract Pure Music Items to Standalone Playlist',
+      description:
+        'Write verified pure-music track/video IDs into a standalone playlist (either create a new playlist or append to an existing one). Supports instant direct ID copy on the same platform (YouTube / YouTube Music / Bilibili) or cross-platform smart matching.',
+      inputSchema: {
+        sourceAccountId: z.string().min(1),
+        sourcePlaylistId: z.string().min(1),
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().max(200).optional(),
+        createNewPlaylist: z.boolean().optional().default(false),
+        newPlaylistName: z.string().max(150).optional(),
+        newPlaylistPublic: z.boolean().optional().default(false),
+        trackIds: z.array(z.string().min(1)).min(1).max(5000),
+        versionPolicy: VersionPolicySchema.optional(),
+        videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/music-purifier/extract', args),
+      );
+    },
   );
 
   // ===========================================================================

@@ -63,6 +63,12 @@ import type {
   MatchPlaylistToLocalFolderResultDto,
   McpSettingsDto,
   McpTokenRotateResponseDto,
+  MusicPurifyExtractRequestInput,
+  MusicPurifyExtractResultDto,
+  MusicPurifyOverrideRequestInput,
+  MusicPurifyOverrideResultDto,
+  MusicPurifyScanRequestInput,
+  MusicPurifyScanResponseDto,
   MusicBrainzSettings,
   MusicBrainzTestResultDto,
   NotificationSettings,
@@ -573,6 +579,7 @@ export const api = {
     notes?: string | null;
     skipInstrumental?: boolean;
     skipRemix?: boolean;
+    skipNonMusic?: boolean;
     excludeKeywords?: string | null;
     deleteCircuitRatio?: number;
     notFoundRetryDays?: number;
@@ -1229,6 +1236,27 @@ export const api = {
     }),
   parseVideoChapters: (body: VideoChaptersParseInput) =>
     requestAsync<VideoChaptersParseResultDto>('/api/video-library/parse-chapters', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // AI Music Content Classifier & Purifier
+  scanPlaylistMusicPurifier: (
+    body: MusicPurifyScanRequestInput,
+    options?: { signal?: AbortSignal },
+  ) =>
+    requestAsync<MusicPurifyScanResponseDto>('/api/music-purifier/scan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      signal: options?.signal,
+    }),
+  overrideMusicPurifier: (body: MusicPurifyOverrideRequestInput) =>
+    request<MusicPurifyOverrideResultDto>('/api/music-purifier/override', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  extractPureMusicPlaylist: (body: MusicPurifyExtractRequestInput) =>
+    requestAsync<MusicPurifyExtractResultDto>('/api/music-purifier/extract', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

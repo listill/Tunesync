@@ -233,6 +233,18 @@ CREATE TABLE IF NOT EXISTS local_music_tracks (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_local_music_tracks_folder_relpath
   ON local_music_tracks(folder_id, relative_path);
+
+CREATE TABLE IF NOT EXISTS media_music_classifications (
+  track_key TEXT PRIMARY KEY,
+  platform TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  confidence REAL NOT NULL DEFAULT 0.7,
+  category TEXT NOT NULL DEFAULT 'other',
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'RULE',
+  updated_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {
@@ -266,6 +278,9 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
   if (!ruleColNames.has('skip_remix')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN skip_remix INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ruleColNames.has('skip_non_music')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN skip_non_music INTEGER NOT NULL DEFAULT 0');
   }
   if (!ruleColNames.has('exclude_keywords')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN exclude_keywords TEXT');

@@ -383,6 +383,7 @@ function buildSamplePayload(): TunesyncBackupPayload {
         notes: 'auto backup test',
         skipInstrumental: false,
         skipRemix: false,
+        skipNonMusic: false,
         excludeKeywords: null,
         deleteCircuitRatio: 30,
         notFoundRetryDays: 7,

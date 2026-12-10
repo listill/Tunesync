@@ -528,6 +528,7 @@ export const CreateSyncRuleSchema = z.object({
   notes: z.string().max(500).nullable().optional(),
   skipInstrumental: z.boolean().default(false),
   skipRemix: z.boolean().default(false),
+  skipNonMusic: z.boolean().default(false),
   excludeKeywords: z.string().max(1000).nullable().optional(),
   deleteCircuitRatio: z.number().int().min(10).max(100).default(30),
   notFoundRetryDays: z.number().int().min(1).max(90).default(7),
@@ -618,6 +619,7 @@ export const BackupRuleSchema = z.object({
   notes: z.string().nullable().optional(),
   skipInstrumental: z.boolean().optional().default(false),
   skipRemix: z.boolean().optional().default(false),
+  skipNonMusic: z.boolean().optional().default(false),
   excludeKeywords: z.string().nullable().optional(),
   deleteCircuitRatio: z.number().int().min(10).max(100).optional().default(30),
   notFoundRetryDays: z.number().int().min(1).max(90).optional().default(7),
@@ -1453,3 +1455,64 @@ export const MatchPlaylistToLocalFolderSchema = z.object({
   pathMode: z.enum(['absolute', 'relative']).optional(),
 });
 export type MatchPlaylistToLocalFolderInput = z.infer<typeof MatchPlaylistToLocalFolderSchema>;
+
+// =============================================================================
+// AI Music Content Classifier & Purifier
+// =============================================================================
+
+export const MusicContentVerdictSchema = z.enum(['MUSIC', 'NON_MUSIC', 'UNCERTAIN']);
+export const MusicContentSourceSchema = z.enum(['RULE', 'AI', 'MANUAL']);
+export const MusicContentCategorySchema = z.enum([
+  'song',
+  'mv',
+  'live',
+  'cover',
+  'instrumental',
+  'soundtrack',
+  'podcast',
+  'vlog',
+  'tutorial',
+  'commentary',
+  'gaming',
+  'comedy',
+  'shorts',
+  'other',
+]);
+
+export const MusicPurifyScanRequestSchema = z.object({
+  accountId: z.string().trim().min(1),
+  playlistId: z.string().trim().min(1),
+  playlistName: z.string().trim().max(200).optional(),
+  useAi: z.boolean().optional(),
+  forceReclassify: z.boolean().optional(),
+  maxItems: z.number().int().min(1).max(5000).optional(),
+});
+export type MusicPurifyScanRequestInput = z.infer<typeof MusicPurifyScanRequestSchema>;
+
+export const MusicPurifyOverrideItemSchema = z.object({
+  platform: PlatformSchema,
+  trackId: z.string().trim().min(1),
+  verdict: MusicContentVerdictSchema,
+  category: MusicContentCategorySchema.optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+export const MusicPurifyOverrideRequestSchema = z.object({
+  overrides: z.array(MusicPurifyOverrideItemSchema).min(1).max(2000),
+});
+export type MusicPurifyOverrideRequestInput = z.infer<typeof MusicPurifyOverrideRequestSchema>;
+
+export const MusicPurifyExtractRequestSchema = z.object({
+  sourceAccountId: z.string().trim().min(1),
+  sourcePlaylistId: z.string().trim().min(1),
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().max(200).optional(),
+  createNewPlaylist: z.boolean().optional(),
+  newPlaylistName: z.string().trim().max(150).optional(),
+  newPlaylistPublic: z.boolean().optional(),
+  trackIds: z.array(z.string().trim().min(1)).min(1).max(5000),
+  tracks: z.array(CanonicalTrackSchema).max(5000).optional(),
+  versionPolicy: VersionPolicySchema.optional(),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+});
+export type MusicPurifyExtractRequestInput = z.infer<typeof MusicPurifyExtractRequestSchema>;

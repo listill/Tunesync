@@ -34,6 +34,7 @@ export const syncRules = sqliteTable('sync_rules', {
   notes: text('notes'),
   skipInstrumental: integer('skip_instrumental', { mode: 'boolean' }).notNull().default(false),
   skipRemix: integer('skip_remix', { mode: 'boolean' }).notNull().default(false),
+  skipNonMusic: integer('skip_non_music', { mode: 'boolean' }).notNull().default(false),
   excludeKeywords: text('exclude_keywords'),
   deleteCircuitRatio: integer('delete_circuit_ratio').notNull().default(30),
   notFoundRetryDays: integer('not_found_retry_days').notNull().default(7),
@@ -221,5 +222,17 @@ export const localMusicTracks = sqliteTable('local_music_tracks', {
   sampleRateHz: integer('sample_rate_hz'),
   bitDepth: integer('bit_depth'),
   bitrateKbps: integer('bitrate_kbps'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const mediaMusicClassifications = sqliteTable('media_music_classifications', {
+  trackKey: text('track_key').primaryKey(), // `${platform}:${trackId}`
+  platform: text('platform').notNull(),
+  trackId: text('track_id').notNull(),
+  verdict: text('verdict').notNull(), // 'MUSIC' | 'NON_MUSIC' | 'UNCERTAIN'
+  confidence: real('confidence').notNull().default(0.7),
+  category: text('category').notNull().default('other'),
+  reason: text('reason').notNull().default(''),
+  source: text('source').notNull().default('RULE'), // 'RULE' | 'AI' | 'MANUAL'
   updatedAt: integer('updated_at').notNull(),
 });

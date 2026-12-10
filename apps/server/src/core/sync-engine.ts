@@ -63,6 +63,11 @@ import {
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import {
+  classifyTracksMusicContent,
+  makeMusicTrackKey,
+  MUSIC_CATEGORY_LABELS,
+} from './music-purifier.js';
+import {
   dispatchMissingTracksWebhook,
   dispatchNotification,
   type NotificationMessage,
@@ -231,8 +236,10 @@ export class SyncService {
     rule: {
       skipInstrumental?: boolean | null;
       skipRemix?: boolean | null;
+      skipNonMusic?: boolean | null;
       excludeKeywords?: string | null;
     },
+    musicContentMap?: Map<string, import('@tunesync/shared').MusicContentClassificationDto>,
   ): string | null {
     const rawKeywords = rule.excludeKeywords?.trim();
     if (rawKeywords) {
@@ -248,6 +255,14 @@ export class SyncService {
         if (hit) {
           return `命中排除关键词「${hit}」`;
         }
+      }
+    }
+
+    if (rule.skipNonMusic && musicContentMap) {
+      const cls = musicContentMap.get(makeMusicTrackKey(track.platform, track.trackId));
+      if (cls && cls.verdict === 'NON_MUSIC' && (cls.source === 'MANUAL' || cls.confidence >= 0.65)) {
+        const catLabel = MUSIC_CATEGORY_LABELS[cls.category] ?? '非音乐内容';
+        return `规则已开启排除非音乐内容（${catLabel}：${cls.reason}）`;
       }
     }
 
@@ -1338,6 +1353,17 @@ export class SyncService {
     const pendingTracks: CanonicalTrack[] = [];
     let alreadySynced = 0;
 
+    let dryRunMusicMap:
+      | Map<string, import('@tunesync/shared').MusicContentClassificationDto>
+      | undefined;
+    if (rule.skipNonMusic && sourceTracks.length > 0) {
+      const clsRes = await classifyTracksMusicContent(this.ctx, sourceTracks, {
+        aiSettings,
+        useAi: aiSettings.mode !== 'disabled',
+      });
+      dryRunMusicMap = clsRes.map;
+    }
+
     for (const track of sourceTracks) {
       const key = makeTrackCacheKey(track.platform, track.trackId);
       const existing = mappingBySource.get(key);
@@ -1345,7 +1371,7 @@ export class SyncService {
         alreadySynced++;
         continue;
       }
-      if (this.getRuleFilterSkipReason(track, rule)) {
+      if (this.getRuleFilterSkipReason(track, rule, dryRunMusicMap)) {
         alreadySynced++;
         continue;
       }
@@ -1937,6 +1963,33 @@ export class SyncService {
       const now = Date.now();
       const pendingTracks: CanonicalTrack[] = [];
 
+      let sourceMusicContentMap:
+        | Map<string, import('@tunesync/shared').MusicContentClassificationDto>
+        | undefined;
+      if (rule.skipNonMusic && sourceTracks.length > 0) {
+        const clsRes = await classifyTracksMusicContent(this.ctx, sourceTracks, {
+          aiSettings,
+          useAi: aiSettings.mode !== 'disabled',
+        });
+        sourceMusicContentMap = clsRes.map;
+        let nonMusicCount = 0;
+        for (const t of sourceTracks) {
+          const hit = sourceMusicContentMap.get(makeMusicTrackKey(t.platform, t.trackId));
+          if (hit && hit.verdict === 'NON_MUSIC' && (hit.source === 'MANUAL' || hit.confidence >= 0.65)) {
+            nonMusicCount += 1;
+          }
+        }
+        if (nonMusicCount > 0) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            ruleId: rule.id,
+            runId,
+            message: `AI / 规则音乐甄别已自动排除 ${nonMusicCount} 条非音乐内容`,
+            timestamp: Date.now(),
+          });
+        }
+      }
+
       for (const track of sourceTracks) {
         const sourceKey = makeTrackCacheKey(track.platform, track.trackId);
         const existing = mappingBySource.get(sourceKey);
@@ -1960,7 +2013,10 @@ export class SyncService {
             continue;
           }
         }
-        if (this.getRuleFilterSkipReason(track, rule) || this.isDeletedPlaceholderTrack(track)) {
+        if (
+          this.getRuleFilterSkipReason(track, rule, sourceMusicContentMap) ||
+          this.isDeletedPlaceholderTrack(track)
+        ) {
           skippedCount++;
           continue;
         }
@@ -2660,7 +2716,7 @@ export class SyncService {
                 continue;
               }
             }
-            if (this.getRuleFilterSkipReason(bTrack, rule)) {
+            if (this.getRuleFilterSkipReason(bTrack, rule, sourceMusicContentMap)) {
               skippedCount++;
               continue;
             }

@@ -84,6 +84,7 @@ export interface SyncRuleDto {
   notes?: string | null;
   skipInstrumental?: boolean;
   skipRemix?: boolean;
+  skipNonMusic?: boolean;
   excludeKeywords?: string | null;
   deleteCircuitRatio?: number;
   notFoundRetryDays?: number;
@@ -1313,4 +1314,81 @@ export interface MatchPlaylistToLocalFolderResultDto {
   m3u8FileName: string;
   wishlistMarkdown: string;
   wishlistCsv: string;
+}
+
+// =============================================================================
+// AI Music Content Classifier & Purifier (YouTube / YouTube Music / Bilibili)
+// =============================================================================
+
+export type MusicContentVerdict = 'MUSIC' | 'NON_MUSIC' | 'UNCERTAIN';
+export type MusicContentSource = 'RULE' | 'AI' | 'MANUAL';
+export type MusicContentCategory =
+  | 'song'
+  | 'mv'
+  | 'live'
+  | 'cover'
+  | 'instrumental'
+  | 'soundtrack'
+  | 'podcast'
+  | 'vlog'
+  | 'tutorial'
+  | 'commentary'
+  | 'gaming'
+  | 'comedy'
+  | 'shorts'
+  | 'other';
+
+export interface MusicContentClassificationDto {
+  trackKey: string;
+  platform: Platform;
+  trackId: string;
+  verdict: MusicContentVerdict;
+  confidence: number;
+  category: MusicContentCategory;
+  reason: string;
+  source: MusicContentSource;
+  updatedAt: number;
+}
+
+export interface MusicPurifyItemDto {
+  track: CanonicalTrack;
+  classification: MusicContentClassificationDto;
+}
+
+export interface MusicPurifyScanResponseDto {
+  accountId: string;
+  accountName: string;
+  platform: Platform;
+  playlistId: string;
+  playlistName: string;
+  total: number;
+  musicCount: number;
+  nonMusicCount: number;
+  uncertainCount: number;
+  manualCount: number;
+  aiClassifiedCount: number;
+  cachedCount: number;
+  aiAvailable: boolean;
+  aiUsed: boolean;
+  aiModel?: string;
+  items: MusicPurifyItemDto[];
+}
+
+export interface MusicPurifyOverrideResultDto {
+  updated: number;
+  items: MusicContentClassificationDto[];
+}
+
+export interface MusicPurifyExtractResultDto {
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string;
+  createdNewPlaylist: boolean;
+  samePlatformDirect: boolean;
+  requestedCount: number;
+  addedCount: number;
+  alreadyExistsCount: number;
+  notFoundCount: number;
+  message: string;
 }

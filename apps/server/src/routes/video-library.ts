@@ -3,6 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import {
   isVideoPlatform,
+  MusicPurifyExtractRequestSchema,
+  MusicPurifyOverrideRequestSchema,
+  MusicPurifyScanRequestSchema,
   VideoChaptersParseSchema,
   VideoCreatorResolveSchema,
   VideoCreatorSubscriptionCreateSchema,
@@ -51,6 +54,13 @@ import {
 } from '../core/video-creator-feed.js';
 import { parseVideoChapters } from '../core/video-chapters.js';
 import { runMaybeAsync } from '../core/async-jobs.js';
+import type { PlaylistTransferService } from '../core/playlist-transfer.js';
+import {
+  extractPureMusicToPlaylist,
+  MusicPurifierError,
+  saveManualMusicOverrides,
+  scanPlaylistForMusicPurification,
+} from '../core/music-purifier.js';
 
 function makeTrackKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
@@ -118,6 +128,7 @@ export function registerVideoLibraryRoutes(
   adapters: AdapterRegistry,
   syncService: SyncService,
   scheduler?: SyncScheduler,
+  playlistTransferService?: PlaylistTransferService,
 ): void {
   const playlistVideosCache = new Map<string, CachedPlaylistVideos>();
   const inflightPlaylistFetches = new Map<string, Promise<CanonicalTrack[]>>();
@@ -949,5 +960,67 @@ export function registerVideoLibraryRoutes(
       }
       return parseVideoChapters(url, { mode, collectionId, collectionType, bilibiliAccount });
     });
+  });
+
+  // =========================================================================
+  // AI Music Content Classifier & Purifier (YouTube / YT Music / Bilibili)
+  // =========================================================================
+  app.post('/api/music-purifier/scan', async (req, reply) => {
+    const parsed = MusicPurifyScanRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message || '音乐甄别扫描参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `music-purify-scan:${parsed.data.accountId}:${parsed.data.playlistId}`,
+      () => scanPlaylistForMusicPurification(ctx, adapters, syncService, parsed.data),
+      {
+        getErrorStatusCode: (err) => (err instanceof MusicPurifierError ? err.statusCode : 400),
+      },
+    );
+  });
+
+  app.post('/api/music-purifier/override', async (req, reply) => {
+    const parsed = MusicPurifyOverrideRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message || '手动标记参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    return saveManualMusicOverrides(ctx, parsed.data);
+  });
+
+  app.post('/api/music-purifier/extract', async (req, reply) => {
+    const parsed = MusicPurifyExtractRequestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message || '提取纯音乐歌单参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    if (!playlistTransferService) {
+      return reply.code(500).send({ error: 'Transfer service not initialized' });
+    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `music-purify-extract:${parsed.data.targetAccountId}`,
+      () =>
+        extractPureMusicToPlaylist(
+          ctx,
+          adapters,
+          syncService,
+          playlistTransferService,
+          parsed.data,
+        ),
+      {
+        getErrorStatusCode: (err) => (err instanceof MusicPurifierError ? err.statusCode : 400),
+      },
+    );
   });
 }

@@ -14,6 +14,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Sparkles,
   Video,
 } from 'lucide-react';
 import {
@@ -34,6 +35,7 @@ import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import { VideoEmbedPlayer, type VideoEmbedTarget } from '../components/VideoEmbedPlayer';
 import { VideoCreatorFeedPanel } from '../components/VideoCreatorFeedPanel';
 import { VideoChaptersExtractorPanel } from '../components/VideoChaptersExtractorPanel';
+import { MusicPurifierPanel } from '../components/MusicPurifierPanel';
 import {
   Button,
   Card,
@@ -59,7 +61,7 @@ interface Props {
 }
 
 type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
-type VideoPageSection = 'library' | 'subscriptions' | 'chapters';
+type VideoPageSection = 'library' | 'subscriptions' | 'chapters' | 'purifier';
 
 const STORAGE_KEY = 'tunesync:video-library-selection';
 
@@ -786,6 +788,15 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                   </span>
                 ),
               },
+              {
+                value: 'purifier',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                    {t('videoLibrary.tabPurifier')}
+                  </span>
+                ),
+              },
             ]}
           />
         }
@@ -803,6 +814,13 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           initialUrl={chaptersInitialUrl}
           onClearInitialUrl={() => setChaptersInitialUrl(undefined)}
           onNotify={onNotify}
+        />
+      ) : activeSection === 'purifier' ? (
+        <MusicPurifierPanel
+          accounts={accounts}
+          onNotify={onNotify}
+          onRefreshGlobal={onRefresh}
+          onNavigateAccounts={onNavigateAccounts}
         />
       ) : videoAccounts.length === 0 ? (
         <Card>

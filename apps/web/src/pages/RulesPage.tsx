@@ -350,6 +350,7 @@ export function RulesPage({
   const [syncMode, setSyncMode] = useState<SyncMode>('APPEND_ONLY');
   const [versionPolicy, setVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState(30);
+  const [skipNonMusic, setSkipNonMusic] = useState(false);
   const [videoOptions, setVideoOptions] = useState<VideoMatchOptions>(DEFAULT_VIDEO_MATCH_OPTIONS);
   const [editVideoOptions, setEditVideoOptions] = useState<VideoMatchOptions>(
     DEFAULT_VIDEO_MATCH_OPTIONS,
@@ -428,6 +429,7 @@ export function RulesPage({
   const [editCreatingTargetPlaylist, setEditCreatingTargetPlaylist] = useState(false);
   const [editSkipInstrumental, setEditSkipInstrumental] = useState(false);
   const [editSkipRemix, setEditSkipRemix] = useState(false);
+  const [editSkipNonMusic, setEditSkipNonMusic] = useState(false);
   const [editExcludeKeywords, setEditExcludeKeywords] = useState('');
   const [editDeleteCircuitRatio, setEditDeleteCircuitRatio] = useState(30);
   const [editNotFoundRetryDays, setEditNotFoundRetryDays] = useState(7);
@@ -731,6 +733,7 @@ export function RulesPage({
           versionPolicy,
           pollIntervalMinutes,
           enabled: true,
+          skipNonMusic,
           videoOptions: dstAcc && isVideoPlatform(dstAcc.platform) ? videoOptions : undefined,
         });
       }
@@ -739,6 +742,7 @@ export function RulesPage({
       setSourcePlaylistId('');
       setExtraSourceSlots([]);
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      setSkipNonMusic(false);
       setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
       userToggledCreateRef.current = true;
       setCreateOpen(false);
@@ -784,6 +788,7 @@ export function RulesPage({
     setEditTargetPlaylistName(rule.targetPlaylistName ?? '');
     setEditSkipInstrumental(Boolean(rule.skipInstrumental));
     setEditSkipRemix(Boolean(rule.skipRemix));
+    setEditSkipNonMusic(Boolean(rule.skipNonMusic));
     setEditExcludeKeywords(rule.excludeKeywords ?? '');
     setEditDeleteCircuitRatio(rule.deleteCircuitRatio ?? 30);
     setEditNotFoundRetryDays(rule.notFoundRetryDays ?? 7);
@@ -990,6 +995,7 @@ export function RulesPage({
         notes: editNotes.trim() || null,
         skipInstrumental: editSkipInstrumental,
         skipRemix: editSkipRemix,
+        skipNonMusic: editSkipNonMusic,
         excludeKeywords: editExcludeKeywords.trim() || null,
         deleteCircuitRatio: Math.min(Math.max(Number(editDeleteCircuitRatio) || 30, 10), 100),
         notFoundRetryDays: Math.min(Math.max(Number(editNotFoundRetryDays) || 7, 1), 90),
@@ -2115,6 +2121,36 @@ export function RulesPage({
                 />
               );
             })()}
+
+            {(() => {
+              const srcAcc = accounts.find((a) => a.id === sourceAccountId);
+              const hasMixedSource =
+                (srcAcc &&
+                  (isVideoPlatform(srcAcc.platform) || srcAcc.platform === 'youtube_music')) ||
+                extraSourceSlots.some((s) => {
+                  const a = accounts.find((acc) => acc.id === s.accountId);
+                  return a && (isVideoPlatform(a.platform) || a.platform === 'youtube_music');
+                });
+              if (!hasMixedSource) return null;
+              return (
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/80 dark:border-blue-900/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={skipNonMusic}
+                    onChange={(e) => setSkipNonMusic(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      {t('rules.skipNonMusicTitle')}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      {t('rules.skipNonMusicDesc')}
+                    </div>
+                  </div>
+                </label>
+              );
+            })()}
           </CardBody>
 
           <CardFooter>
@@ -2286,6 +2322,9 @@ export function RulesPage({
                       )}
                       {rule.skipRemix && (
                         <Pill tone="neutral">{t('rules.skipRemix')}</Pill>
+                      )}
+                      {rule.skipNonMusic && (
+                        <Pill tone="info">{t('rules.skipNonMusic')}</Pill>
                       )}
                       {rule.excludeKeywords?.trim() && (
                         <Pill tone="neutral">{t('rules.keywordFilter')}</Pill>
@@ -3156,6 +3195,23 @@ export function RulesPage({
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-zinc-400">
                             {t('rules.filtersOutRemixDj')}
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 sm:col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={editSkipNonMusic}
+                          onChange={(e) => setEditSkipNonMusic(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                            {t('rules.skipNonMusicTitle')}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                            {t('rules.skipNonMusicDesc')}
                           </div>
                         </div>
                       </label>
