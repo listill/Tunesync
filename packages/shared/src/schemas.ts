@@ -952,6 +952,7 @@ export const TransferMatchRequestSchema = z.object({
   targetPlaylistId: z.string().optional(),
   tracks: z.array(ParsedTransferTrackSchema).min(1).max(500),
   versionPolicy: VersionPolicySchema.optional().default('PREFER_STUDIO'),
+  videoOptions: VideoMatchOptionsSchema.optional(),
 });
 export type TransferMatchRequest = z.infer<typeof TransferMatchRequestSchema>;
 
@@ -969,6 +970,7 @@ export const TransferExportRequestSchema = z.object({
   accountId: z.string().optional(),
   playlistId: z.string().optional(),
   playlistName: z.string().max(200).optional(),
+  cleanVideoTitles: z.boolean().optional(),
   tracks: z.array(ParsedTransferTrackSchema).optional(),
 });
 export type TransferExportRequest = z.infer<typeof TransferExportRequestSchema>;

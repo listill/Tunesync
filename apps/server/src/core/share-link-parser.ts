@@ -19,12 +19,19 @@ import {
   type AccountContext,
   type AmRawSong,
   type AppleMusicCredentials,
+  type BilibiliCredentials,
   type PlatformCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
 import type { SyncService } from './sync-engine.js';
 import { splitArtistNames } from './playlist-formats.js';
 import { cleanVideoTrackForMusicSync } from './video-matcher.js';
+import {
+  extractBilibiliSpaceCollectionRef,
+  extractBilibiliVideoRef,
+  extractYouTubeVideoId,
+  parseVideoChapters,
+} from './video-chapters.js';
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -1140,8 +1147,70 @@ export async function parseShareLinkPlaylist(
   const effectiveUrl = detectedResolved ? resolvedUrl : extractedUrl;
 
   if (!detected) {
+    // Fallback: Bilibili UP Space Collections (/lists), Bilibili Multi-P Videos (BV/av), or YouTube Concert Chapters
+    const isBiliCollection = extractBilibiliSpaceCollectionRef(effectiveUrl) !== null;
+    const isBiliVideo =
+      /bilibili\.com|b23\.tv/i.test(effectiveUrl) && extractBilibiliVideoRef(effectiveUrl) !== null;
+    const isYtVideo =
+      /(?:youtube\.com|youtu\.be)/i.test(effectiveUrl) &&
+      extractYouTubeVideoId(effectiveUrl) !== null;
+
+    if (isBiliCollection || isBiliVideo || isYtVideo) {
+      let bilibiliAccount;
+      if (isBiliCollection || isBiliVideo) {
+        const boundId = findPreferredAccountId(ctx, 'bilibili');
+        if (boundId) {
+          try {
+            bilibiliAccount = syncService.loadAccountContext(boundId) as AccountContext<BilibiliCredentials>;
+          } catch {
+            // proceed in public mode
+          }
+        }
+      }
+      try {
+        const parsed = await parseVideoChapters(effectiveUrl, { bilibiliAccount });
+        const musicEntries = parsed.entries.filter((e) => !e.likelyNonMusic);
+        const keptEntries = musicEntries.length > 0 ? musicEntries : parsed.entries;
+        const skippedNonMusic = parsed.entries.length - keptEntries.length;
+        const warnings = [...parsed.warnings];
+        if (skippedNonMusic > 0) {
+          warnings.push(`已自动跳过 ${skippedNonMusic} 条疑似非歌曲片段（开场/MC/片尾）`);
+        }
+        if (parsed.collections && parsed.collections.length > 1) {
+          warnings.push(
+            `该 UP 主共有 ${parsed.collections.length} 个合集，当前已解析「${parsed.videoTitle}」；如需切换其他合集可前往「视频音乐库 → 合集 / 分 P 拆解」`,
+          );
+        }
+        const tracks: ParsedTransferTrack[] = keptEntries.map((entry, idx) => ({
+          index: idx,
+          title: entry.title,
+          artists: entry.artists,
+          ...(entry.album ? { album: entry.album } : {}),
+          ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
+          sourcePlatform: parsed.platform,
+          sourceTrackId: entry.videoId || parsed.videoId,
+          ...(entry.externalUrl ? { externalUrl: entry.externalUrl } : {}),
+          rawLine: entry.rawTitle,
+        }));
+        return {
+          sourceType: 'share_link',
+          detectedFormat: 'share_link',
+          detectedPlatform: parsed.platform,
+          playlistName: titleHint || parsed.videoTitle,
+          resolvedUrl: parsed.videoUrl,
+          tracks,
+          warnings,
+        };
+      } catch (err) {
+        throw new ShareLinkParseError(
+          err instanceof Error ? err.message : String(err),
+          400,
+        );
+      }
+    }
+
     throw new ShareLinkParseError(
-      '暂不支持该链接格式，请确认粘贴的是公开歌单链接（支持 QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、Tidal、Deezer、Qobuz、汽水音乐）',
+      '暂不支持该链接格式，请确认粘贴的是公开歌单、B 站收藏夹/合集/多 P 视频或 YouTube 播放列表/章节视频链接',
       400,
     );
   }
@@ -1177,8 +1246,11 @@ export async function parseShareLinkPlaylist(
         detected.playlistId,
       );
     }
+    const isMainYouTubeHost =
+      detected.platform === 'youtube_music' &&
+      /(?:^https?:\/\/)?(?:www\.|m\.)?youtube\.com\//i.test(effectiveUrl);
     const normalizedTracks =
-      detected.platform === 'bilibili'
+      detected.platform === 'bilibili' || isMainYouTubeHost
         ? canonicalTracks.map((t) => cleanVideoTrackForMusicSync(t))
         : canonicalTracks;
     const playableTracks = normalizedTracks.filter((t) => t.availability !== 'UNAVAILABLE');

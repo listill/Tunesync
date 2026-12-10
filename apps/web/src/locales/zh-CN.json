@@ -2123,7 +2123,7 @@
   "transfer.parseFormat": "解析格式",
   "transfer.parsePublicLink": "解析公开链接",
   "transfer.parsePublicPlaylist": "解析公开歌单",
-  "transfer.parseThePublicLink": "先解析公开链接提取歌单与曲目列表，再选择下方任意格式生成文件。",
+  "transfer.parseThePublicLink": "免登解析公开音乐歌单、B 站收藏夹/合集/多 P 视频或 YouTube 播放列表/章节视频，再选择下方任意格式生成文件。",
   "transfer.parseTracklist": "解析歌单清单",
   "transfer.parsed": "已解析：「{{value}}」",
   "transfer.parsedDiscogsTracksTracks": "Discogs 唱片曲目解析成功：「{{resPlaylistName}}」共 {{tracksLength}} 首曲目",
@@ -2201,7 +2201,7 @@
   "transfer.supportsDiscogsReleaseUrls": "支持 Discogs Release 链接、Master 专辑链接或纯数字 Release ID，自动展开唱片所有 A/B 面与分轨曲目。",
   "transfer.supportsM3u8CsvTxt": "支持 M3U8 / CSV / TXT 与纯文本曲目清单，自动识别列头与分隔符。",
   "transfer.supportsM3u8M3uCsv": "支持 .m3u8、.m3u、.csv、.tsv、.txt 格式",
-  "transfer.supportsPublicPlaylistsFrom": "QQ 音乐、网易云音乐、YouTube Music、Spotify、Apple Music、Tidal、Deezer、Qobuz 与汽水音乐公开歌单支持链接解析；可直接粘贴整段带中文文案的分享文本。",
+  "transfer.supportsPublicPlaylistsFrom": "支持主流音乐平台公开歌单，以及 B 站收藏夹、UP 主合集 (/lists)、多 P 专辑 (BV...) 与 YouTube 播放列表/演唱会章节视频；可直接粘贴整段分享文案。",
   "transfer.supportsPublicShareLinks": "支持各大音乐 App 分享链接，可直接粘贴带中文文案的分享口令。",
   "transfer.switchCandidateOptions": "切换候选版本（共 {{candidatesLength}} 个）：",
   "transfer.targetPlaylistMode": "目标歌单方式",
@@ -2485,5 +2485,7 @@
   "videoLibrary.chaptersMatchedSummary": "匹配完成：命中 {{matched}} / {{total}} 首曲目",
   "videoLibrary.chaptersNothingToCommit": "没有需要新写入的曲目（可能均已存在或未匹配）",
   "videoLibrary.chaptersCommitSuccess": "已成功导入 {{added}} 首曲目到歌单「{{playlist}}」",
-  "videoLibrary.chaptersExportDone": "已导出 {{count}} 首曲目为 M3U8 歌单文件"
+  "videoLibrary.chaptersExportDone": "已导出 {{count}} 首曲目为 M3U8 歌单文件",
+  "transfer.cleanVideoTitlesLabel": "自动清洗视频标题为规范歌名与歌手",
+  "transfer.cleanVideoTitlesHelp": "导出 B 站 / YouTube 列表时自动去除【4K】、官方MV、UP主后缀等杂词并提取真实歌名与歌手，方便直接导入其他音乐软件。"
 }

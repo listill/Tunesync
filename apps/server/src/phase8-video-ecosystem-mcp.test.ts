@@ -540,7 +540,61 @@ describe('Phase 8: Video Music Ecosystem Deepening & 46-Tool MCP Parity', () => 
       expect(listSubsRes.statusCode).toBe(200);
       expect((listSubsRes.json() as unknown[]).length).toBe(1);
 
-      // 4) Enable MCP and verify all 46 tools over Streamable HTTP MCP transport
+      // 4) Share-link transfer parsing supports Bilibili /lists collections & YouTube chapters directly
+      const linkColRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/transfer/parse-link',
+        payload: { url: 'https://space.bilibili.com/3690981392124599/lists' },
+      });
+      expect(linkColRes.statusCode).toBe(200);
+      expect(linkColRes.json()).toMatchObject({
+        detectedPlatform: 'bilibili',
+        playlistName: '华语金曲无损合集',
+      });
+      expect((linkColRes.json() as { tracks: unknown[] }).tracks).toHaveLength(2);
+
+      const linkYtChapters = await server.app.inject({
+        method: 'POST',
+        url: '/api/transfer/parse-link',
+        payload: { url: 'https://www.youtube.com/watch?v=ytConcert01' },
+      });
+      expect(linkYtChapters.statusCode).toBe(200);
+      const ytChBody = linkYtChapters.json() as {
+        detectedPlatform: string;
+        tracks: Array<{ title: string }>;
+      };
+      expect(ytChBody.detectedPlatform).toBe('youtube');
+      // Intro and Credits auto-skipped as non-music chapters, keeping Higher Power & Fix You
+      expect(ytChBody.tracks.map((t) => t.title)).toEqual(['Higher Power', 'Fix You']);
+
+      // 5) Export from Bilibili creator feed cleans video titles by default, or preserves raw when cleanVideoTitles=false
+      const cleanExportRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/transfer/export',
+        payload: {
+          format: 'txt',
+          accountId: biliAcc.id,
+          playlistId: 'creator:40966108?limit=10',
+          cleanVideoTitles: true,
+        },
+      });
+      expect(cleanExportRes.statusCode).toBe(200);
+      expect((cleanExportRes.json() as { content: string }).content).toContain('晴天 - 周杰伦');
+
+      const rawExportRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/transfer/export',
+        payload: {
+          format: 'txt',
+          accountId: biliAcc.id,
+          playlistId: 'creator:40966108?limit=10',
+          cleanVideoTitles: false,
+        },
+      });
+      expect(rawExportRes.statusCode).toBe(200);
+      expect((rawExportRes.json() as { content: string }).content).toContain('官方高清MV');
+
+      // 6) Enable MCP and verify all 46 tools over Streamable HTTP MCP transport
       const mcpToken = 'ts_mcp_phase8_test_token_123456';
       server.mcpSettings.update({ enabled: true, readOnly: false, token: mcpToken });
 

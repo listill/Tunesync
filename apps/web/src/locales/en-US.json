@@ -2123,7 +2123,7 @@
   "transfer.parseFormat": "Parse Format",
   "transfer.parsePublicLink": "Parse Public Link",
   "transfer.parsePublicPlaylist": "Parse Public Playlist",
-  "transfer.parseThePublicLink": "Parse the public link first to extract tracks, then choose an export format below.",
+  "transfer.parseThePublicLink": "Parse public music playlists, Bilibili folders/collections/multi-P videos, or YouTube playlists/chapters without login, then choose an export format below.",
   "transfer.parseTracklist": "Parse Tracklist",
   "transfer.parsed": "Parsed: \"{{value}}\"",
   "transfer.parsedDiscogsTracksTracks": "Parsed Discogs tracks: \"{{resPlaylistName}}\" ({{tracksLength}} tracks)",
@@ -2201,7 +2201,7 @@
   "transfer.supportsDiscogsReleaseUrls": "Supports Discogs Release URLs, Master album URLs, or numeric Release IDs. Automatically expands all vinyl sides and tracklists.",
   "transfer.supportsM3u8CsvTxt": "Supports M3U8 / CSV / TXT and plain text tracklists with automatic header and delimiter detection.",
   "transfer.supportsM3u8M3uCsv": "Supports .m3u8, .m3u, .csv, .tsv, .txt formats",
-  "transfer.supportsPublicPlaylistsFrom": "Supports public playlists from QQ Music, NetEase Music, YouTube Music, Spotify, Apple Music, Tidal, Deezer, Qobuz, and Qishui Music. You can paste full copied share messages directly.",
+  "transfer.supportsPublicPlaylistsFrom": "Supports public music playlists plus Bilibili favorite folders, creator collections (/lists), multi-P albums (BV...), and YouTube playlists or concert chapter videos.",
   "transfer.supportsPublicShareLinks": "Supports public share links from major music apps, including full copied share messages.",
   "transfer.switchCandidateOptions": "Switch candidate ({{candidatesLength}} options):",
   "transfer.targetPlaylistMode": "Target Playlist Mode",
@@ -2485,5 +2485,7 @@
   "videoLibrary.chaptersMatchedSummary": "Matched {{matched}} / {{total}} tracks",
   "videoLibrary.chaptersNothingToCommit": "No new tracks to add (already present or unmatched)",
   "videoLibrary.chaptersCommitSuccess": "Imported {{added}} tracks into {{playlist}}",
-  "videoLibrary.chaptersExportDone": "Exported {{count}} tracks as M3U8"
+  "videoLibrary.chaptersExportDone": "Exported {{count}} tracks as M3U8",
+  "transfer.cleanVideoTitlesLabel": "Clean video titles into standard Track & Artist",
+  "transfer.cleanVideoTitlesHelp": "Automatically strips [4K], Official MV, and uploader tags when exporting Bilibili / YouTube lists for clean import into music apps."
 }

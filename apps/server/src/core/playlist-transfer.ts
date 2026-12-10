@@ -1,22 +1,24 @@
-import type {
-  CanonicalTrack,
-  DiscogsFolderDto,
-  DiscogsFoldersRequest,
-  MatchCandidate,
-  ParsedTransferTrack,
-  Platform,
-  TrackVersionType,
-  TransferCommitRequest,
-  TransferCommitResultDto,
-  TransferExportRequest,
-  TransferExportResultDto,
-  TransferMatchItemDto,
-  TransferMatchRequest,
-  TransferMatchResultDto,
-  TransferParseDiscogsRequest,
-  TransferParseFileRequest,
-  TransferParseLinkRequest,
-  TransferParseResultDto,
+import {
+  isVideoPlatform,
+  type CanonicalTrack,
+  type DiscogsFolderDto,
+  type DiscogsFoldersRequest,
+  type MatchCandidate,
+  type ParsedTransferTrack,
+  type Platform,
+  type TrackVersionType,
+  type TransferCommitRequest,
+  type TransferCommitResultDto,
+  type TransferExportRequest,
+  type TransferExportResultDto,
+  type TransferMatchItemDto,
+  type TransferMatchRequest,
+  type TransferMatchResultDto,
+  type TransferParseDiscogsRequest,
+  type TransferParseFileRequest,
+  type TransferParseLinkRequest,
+  type TransferParseResultDto,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import type { DbContext } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
@@ -35,6 +37,7 @@ import {
   parseDiscogsSource,
 } from './discogs.js';
 import { areTitlesMutuallyExclusive, artistSimilarity, titleSimilarity } from './matcher.js';
+import { cleanVideoTrackForMusicSync, evaluateVideoCandidate } from './video-matcher.js';
 import {
   parsePlaylistContent,
   serializeToCsv,
@@ -181,7 +184,12 @@ function sanitizeExportFileName(name: string, ext: string): string {
 
 function isPublicOnlyAccount(platform: Platform, authMode: string): boolean {
   return (
-    (platform === 'qqmusic' || platform === 'netease' || platform === 'youtube_music') &&
+    (platform === 'qqmusic' ||
+      platform === 'netease' ||
+      platform === 'youtube_music' ||
+      platform === 'deezer' ||
+      platform === 'bilibili' ||
+      platform === 'youtube') &&
     authMode === 'public_only'
   );
 }
@@ -422,6 +430,19 @@ export class PlaylistTransferService {
           return desiredVersion === 'ANY' || cls.versionType === desiredVersion;
         });
 
+      const targetIsVideo = isVideoPlatform(targetAccount.platform);
+      const effectiveVideoOptions: VideoMatchOptions | undefined = targetIsVideo
+        ? {
+            contentMode: req.videoOptions?.contentMode ?? 'STUDIO_AUDIO',
+            preferOfficialLabels: req.videoOptions?.preferOfficialLabels ?? true,
+            preferredCreators: req.videoOptions?.preferredCreators ?? [],
+            blockedCreators: req.videoOptions?.blockedCreators ?? [],
+            strictCreatorsOnly: req.videoOptions?.strictCreatorsOnly ?? false,
+            preferSinglePart: req.videoOptions?.preferSinglePart ?? true,
+            minQuality: req.videoOptions?.minQuality ?? 'HD_720P',
+          }
+        : undefined;
+
       if (!isrcHasDesired) {
         try {
           const searchResults = await adapter.searchTracks(targetAccount, {
@@ -429,6 +450,7 @@ export class PlaylistTransferService {
             artists: input.artists,
             rawQuery,
             limit: 10,
+            ...(effectiveVideoOptions ? { videoOptions: effectiveVideoOptions } : {}),
           });
           for (const cand of searchResults) {
             if (cand.availability !== 'UNAVAILABLE' && !candidateMap.has(cand.trackId)) {
@@ -447,6 +469,7 @@ export class PlaylistTransferService {
               artists: [],
               rawQuery: cleanedTitle,
               limit: 10,
+              ...(effectiveVideoOptions ? { videoOptions: effectiveVideoOptions } : {}),
             });
             for (const cand of titleOnlyResults) {
               if (cand.availability !== 'UNAVAILABLE' && !candidateMap.has(cand.trackId)) {
@@ -467,7 +490,34 @@ export class PlaylistTransferService {
       }> = [];
 
       for (const cand of candidateMap.values()) {
-        const cls = classifyTrackByRules(cand);
+        const videoEval = targetIsVideo
+          ? evaluateVideoCandidate(pseudoTrack, cand, effectiveVideoOptions)
+          : null;
+        if (
+          videoEval &&
+          (videoEval.rejectedByStrictCreators ||
+            videoEval.rejectedByBlockedCreator ||
+            videoEval.rejectedByDurationMismatch)
+        ) {
+          continue;
+        }
+
+        const cleanedVideoCand = targetIsVideo
+          ? cleanVideoTrackForMusicSync(cand, {
+              pairedTitle: pseudoTrack.title,
+              pairedArtists: pseudoTrack.artists,
+            })
+          : null;
+
+        const rawCls = classifyTrackByRules(cand);
+        const cls =
+          targetIsVideo && videoEval?.inferredLive && rawCls.versionType === 'STUDIO'
+            ? {
+                ...rawCls,
+                versionType: 'LIVE' as const,
+                reason: '视频标题/标签命中现场演出特征',
+              }
+            : rawCls;
         const isrcMatched =
           usedIsrcHit && Boolean(normIsrc) && normalizeIsrc(cand.isrc) === normIsrc;
 
@@ -475,9 +525,26 @@ export class PlaylistTransferService {
           continue;
         }
 
-        const sTitle = isrcMatched ? 1.0 : titleSimilarity(pseudoTrack, cand);
-        const sArtist =
+        let sTitle = isrcMatched ? 1.0 : titleSimilarity(pseudoTrack, cand);
+        if (!isrcMatched && cleanedVideoCand) {
+          sTitle = Math.max(sTitle, titleSimilarity(pseudoTrack, cleanedVideoCand));
+        }
+
+        let sArtist =
           input.artists.length > 0 ? artistSimilarity(input.artists, cand.artists) : 0.7;
+        if (targetIsVideo && cleanedVideoCand && input.artists.length > 0) {
+          sArtist = Math.max(sArtist, artistSimilarity(input.artists, cleanedVideoCand.artists));
+          if (sArtist < 0.85) {
+            const lowerTitle = cand.title.toLowerCase();
+            const foundInTitle = input.artists.some(
+              (a) => a.trim().length >= 2 && lowerTitle.includes(a.trim().toLowerCase()),
+            );
+            if (foundInTitle) {
+              sArtist = Math.max(sArtist, 0.94);
+            }
+          }
+        }
+
         const sDur = durationScore(input.durationMs, cand.durationMs);
         const sVer = versionPreferenceScore(desiredVersion, cls.versionType);
 
@@ -494,7 +561,8 @@ export class PlaylistTransferService {
               0.15 * sDur +
               0.15 * sVer -
               artistPenalty -
-              titlePenalty,
+              titlePenalty +
+              (videoEval?.delta ?? 0),
           ),
         );
         if (!isrcMatched && sTitle === 0) {
@@ -510,6 +578,9 @@ export class PlaylistTransferService {
           );
         }
         reasonParts.push(`版本=${cls.versionType}`);
+        if (videoEval && videoEval.reasons.length > 0) {
+          reasonParts.push(...videoEval.reasons.slice(0, 3));
+        }
 
         const alreadyInTarget = targetPlaylistId
           ? existingTrackIdSet.has(cand.trackId)
@@ -845,7 +916,12 @@ export class PlaylistTransferService {
         throw new PlaylistTransferError('指定的平台账号不存在', 404);
       }
       const adapter = this.adapters.get(account.platform);
-      const canonicalTracks = await adapter.getPlaylistTracks(account, req.playlistId.trim());
+      const rawTracks = await adapter.getPlaylistTracks(account, req.playlistId.trim());
+      const shouldCleanVideo =
+        isVideoPlatform(account.platform) && req.cleanVideoTitles !== false;
+      const canonicalTracks = shouldCleanVideo
+        ? rawTracks.map((t) => cleanVideoTrackForMusicSync(t))
+        : rawTracks;
       tracks = canonicalTracksToTransferTracks(canonicalTracks);
       playlistName = playlistName || `playlist-${req.playlistId.trim()}`;
     } else {

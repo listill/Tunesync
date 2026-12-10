@@ -35,25 +35,27 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type {
-  DiscogsFolderDto,
-  DiscogsSource,
-  MatchCandidate,
-  ParsedTransferTrack,
-  Platform,
-  PlatformAccountDto,
-  PlaylistSummary,
-  TrackVersionType,
-  TransferCommitResultDto,
-  TransferExportFormat,
-  TransferExportResultDto,
-  TransferFileFormat,
-  TransferMatchItemDto,
-  TransferMatchResultDto,
-  TransferMatchStatus,
-  TransferParseResultDto,
-  TransferTextOrder,
-  VersionPolicy,
+import {
+  isVideoPlatform,
+  type DiscogsFolderDto,
+  type DiscogsSource,
+  type MatchCandidate,
+  type ParsedTransferTrack,
+  type Platform,
+  type PlatformAccountDto,
+  type PlaylistSummary,
+  type TrackVersionType,
+  type TransferCommitResultDto,
+  type TransferExportFormat,
+  type TransferExportResultDto,
+  type TransferFileFormat,
+  type TransferMatchItemDto,
+  type TransferMatchResultDto,
+  type TransferMatchStatus,
+  type TransferParseResultDto,
+  type TransferTextOrder,
+  type VersionPolicy,
+  type VideoMatchOptions,
 } from '@tunesync/shared';
 import { api } from '../api';
 import discogsPng from '../assets/discogs.png';
@@ -68,6 +70,11 @@ import { localizeAlertMessage, localizeMatchReason, useI18n, type TranslationKey
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
+  DEFAULT_VIDEO_MATCH_OPTIONS,
+  VideoMatchOptionsPanel,
+} from '../components/VideoMatchOptionsPanel';
+import { VideoEmbedPlayer, type VideoEmbedTarget } from '../components/VideoEmbedPlayer';
+import {
   AlertBanner,
   Button,
   Card,
@@ -77,10 +84,12 @@ import {
   EmptyState,
   FormField,
   Input,
+  Modal,
   PageHeader,
   Pill,
   SegmentedControl,
   Select,
+  Switch,
   Textarea,
   cn,
   type SelectOption,
@@ -293,6 +302,10 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
   const [targetPlaylistId, setTargetPlaylistId] = useState('');
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [versionPolicy, setVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
+  const [videoMatchOptions, setVideoMatchOptions] = useState<VideoMatchOptions>(
+    DEFAULT_VIDEO_MATCH_OPTIONS,
+  );
+  const [videoEmbedTarget, setVideoEmbedTarget] = useState<VideoEmbedTarget | null>(null);
 
   // Step 3: Match & Commit
   const [matching, setMatching] = useState(false);
@@ -321,6 +334,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
 
   const [exportFormat, setExportFormat] = useState<TransferExportFormat>('m3u8');
   const [exportTextOrder, setExportTextOrder] = useState<TransferTextOrder>('title_artist');
+  const [exportCleanVideoTitles, setExportCleanVideoTitles] = useState(true);
   const [exportingDownload, setExportingDownload] = useState(false);
   const [exportingPreview, setExportingPreview] = useState(false);
   const [exportPreview, setExportPreview] = useState<TransferExportResultDto | null>(null);
@@ -911,11 +925,14 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     setMatchError(null);
     setCommitResult(null);
     try {
+      const selectedTargetAcc = writableAccounts.find((a) => a.id === targetAccountId);
+      const isTargetVideo = Boolean(selectedTargetAcc && isVideoPlatform(selectedTargetAcc.platform));
       const res = await api.matchTransferTracks({
         targetAccountId,
         targetPlaylistId: targetPlaylistMode === 'existing' ? targetPlaylistId : undefined,
         tracks: selectedParsedTracks,
         versionPolicy,
+        ...(isTargetVideo ? { videoOptions: videoMatchOptions } : {}),
       });
       setMatchResult(res);
       setMatchFilter('ALL');
@@ -1084,12 +1101,16 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         return null;
       }
       const pl = exportPlaylists.find((p) => p.id === trimmedPlaylistId);
+      const exportAcc = accounts.find((a) => a.id === exportAccountId);
       return {
         format: exportFormat,
         textOrder: exportFormat === 'txt' ? exportTextOrder : undefined,
         accountId: exportAccountId,
         playlistId: trimmedPlaylistId,
         playlistName: pl?.name,
+        ...(exportAcc && isVideoPlatform(exportAcc.platform)
+          ? { cleanVideoTitles: exportCleanVideoTitles }
+          : {}),
       };
     }
 
@@ -2173,6 +2194,23 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                             </FormField>
                           )}
                         </div>
+
+                        {(() => {
+                          const selectedTargetAcc = writableAccounts.find(
+                            (a) => a.id === targetAccountId,
+                          );
+                          if (!selectedTargetAcc || !isVideoPlatform(selectedTargetAcc.platform)) {
+                            return null;
+                          }
+                          return (
+                            <VideoMatchOptionsPanel
+                              targetPlatform={selectedTargetAcc.platform}
+                              targetAccountId={selectedTargetAcc.id}
+                              value={videoMatchOptions}
+                              onChange={setVideoMatchOptions}
+                            />
+                          );
+                        })()}
                       </>
                     )}
 
@@ -2474,7 +2512,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                     )}
                                   </div>
 
-                                  {activeCand.track.previewUrl && (
+                                  {activeCand.track.previewUrl ? (
                                     <Button
                                       variant="secondary"
                                       size="xs"
@@ -2499,7 +2537,29 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                                         </>
                                       )}
                                     </Button>
-                                  )}
+                                  ) : activeCand.track.platform === 'bilibili' ||
+                                    activeCand.track.platform === 'youtube' ? (
+                                    <Button
+                                      variant="secondary"
+                                      size="xs"
+                                      onClick={() =>
+                                        setVideoEmbedTarget({
+                                          platform: activeCand.track.platform as
+                                            | 'bilibili'
+                                            | 'youtube',
+                                          videoId: activeCand.track.trackId,
+                                          title: activeCand.track.title,
+                                          creatorName:
+                                            activeCand.track.channelName ||
+                                            activeCand.track.artists[0],
+                                          externalUrl: activeCand.track.externalUrl,
+                                        })
+                                      }
+                                    >
+                                      <Play className="size-3.5" />
+                                      {t('videoLibrary.embedPlay')}
+                                    </Button>
+                                  ) : null}
                                 </div>
                               ) : (
                                 <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-400 dark:text-zinc-500">
@@ -2762,6 +2822,30 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                       )}
                     </div>
                   )}
+                  {(() => {
+                    const exportAcc = accounts.find((a) => a.id === exportAccountId);
+                    if (!exportAcc || !isVideoPlatform(exportAcc.platform)) return null;
+                    return (
+                      <div className="rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/40 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
+                            {t('transfer.cleanVideoTitlesLabel')}
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                            {t('transfer.cleanVideoTitlesHelp')}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={exportCleanVideoTitles}
+                          onChange={(checked) => {
+                            setExportCleanVideoTitles(checked);
+                            setExportPreview(null);
+                          }}
+                          ariaLabel={t('transfer.cleanVideoTitlesLabel')}
+                        />
+                      </div>
+                    );
+                  })()}
                 </>
               )}
 
@@ -2991,6 +3075,17 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
           )}
         </div>
       )}
+
+      {/* Official Embed Video Preview Modal for matched Bilibili / YouTube candidates */}
+      <Modal
+        open={Boolean(videoEmbedTarget)}
+        onClose={() => setVideoEmbedTarget(null)}
+        title={videoEmbedTarget?.title ?? ''}
+        description={videoEmbedTarget?.creatorName}
+        size="xl"
+      >
+        {videoEmbedTarget && <VideoEmbedPlayer target={videoEmbedTarget} />}
+      </Modal>
     </div>
   );
 }
