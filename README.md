@@ -44,9 +44,9 @@ No extra streaming paywalls, broad catalog coverage, and rich live stages & offi
 
 | How Video Matching Stays Clean & Accurate | Highlights |
 | --- | --- |
-| **Official Artist & Label Priority** | Prioritizes verified artist channels (`Vevo`, `Topic`) and curated official label presets (Sony Music China, Warner, Universal, JVR, THE FIRST TAKE); supports drag-ranked preferred creators and creator blacklists |
-| **Mode & HD Quality Gates** | Per-rule `STUDIO_AUDIO / OFFICIAL_MV / LIVE_CONCERT / ANY` modes; 720p+/1080p+ resolution gates and duration guards automatically filter out low-res rips, fan covers, and commentary medleys |
-| **AI Music Purifier (Exclude Non-Music)** | Batch-classifies mixed playlists (YouTube Liked Videos, YT Music, Bilibili Favorites) to flag podcasts, vlogs, reactions, and tutorials; auto-exclude non-music during sync or extract pure music into a standalone playlist |
+| **Official MV/Audio Supremacy & View Weight** | Verified artist & record label channels (`Vevo`, `Topic`, Sony, Warner, Universal, JVR, THE FIRST TAKE) always rank above third-party uploads, reinforced by view-count authority; supports drag-ranked preferred creators and blacklists |
+| **Coexisting Priority Order & HD Gates** | Enable and drag-rank `OFFICIAL_MV`, `STUDIO_AUDIO`, and `LIVE_PERFORMANCE` together (default `Official MV > Studio Audio`); 720p+/1080p+ quality gates, duration guards, and single-part preference reject low-res rips and covers |
+| **Multi-Signal AI Music Purifier** | Combines YouTube's bottom Music Attribution card, video category/zone, Topic Graph tags, rules, and AI to flag podcasts, vlogs, reactions, and tutorials; auto-exclude during sync or extract pure music to a standalone playlist |
 | **Video Music Library Workbench** | Official `<iframe>` embed playback & A/B replacement comparison, dead video alerts with safe add-before-remove swap, creator auto-follow, and Bilibili collections (`/lists`) / multi-P / YouTube chapter extraction |
 
 ---
@@ -109,14 +109,17 @@ No extra streaming paywalls, broad catalog coverage, and rich live stages & offi
 
 ## Feature Matrix
 
-| Area | Features |
+| Area | Capabilities |
 | --- | --- |
-| **Sync & Automation** | `APPEND_ONLY`, `MIRROR` (30% anti-wipe circuit breaker), 3-way `BIDIRECTIONAL`, `1 → N` fan-out, `N → 1` aggregation, Smart Dynamic Playlists, Ephemeral Official Playlist Auto-Archiver |
-| **Matching & AI** | Studio / Live / Strict version policies, ISRC & MusicBrainz backfill, CJK/English artist alias alignment, pluggable AI (Disabled / Ollama / OpenAI-compatible), **AI Non-Music Filter & Purifier** |
-| **Library & Audit** | Tracks / Artists / Albums views, custom tags & AI auto-tagging, full-text cached lyrics search, multi-source LRC lyrics & 30s previews, duplicate/cover/mismatch audit with **Confirm Match** learning |
-| **Monitoring & Insights** | Scheduled dead/grayed-out track scanner & cross-platform rescue, live playlist Diff & safe dedup, Shift-click review queue, ECharts analytics, **ListenBrainz / Last.fm** scrobble chart sync |
-| **Transfer & Interop** | `.m3u8` / `.csv` / TXT / **Apple Music `Library.xml`** bidirectional transfer, public share link parser (incl. Qishui & Bilibili/YT chapters), **Discogs** vinyl/CD collection import |
-| **Security & Ops** | AES-256-GCM local encryption, Cookie Sanitizer & in-place credential refresh, password lock screen, rolling local + **WebDAV passphrase-encrypted backups**, Feishu/DingTalk/Discord/Telegram/Bark alerts, async job polling (504-proof) |
+| **Sync Topologies & Automation** | `APPEND_ONLY` · `MIRROR` (30% anti-wipe circuit breaker) · 3-way snapshot `BIDIRECTIONAL` · `1 → N` fan-out · `N → 1` aggregation · Dry Run preview · Live SSE terminal |
+| **Smart Rules & Ephemeral Archives** | Smart Dynamic Playlists (tags/version/language/decade/duration/stars) · Auto-archiving for ephemeral mixes (NetEase Daily/Radar, Spotify Discover Weekly/Release Radar, Apple Music mixes, YT Music Home, Deezer Flow, QQ Radar) |
+| **Local Libraries & Folder Scan** | Direct **Navidrome / Jellyfin / Plex** sync (zero rate limits) · Zero-dep local music folder tag scanner (FLAC/ALAC/MP3/M4A/OGG/Opus/WAV) · Local-path `.m3u8` export & purchase wishlist (Bandcamp / Qobuz / Discogs) |
+| **Matching & Pluggable AI** | Studio / Live / Strict version policies · ISRC & MusicBrainz backfill · CJK/English alias alignment (`opencc-js`) · Pluggable AI (Disabled / Ollama / OpenAI-compatible) · Official MV/audio priority, view-count weighting & AI Non-Music Purifier |
+| **Library & Quality Audit** | Tracks / Artists / Albums views · Custom tags & AI auto-tagging · Floating bulk organizer · Multi-source LRC lyrics (LRCLIB / NetEase / QQ) & full-text lyrics search · 30s previews · Duplicate/cover/mismatch audit with **Confirm Match** alias learning |
+| **Monitoring, Insights & Rescue** | Scheduled dead/grayed-out track scanner & cross-platform rescue · Live playlist Diff & safe dedup · Shift-click review queue · ECharts coverage & gap analytics · **ListenBrainz / Last.fm** scrobble chart sync |
+| **Transfer & Interop** | `.m3u8` / `.csv` / TXT / **Apple Music `Library.xml`** bidirectional transfer · Public share link parser (incl. Qishui & Bilibili/YT chapters) · **Discogs** vinyl/CD collection import |
+| **Alerts & Missing-Track Webhook** | Feishu / DingTalk / Discord / Slack Webhooks · Telegram Bot · Bark (iOS) · **Missing-Track Webhook** (notifies self-hosted library workflows when tracks fail to match) |
+| **Security, Backup & Ops** | Local AES-256-GCM credential encryption · Cookie Sanitizer & in-place credential refresh · Password lock screen & rate limiting · Rolling local + **WebDAV passphrase-encrypted backups** · Bilingual UI & Light/Dark themes · Online GitHub Releases update check · 504-proof async jobs |
 
 ---
 
@@ -201,7 +204,7 @@ Open `http://127.0.0.1:3000` in your browser.
 pnpm install
 pnpm dev                   # Development (API :3000 + Web :5173)
 pnpm build && pnpm start   # Production single-port server (:3000)
-pnpm test                  # Full suite (19 test suites / 167 tests)
+pnpm test                  # Full suite (19 test suites / 169 tests)
 ```
 
 <details>
