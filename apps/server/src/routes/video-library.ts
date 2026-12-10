@@ -1,15 +1,23 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import {
   isVideoPlatform,
+  VideoChaptersParseSchema,
+  VideoCreatorResolveSchema,
+  VideoCreatorSubscriptionCreateSchema,
+  VideoCreatorUploadsQuerySchema,
   VideoLibraryItemsQuerySchema,
   VideoLibraryReplaceSchema,
   VideoLibrarySearchCandidatesSchema,
+  VideoMatchOptionsSchema,
   type CanonicalTrack,
   type MappingStatus,
   type Platform,
   type PreferredCreator,
+  type SyncRunStatus,
   type TrackVersionType,
+  type VersionPolicy,
   type VideoLibraryItemDto,
   type VideoLibraryLinkedTrackDto,
   type VideoLibraryListResponseDto,
@@ -18,6 +26,7 @@ import {
 } from '@tunesync/shared';
 import {
   deadTrackFindings,
+  platformAccounts,
   syncRules,
   syncRuns,
   syncTrackMappings,
@@ -25,11 +34,22 @@ import {
   type DbContext,
 } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
+import type { AccountContext, BilibiliCredentials, YouTubeCredentials } from '../adapters/base.js';
 import type { SyncService } from '../core/sync-engine.js';
+import type { SyncScheduler } from '../core/scheduler.js';
 import {
   cleanVideoTrackForMusicSync,
   evaluateVideoCandidate,
 } from '../core/video-matcher.js';
+import {
+  formatCreatorFeedPlaylistId,
+  mapUploadsToPreviewDto,
+  parseCreatorFeedPlaylistId,
+  resolveVideoCreator,
+  ruleToCreatorSubscriptionDto,
+  scheduleCronToPollMinutes,
+} from '../core/video-creator-feed.js';
+import { parseVideoChapters } from '../core/video-chapters.js';
 
 function makeTrackKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
@@ -96,6 +116,7 @@ export function registerVideoLibraryRoutes(
   ctx: DbContext,
   adapters: AdapterRegistry,
   syncService: SyncService,
+  scheduler?: SyncScheduler,
 ): void {
   const playlistVideosCache = new Map<string, CachedPlaylistVideos>();
   const inflightPlaylistFetches = new Map<string, Promise<CanonicalTrack[]>>();
@@ -558,5 +579,378 @@ export function registerVideoLibraryRoutes(
     };
 
     return result;
+  });
+
+  // =========================================================================
+  // Phase 8.2: Creator Feed Auto-Follow (Resolve / Preview Uploads / Subscriptions)
+  // =========================================================================
+  const loadOrFallbackVideoAccount = (
+    platform: 'bilibili' | 'youtube',
+    accountId?: string,
+  ): AccountContext<BilibiliCredentials | YouTubeCredentials> => {
+    if (accountId) {
+      const loaded = syncService.loadAccountContext(accountId);
+      if (loaded.platform !== platform) {
+        throw new Error(`账号平台 (${loaded.platform}) 与目标平台 (${platform}) 不一致`);
+      }
+      return loaded as AccountContext<BilibiliCredentials | YouTubeCredentials>;
+    }
+    const existing = ctx.db
+      .select({ id: platformAccounts.id })
+      .from(platformAccounts)
+      .where(eq(platformAccounts.platform, platform))
+      .limit(1)
+      .get();
+    if (existing) {
+      return syncService.loadAccountContext(existing.id) as AccountContext<
+        BilibiliCredentials | YouTubeCredentials
+      >;
+    }
+    return {
+      id: `ephemeral-${platform}`,
+      platform,
+      displayName: platform,
+      storefront: platform === 'youtube' ? 'US' : 'CN',
+      authMode: 'public_only',
+      credentials:
+        platform === 'bilibili'
+          ? ({ mode: 'public_only' } as BilibiliCredentials)
+          : ({ mode: 'public_only', region: 'US' } as YouTubeCredentials),
+    };
+  };
+
+  app.post('/api/video-library/creators/resolve', async (req, reply) => {
+    const parsed = VideoCreatorResolveSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || '参数无效' });
+    }
+    const { platform, input, accountId } = parsed.data;
+    try {
+      const acc = loadOrFallbackVideoAccount(platform, accountId);
+      return await resolveVideoCreator(platform, input, acc, adapters);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/video-library/creators/uploads', async (req, reply) => {
+    const parsed = VideoCreatorUploadsQuerySchema.safeParse(req.query ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || '参数无效' });
+    }
+    const { platform, creatorId, accountId, musicOnly, limit } = parsed.data;
+    try {
+      const acc = loadOrFallbackVideoAccount(platform, accountId);
+      const sourcePlaylistId = formatCreatorFeedPlaylistId(platform, creatorId, {
+        musicOnly,
+        limit,
+      });
+      const videos = await adapters.get(platform).getPlaylistTracks(acc as never, sourcePlaylistId);
+      return mapUploadsToPreviewDto(platform, creatorId, sourcePlaylistId, videos);
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/video-library/subscriptions', async () => {
+    const allRules = ctx.db.select().from(syncRules).orderBy(desc(syncRules.createdAt)).all();
+    const accountRows = ctx.db
+      .select({
+        id: platformAccounts.id,
+        platform: platformAccounts.platform,
+        displayName: platformAccounts.displayName,
+      })
+      .from(platformAccounts)
+      .all();
+    const accMap = new Map(accountRows.map((a) => [a.id, a]));
+
+    const result = [];
+    for (const r of allRules) {
+      const srcAcc = accMap.get(r.sourceAccountId);
+      const tgtAcc = accMap.get(r.targetAccountId);
+      if (!srcAcc || !tgtAcc) continue;
+      if (!parseCreatorFeedPlaylistId(r.sourcePlaylistId)) continue;
+
+      const lastRun = ctx.db
+        .select({
+          startedAt: syncRuns.startedAt,
+          status: syncRuns.status,
+          addedCount: syncRuns.addedCount,
+          reviewCount: syncRuns.reviewCount,
+          notFoundCount: syncRuns.notFoundCount,
+        })
+        .from(syncRuns)
+        .where(and(eq(syncRuns.ruleId, r.id), eq(syncRuns.dryRun, false)))
+        .orderBy(desc(syncRuns.startedAt))
+        .limit(1)
+        .get();
+
+      const dto = ruleToCreatorSubscriptionDto({
+        id: r.id,
+        name: r.name,
+        enabled: r.enabled,
+        isRunning: syncService.isRuleRunning(r.id),
+        sourceAccountId: r.sourceAccountId,
+        sourceAccountName: srcAcc.displayName,
+        sourcePlatform: srcAcc.platform as Platform,
+        sourcePlaylistId: r.sourcePlaylistId,
+        sourcePlaylistName: r.sourcePlaylistName,
+        targetAccountId: r.targetAccountId,
+        targetAccountName: tgtAcc.displayName,
+        targetPlatform: tgtAcc.platform as Platform,
+        targetPlaylistId: r.targetPlaylistId,
+        targetPlaylistName: r.targetPlaylistName,
+        versionPolicy: r.versionPolicy as VersionPolicy,
+        pollIntervalMinutes: r.pollIntervalMinutes,
+        lastRunAt: lastRun?.startedAt ?? null,
+        lastRunStatus: (lastRun?.status as SyncRunStatus | undefined) ?? null,
+        lastRunSummary: lastRun
+          ? `+${lastRun.addedCount} / review ${lastRun.reviewCount} / miss ${lastRun.notFoundCount}`
+          : null,
+        createdAt: r.createdAt,
+      });
+      if (dto) result.push(dto);
+    }
+    return result;
+  });
+
+  app.post('/api/video-library/subscriptions', async (req, reply) => {
+    const parsed = VideoCreatorSubscriptionCreateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: parsed.error.issues[0]?.message || '追更规则参数无效',
+        details: parsed.error.flatten(),
+      });
+    }
+    const body = parsed.data;
+    const srcAcc = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.id, body.sourceAccountId))
+      .get();
+    const tgtAcc = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.id, body.targetAccountId))
+      .get();
+    if (!srcAcc || !isVideoPlatform(srcAcc.platform as Platform)) {
+      return reply.code(400).send({ error: '源账号必须是已连接的 Bilibili 或 YouTube 账号' });
+    }
+    if (!tgtAcc) {
+      return reply.code(400).send({ error: '目标音乐账号不存在' });
+    }
+
+    const platform = srcAcc.platform as 'bilibili' | 'youtube';
+    const sourcePlaylistId = formatCreatorFeedPlaylistId(platform, body.creatorId, {
+      musicOnly: body.musicOnly,
+      limit: body.limit,
+    });
+    const sourcePlaylistName = `追更: ${body.creatorName}`;
+    const ruleName =
+      body.name?.trim() ||
+      `${body.creatorName} → ${body.targetPlaylistName || tgtAcc.displayName}`;
+    const pollIntervalMinutes = scheduleCronToPollMinutes(body.scheduleCron);
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    ctx.db
+      .insert(syncRules)
+      .values({
+        id,
+        name: ruleName,
+        enabled: body.enabled ?? true,
+        sourceAccountId: body.sourceAccountId,
+        sourcePlaylistId,
+        sourcePlaylistName,
+        extraSourcesJson: null,
+        targetAccountId: body.targetAccountId,
+        targetPlaylistId: body.targetPlaylistId,
+        targetPlaylistName: body.targetPlaylistName || null,
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: body.versionPolicy ?? 'PREFER_STUDIO',
+        pollIntervalMinutes,
+        deleteCircuitRatio: 30,
+        notFoundRetryDays: 7,
+        videoOptionsJson: null,
+        createdAt: now,
+      })
+      .run();
+
+    scheduler?.reloadRule(id);
+
+    const dto = ruleToCreatorSubscriptionDto({
+      id,
+      name: ruleName,
+      enabled: body.enabled ?? true,
+      isRunning: false,
+      sourceAccountId: body.sourceAccountId,
+      sourceAccountName: srcAcc.displayName,
+      sourcePlatform: platform,
+      sourcePlaylistId,
+      sourcePlaylistName,
+      targetAccountId: body.targetAccountId,
+      targetAccountName: tgtAcc.displayName,
+      targetPlatform: tgtAcc.platform as Platform,
+      targetPlaylistId: body.targetPlaylistId,
+      targetPlaylistName: body.targetPlaylistName ?? null,
+      versionPolicy: body.versionPolicy ?? 'PREFER_STUDIO',
+      pollIntervalMinutes,
+      createdAt: now,
+    });
+
+    return reply.code(201).send(dto);
+  });
+
+  // =========================================================================
+  // Phase 8.4 helper: Block a creator across matching video sync rules
+  // =========================================================================
+  app.post('/api/video-library/creators/block', async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      accountId?: string;
+      playlistId?: string;
+      creatorId?: string;
+      creatorName?: string;
+    };
+    const accountId = typeof body.accountId === 'string' ? body.accountId.trim() : '';
+    const playlistId = typeof body.playlistId === 'string' ? body.playlistId.trim() : '';
+    const creatorId = typeof body.creatorId === 'string' ? body.creatorId.trim() : '';
+    const creatorName = typeof body.creatorName === 'string' ? body.creatorName.trim() : '';
+    if (!accountId || !creatorName) {
+      return reply.code(400).send({ error: 'accountId 与 creatorName 不能为空' });
+    }
+
+    const acc = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.id, accountId))
+      .get();
+    if (!acc || !isVideoPlatform(acc.platform as Platform)) {
+      return reply.code(400).send({ error: '仅支持对 Bilibili / YouTube 视频账号的规则拉黑创作者' });
+    }
+    const platform = acc.platform as 'bilibili' | 'youtube';
+
+    const allTargetRules = ctx.db
+      .select()
+      .from(syncRules)
+      .where(eq(syncRules.targetAccountId, accountId))
+      .all();
+    const matched = playlistId
+      ? allTargetRules.filter((r) => r.targetPlaylistId === playlistId)
+      : allTargetRules;
+    const rulesToUpdate = matched.length > 0 ? matched : allTargetRules;
+
+    if (rulesToUpdate.length === 0) {
+      return reply.code(404).send({ error: '未找到以该视频账号为目标的同步规则' });
+    }
+
+    let updatedCount = 0;
+    const normId = creatorId.toLowerCase();
+    const normName = creatorName.toLowerCase();
+
+    for (const rule of rulesToUpdate) {
+      let opts: VideoMatchOptions = {
+        contentMode: 'STUDIO_AUDIO',
+        preferOfficialLabels: true,
+        preferredCreators: [],
+        blockedCreators: [],
+        strictCreatorsOnly: false,
+        preferSinglePart: true,
+        minQuality: 'HD_720P',
+      };
+      if (rule.videoOptionsJson) {
+        try {
+          const p = VideoMatchOptionsSchema.safeParse(JSON.parse(rule.videoOptionsJson));
+          if (p.success) opts = p.data;
+        } catch {
+          // use defaults
+        }
+      }
+
+      const prevBlocked = opts.blockedCreators ?? [];
+      const alreadyBlocked = prevBlocked.some(
+        (b) =>
+          (normId && b.id && b.id.trim().toLowerCase() === normId) ||
+          b.name.trim().toLowerCase() === normName,
+      );
+      if (alreadyBlocked) continue;
+
+      const nextBlocked: PreferredCreator[] = [
+        ...prevBlocked,
+        {
+          id: creatorId || undefined,
+          name: creatorName,
+          platform,
+        },
+      ];
+      const nextPreferred = (opts.preferredCreators ?? []).filter(
+        (p) =>
+          !(normId && p.id && p.id.trim().toLowerCase() === normId) &&
+          p.name.trim().toLowerCase() !== normName,
+      );
+
+      ctx.db
+        .update(syncRules)
+        .set({
+          videoOptionsJson: JSON.stringify({
+            ...opts,
+            preferredCreators: nextPreferred,
+            blockedCreators: nextBlocked,
+          }),
+        })
+        .where(eq(syncRules.id, rule.id))
+        .run();
+      updatedCount += 1;
+    }
+
+    return {
+      ok: true,
+      creatorName,
+      creatorId: creatorId || undefined,
+      updatedRulesCount: updatedCount,
+      totalMatchedRules: rulesToUpdate.length,
+    };
+  });
+
+  // =========================================================================
+  // Phase 8.3: Bilibili Multi-P & YouTube Chapters Tracklist Extractor
+  // =========================================================================
+  app.post('/api/video-library/parse-chapters', async (req, reply) => {
+    const parsed = VideoChaptersParseSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message || '视频链接参数无效' });
+    }
+    const { url, accountId, mode } = parsed.data;
+    try {
+      let bilibiliAccount: AccountContext<BilibiliCredentials> | undefined;
+      if (accountId) {
+        try {
+          const loaded = syncService.loadAccountContext(accountId);
+          if (loaded.platform === 'bilibili') {
+            bilibiliAccount = loaded as AccountContext<BilibiliCredentials>;
+          }
+        } catch {
+          // proceed without auth
+        }
+      } else {
+        const existingBili = ctx.db
+          .select({ id: platformAccounts.id })
+          .from(platformAccounts)
+          .where(eq(platformAccounts.platform, 'bilibili'))
+          .limit(1)
+          .get();
+        if (existingBili) {
+          try {
+            bilibiliAccount = syncService.loadAccountContext(
+              existingBili.id,
+            ) as AccountContext<BilibiliCredentials>;
+          } catch {
+            // proceed without auth
+          }
+        }
+      }
+      return await parseVideoChapters(url, { mode, bilibiliAccount });
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 }

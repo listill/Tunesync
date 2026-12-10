@@ -8,8 +8,10 @@ import {
   ChevronRight,
   ExternalLink,
   Link2,
+  ListVideo,
   Music2,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Video,
@@ -29,6 +31,9 @@ import { api } from '../api';
 import { formatDuration, PlatformBadge, VersionBadge } from '../components/Badges';
 import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
+import { VideoEmbedPlayer, type VideoEmbedTarget } from '../components/VideoEmbedPlayer';
+import { VideoCreatorFeedPanel } from '../components/VideoCreatorFeedPanel';
+import { VideoChaptersExtractorPanel } from '../components/VideoChaptersExtractorPanel';
 import {
   Button,
   Card,
@@ -36,6 +41,7 @@ import {
   EmptyState,
   Input,
   Modal,
+  PageHeader,
   SegmentedControl,
   Select,
   Switch,
@@ -53,6 +59,7 @@ interface Props {
 }
 
 type StatusFilter = 'all' | 'linked' | 'unlinked' | 'dead';
+type VideoPageSection = 'library' | 'subscriptions' | 'chapters';
 
 const STORAGE_KEY = 'tunesync:video-library-selection';
 
@@ -211,6 +218,10 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     bilibili: PreferredCreator[];
     youtube: PreferredCreator[];
   }>({ bilibili: [], youtube: [] });
+  const [activeSection, setActiveSection] = useState<VideoPageSection>('library');
+  const [chaptersInitialUrl, setChaptersInitialUrl] = useState<string | undefined>(undefined);
+  const [previewItem, setPreviewItem] = useState<VideoLibraryItemDto | null>(null);
+  const [replaceEmbedTarget, setReplaceEmbedTarget] = useState<VideoEmbedTarget | null>(null);
 
   // Load curated official creator presets once
   useEffect(() => {
@@ -574,6 +585,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
   const openReplaceModal = (item: VideoLibraryItemDto) => {
     const initialQuery = item.suggestedSearchQuery || item.video.title;
     setReplacingItem(item);
+    setReplaceEmbedTarget(null);
     setReplaceQuery(initialQuery);
     setReplaceContentMode('STUDIO_AUDIO');
     setReplaceSelectedPreset(null);
@@ -715,25 +727,6 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
     }
   };
 
-  if (videoAccounts.length === 0) {
-    return (
-      <Card>
-        <CardBody>
-          <EmptyState
-            icon={<Video className="size-5" />}
-            title={t('videoLibrary.noAccountTitle')}
-            description={t('videoLibrary.noAccountDesc')}
-            action={
-              <Button variant="primary" size="sm" onClick={onNavigateAccounts}>
-                {t('videoLibrary.goConnectAccount')}
-              </Button>
-            }
-          />
-        </CardBody>
-      </Card>
-    );
-  }
-
   const playlistOptions: SelectOption[] = sortedPlaylists.map((pl) => {
     const inRule = rulePlaylistIdsForAccount.has(pl.id);
     const countPart = typeof pl.trackCount === 'number' ? String(pl.trackCount) : undefined;
@@ -758,6 +751,76 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
 
   return (
     <div className="space-y-5">
+      <PageHeader
+        title={t('videoLibrary.pageTitle')}
+        description={t('videoLibrary.pageDesc')}
+        actions={
+          <SegmentedControl<VideoPageSection>
+            value={activeSection}
+            onChange={setActiveSection}
+            options={[
+              {
+                value: 'library',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Video className="size-3.5" aria-hidden="true" />
+                    {t('videoLibrary.tabLibrary')}
+                  </span>
+                ),
+              },
+              {
+                value: 'subscriptions',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Radio className="size-3.5" aria-hidden="true" />
+                    {t('videoLibrary.tabSubscriptions')}
+                  </span>
+                ),
+              },
+              {
+                value: 'chapters',
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <ListVideo className="size-3.5" aria-hidden="true" />
+                    {t('videoLibrary.tabChapters')}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        }
+      />
+
+      {activeSection === 'subscriptions' ? (
+        <VideoCreatorFeedPanel
+          accounts={accounts}
+          onNotify={onNotify}
+          onRefreshGlobal={onRefresh}
+        />
+      ) : activeSection === 'chapters' ? (
+        <VideoChaptersExtractorPanel
+          accounts={accounts}
+          initialUrl={chaptersInitialUrl}
+          onClearInitialUrl={() => setChaptersInitialUrl(undefined)}
+          onNotify={onNotify}
+        />
+      ) : videoAccounts.length === 0 ? (
+        <Card>
+          <CardBody>
+            <EmptyState
+              icon={<Video className="size-5" />}
+              title={t('videoLibrary.noAccountTitle')}
+              description={t('videoLibrary.noAccountDesc')}
+              action={
+                <Button variant="primary" size="sm" onClick={onNavigateAccounts}>
+                  {t('videoLibrary.goConnectAccount')}
+                </Button>
+              }
+            />
+          </CardBody>
+        </Card>
+      ) : (
+        <div className="space-y-5 animate-ts-page">
       {/* Filter & Folder Toolbar */}
       <Card>
         <CardBody className="space-y-3.5">
@@ -969,12 +1032,12 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                     : 'border-slate-200/90 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',
                 )}
               >
-                {/* 16:9 Thumbnail */}
-                <a
-                  href={watchUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="group relative aspect-video w-full bg-slate-100 dark:bg-zinc-950 overflow-hidden block shrink-0"
+                {/* 16:9 Thumbnail: click opens Official Embed Preview Modal */}
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(item)}
+                  aria-label={`${t('videoLibrary.embedPlay')}: ${video.title}`}
+                  className="group relative aspect-video w-full bg-slate-100 dark:bg-zinc-950 overflow-hidden block shrink-0 text-left cursor-pointer"
                 >
                   {video.coverUrl ? (
                     <img
@@ -1021,7 +1084,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                       {formatDuration(video.durationMs)}
                     </span>
                   ) : null}
-                </a>
+                </button>
 
                 {/* Video Meta & Actions */}
                 <div className="p-3.5 space-y-2.5 shrink-0 flex flex-col">
@@ -1057,17 +1120,17 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                     </div>
                   </div>
 
-                  {/* Quick Jump + Quick Replace Buttons */}
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <a
-                      href={watchUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
+                  {/* Quick Embed Preview + Replace + Optional Extract Chapters */}
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="flex-1 h-8 px-2"
+                      onClick={() => setPreviewItem(item)}
                     >
-                      <ExternalLink className="size-3.5 shrink-0" />
-                      <span className="truncate">{t('videoLibrary.watchVideo')}</span>
-                    </a>
+                      <Play className="size-3.5 shrink-0" />
+                      <span className="truncate">{t('videoLibrary.embedPlay')}</span>
+                    </Button>
                     <Button
                       variant={isDead ? 'primary' : 'secondary'}
                       size="xs"
@@ -1077,6 +1140,33 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                       <ArrowRightLeft className="size-3.5" />
                       {isDead ? t('videoLibrary.rescueVideo') : t('videoLibrary.replaceVideo')}
                     </Button>
+                    {((video.videoPartsCount && video.videoPartsCount > 1) ||
+                      (video.durationMs && video.durationMs >= 8 * 60_000)) && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        className="h-8 w-8"
+                        title={t('videoLibrary.extractChaptersQuick')}
+                        aria-label={t('videoLibrary.extractChaptersQuick')}
+                        onClick={() => {
+                          setChaptersInitialUrl(watchUrl);
+                          setActiveSection('chapters');
+                        }}
+                      >
+                        <ListVideo className="size-3.5" />
+                      </Button>
+                    )}
+                    <a
+                      href={watchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={t('videoLibrary.watchVideo')}
+                      aria-label={t('videoLibrary.watchVideo')}
+                      className="size-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 shrink-0"
+                    >
+                      <ExternalLink className="size-3.5" />
+                    </a>
                   </div>
                 </div>
 
@@ -1264,12 +1354,118 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
           </div>
         </div>
       )}
+        </div>
+      )}
+
+      {/* Official Embed Video Preview Modal (8.1) */}
+      <Modal
+        open={Boolean(previewItem)}
+        onClose={() => setPreviewItem(null)}
+        title={previewItem?.video.title ?? ''}
+        description={previewItem?.video.channelName || previewItem?.video.artists.join(' / ')}
+        size="xl"
+        footer={
+          previewItem ? (
+            <div className="w-full flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const target = previewItem;
+                    setPreviewItem(null);
+                    openReplaceModal(target);
+                  }}
+                >
+                  <ArrowRightLeft className="size-3.5" />
+                  {t('videoLibrary.replaceVideo')}
+                </Button>
+                {((previewItem.video.videoPartsCount && previewItem.video.videoPartsCount > 1) ||
+                  (previewItem.video.durationMs && previewItem.video.durationMs >= 8 * 60_000)) && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const url = getVideoUrl(previewItem.video);
+                      setPreviewItem(null);
+                      setChaptersInitialUrl(url);
+                      setActiveSection('chapters');
+                    }}
+                  >
+                    <ListVideo className="size-3.5" />
+                    {t('videoLibrary.extractChaptersQuick')}
+                  </Button>
+                )}
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setPreviewItem(null)}>
+                {t('common.close')}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {previewItem &&
+          (previewItem.video.platform === 'bilibili' ||
+            previewItem.video.platform === 'youtube') && (
+            <div className="space-y-4">
+              <VideoEmbedPlayer
+                target={{
+                  platform: previewItem.video.platform,
+                  videoId: previewItem.video.trackId,
+                  title: previewItem.video.title,
+                  creatorName: previewItem.video.channelName || previewItem.video.artists[0],
+                  externalUrl: getVideoUrl(previewItem.video),
+                }}
+              />
+              {previewItem.linkedTracks.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                    {t('videoLibrary.linkedMusicHeading')}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {previewItem.linkedTracks.map((lt) => (
+                      <div
+                        key={`${lt.platform}:${lt.trackId}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <PlatformLogo platform={lt.platform} className="size-4 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate">
+                              {lt.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                              {lt.artists.join(' / ')}
+                            </div>
+                          </div>
+                        </div>
+                        <TrackOpenLinks
+                          track={{
+                            platform: lt.platform,
+                            trackId: lt.trackId,
+                            title: lt.title,
+                            artists: lt.artists,
+                            externalUrl: lt.externalUrl,
+                          }}
+                          compact
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+      </Modal>
 
       {/* Quick Replace Video Modal */}
       <Modal
         open={Boolean(replacingItem)}
         onClose={() => {
-          if (!committingTrackId) setReplacingItem(null);
+          if (!committingTrackId) {
+            setReplacingItem(null);
+            setReplaceEmbedTarget(null);
+          }
         }}
         title={t('videoLibrary.replaceModalTitle')}
         description={t('videoLibrary.replaceModalDesc')}
@@ -1286,7 +1482,40 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                     {replacingItem.video.title}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {(replacingItem.video.platform === 'bilibili' ||
+                    replacingItem.video.platform === 'youtube') && (
+                    <Button
+                      type="button"
+                      variant={
+                        replaceEmbedTarget?.videoId === replacingItem.video.trackId
+                          ? 'primary'
+                          : 'secondary'
+                      }
+                      size="xs"
+                      onClick={() => {
+                        if (replaceEmbedTarget?.videoId === replacingItem.video.trackId) {
+                          setReplaceEmbedTarget(null);
+                        } else if (
+                          replacingItem.video.platform === 'bilibili' ||
+                          replacingItem.video.platform === 'youtube'
+                        ) {
+                          setReplaceEmbedTarget({
+                            platform: replacingItem.video.platform,
+                            videoId: replacingItem.video.trackId,
+                            title: replacingItem.video.title,
+                            creatorName:
+                              replacingItem.video.channelName || replacingItem.video.artists[0],
+                            externalUrl: getVideoUrl(replacingItem.video),
+                            badgeText: t('videoLibrary.currentVideoBadge'),
+                          });
+                        }
+                      }}
+                    >
+                      <Play className="size-3" aria-hidden="true" />
+                      {t('videoLibrary.embedPlayCurrent')}
+                    </Button>
+                  )}
                   <span className="text-[11px] font-mono text-slate-400 dark:text-zinc-500">
                     {replacingItem.video.trackId}
                   </span>
@@ -1338,6 +1567,15 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                 </div>
               )}
             </div>
+
+            {/* Inline A/B Comparison Official Embed Player inside Replace Modal */}
+            {replaceEmbedTarget && (
+              <VideoEmbedPlayer
+                target={replaceEmbedTarget}
+                compact
+                onClose={() => setReplaceEmbedTarget(null)}
+              />
+            )}
 
             {/* Search bar + content mode */}
             <form
@@ -1514,14 +1752,45 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {(cand.platform === 'bilibili' || cand.platform === 'youtube') && (
+                          <Button
+                            variant={
+                              replaceEmbedTarget?.videoId === cand.trackId
+                                ? 'primary'
+                                : 'secondary'
+                            }
+                            size="xs"
+                            onClick={() => {
+                              if (replaceEmbedTarget?.videoId === cand.trackId) {
+                                setReplaceEmbedTarget(null);
+                              } else if (
+                                cand.platform === 'bilibili' ||
+                                cand.platform === 'youtube'
+                              ) {
+                                setReplaceEmbedTarget({
+                                  platform: cand.platform,
+                                  videoId: cand.trackId,
+                                  title: cand.title,
+                                  creatorName: cand.channelName || cand.artists[0],
+                                  externalUrl: candUrl,
+                                  badgeText: t('videoLibrary.embedCandidateBadge'),
+                                });
+                              }
+                            }}
+                          >
+                            <Play className="size-3" />
+                            {t('videoLibrary.embedCompareBtn')}
+                          </Button>
+                        )}
                         <a
                           href={candUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 text-[11.5px] text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                          title={t('videoLibrary.previewVideo')}
+                          aria-label={t('videoLibrary.previewVideo')}
+                          className="size-7 rounded-lg inline-flex items-center justify-center border border-slate-200 dark:border-zinc-700 text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800"
                         >
                           <ExternalLink className="size-3" />
-                          {t('videoLibrary.previewVideo')}
                         </a>
                         <Button
                           variant={isCurrent ? 'secondary' : 'primary'}

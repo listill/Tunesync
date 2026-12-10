@@ -387,6 +387,7 @@ export async function getYouTubeOAuthPlaylistTracks(
   account: AccountContext<YouTubeOAuthAccountCreds>,
   playlistId: string,
   platform: 'youtube' | 'youtube_music',
+  options: { maxItems?: number } = {},
 ): Promise<Array<{ track: CanonicalTrack; playlistItemId: string }>> {
   const normalizedPlId = playlistId.trim();
   if (/^(wl|vlwl|watch_later)$/i.test(normalizedPlId)) {
@@ -451,8 +452,12 @@ export async function getYouTubeOAuthPlaylistTracks(
         coverUrl: pickDataApiThumbnail(item.snippet?.thumbnails),
         privacyStatus: item.status?.privacyStatus,
       });
+      if (options.maxItems && rawItems.length >= options.maxItems) {
+        break;
+      }
     }
 
+    if (options.maxItems && rawItems.length >= options.maxItems) break;
     pageToken = data?.nextPageToken;
     if (!pageToken) break;
   }

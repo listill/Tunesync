@@ -88,6 +88,13 @@ import type {
   TransferParseResultDto,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
+  VideoChaptersParseInput,
+  VideoChaptersParseResultDto,
+  VideoCreatorInfoDto,
+  VideoCreatorResolveInput,
+  VideoCreatorSubscriptionCreateInput,
+  VideoCreatorSubscriptionDto,
+  VideoCreatorUploadsResponseDto,
   UpdateMcpSettingsInput,
   VersionPolicy,
   PreferredCreator,
@@ -1021,6 +1028,58 @@ export const api = {
   rotateMcpToken: () =>
     request<McpTokenRotateResponseDto>('/api/settings/mcp/rotate-token', {
       method: 'POST',
+    }),
+
+  // Phase 8: Creator Feed Auto-Follow & Multi-P / Chapters Extraction
+  resolveVideoCreator: (body: VideoCreatorResolveInput) =>
+    request<VideoCreatorInfoDto>('/api/video-library/creators/resolve', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getVideoCreatorUploads: (params: {
+    platform: 'bilibili' | 'youtube';
+    creatorId: string;
+    accountId?: string;
+    musicOnly?: boolean;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams({
+      platform: params.platform,
+      creatorId: params.creatorId,
+    });
+    if (params.accountId) qs.set('accountId', params.accountId);
+    if (params.musicOnly !== undefined) qs.set('musicOnly', params.musicOnly ? 'true' : 'false');
+    if (params.limit) qs.set('limit', String(params.limit));
+    return request<VideoCreatorUploadsResponseDto>(
+      `/api/video-library/creators/uploads?${qs.toString()}`,
+    );
+  },
+  getVideoCreatorSubscriptions: () =>
+    request<VideoCreatorSubscriptionDto[]>('/api/video-library/subscriptions'),
+  createVideoCreatorSubscription: (body: VideoCreatorSubscriptionCreateInput) =>
+    request<VideoCreatorSubscriptionDto>('/api/video-library/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  blockVideoCreator: (body: {
+    accountId: string;
+    playlistId?: string;
+    creatorId?: string;
+    creatorName: string;
+  }) =>
+    request<{
+      ok: boolean;
+      creatorName: string;
+      updatedRulesCount: number;
+      totalMatchedRules: number;
+    }>('/api/video-library/creators/block', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  parseVideoChapters: (body: VideoChaptersParseInput) =>
+    request<VideoChaptersParseResultDto>('/api/video-library/parse-chapters', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 
   // SSE

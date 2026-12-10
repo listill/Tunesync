@@ -16,6 +16,7 @@ import {
   RateLimitError,
 } from './base.js';
 import { isOfficialMusicChannel, matchesPreferredCreator } from '../core/video-matcher.js';
+import { parseCreatorFeedPlaylistId } from '../core/video-creator-feed.js';
 
 class AdapterError extends Error {
   constructor(
@@ -185,6 +186,7 @@ export function parseBilibiliCurlOrCookie(rawInput: string): {
 export function extractBilibiliPlaylistId(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return trimmed;
+  if (/^creator:/i.test(trimmed)) return trimmed;
   if (/^(toview|watchlater|稍后再看)$/i.test(trimmed)) {
     return BILIBILI_TOVIEW_PLAYLIST_ID;
   }
@@ -894,10 +896,93 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     return computeTrackListFingerprint(tracks.map((t) => t.trackId));
   }
 
+  async getCreatorCard(
+    account: AccountContext<BilibiliCredentials>,
+    mid: string,
+  ): Promise<{ name: string; avatarUrl?: string; fans?: number; isOfficial: boolean } | null> {
+    try {
+      const data = await this.biliGet<{
+        card?: {
+          name?: string;
+          face?: string;
+          fans?: number;
+          Official?: { type?: number; title?: string };
+        };
+      }>(account, `/x/web-interface/card?mid=${encodeURIComponent(mid)}`, false);
+      const card = data?.card;
+      if (!card?.name) return null;
+      const officialType = card.Official?.type ?? -1;
+      return {
+        name: card.name.trim(),
+        avatarUrl: normalizeBilibiliCoverUrl(card.face),
+        fans: typeof card.fans === 'number' ? card.fans : undefined,
+        isOfficial: officialType >= 0 || isOfficialMusicChannel(card.name),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async getCreatorUploads(
+    account: AccountContext<BilibiliCredentials>,
+    mid: string,
+    options: { musicOnly?: boolean; limit?: number } = {},
+  ): Promise<CanonicalTrack[]> {
+    const limit = Math.max(1, Math.min(50, Math.round(options.limit ?? 20)));
+    const fetchPage = async (tid?: number): Promise<BiliSpaceArcItem[]> => {
+      const params: Record<string, string | number> = {
+        mid,
+        ps: Math.min(limit, 30),
+        pn: 1,
+        order: 'pubdate',
+      };
+      if (tid !== undefined) params.tid = tid;
+      const data = await this.biliWbiGet<{ list?: { vlist?: BiliSpaceArcItem[] } }>(
+        account,
+        '/x/space/wbi/arc/search',
+        params,
+        'read',
+      );
+      return Array.isArray(data?.list?.vlist) ? data.list.vlist : [];
+    };
+
+    let vlist = await fetchPage(options.musicOnly === false ? undefined : 3);
+    if (vlist.length === 0 && options.musicOnly !== false) {
+      vlist = await fetchPage(undefined);
+    }
+
+    return vlist.slice(0, limit).map((v) => {
+      const bvid = v.bvid?.trim() || `av${v.aid}`;
+      if (v.aid && v.bvid) this.bvidToAidCache.set(v.bvid, v.aid);
+      const author = v.author?.trim() || `UID:${mid}`;
+      return {
+        platform: 'bilibili',
+        trackId: bvid,
+        title: stripHtmlTags(v.title || bvid),
+        artists: [author],
+        durationMs: parseDurationTextToMs(v.length),
+        coverUrl: normalizeBilibiliCoverUrl(v.pic),
+        externalUrl: `https://www.bilibili.com/video/${bvid}`,
+        channelName: author,
+        channelId: String(v.mid ?? mid),
+        isOfficialChannel: isOfficialMusicChannel(author),
+        availability: 'AVAILABLE',
+      };
+    });
+  }
+
   async getPlaylistTracks(
     account: AccountContext<BilibiliCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
+    const creatorFeed = parseCreatorFeedPlaylistId(playlistId);
+    if (creatorFeed && creatorFeed.platform === 'bilibili') {
+      return this.getCreatorUploads(account, creatorFeed.creatorId, {
+        musicOnly: creatorFeed.musicOnly,
+        limit: creatorFeed.limit,
+      });
+    }
+
     const normId = extractBilibiliPlaylistId(playlistId);
 
     if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {

@@ -932,3 +932,87 @@ export interface LibraryAuditRemoveResultDto {
     error: string;
   }>;
 }
+
+// Phase 8: Video Creator Feed Subscriptions & Multi-Part / Chapters DTOs
+export interface VideoCreatorInfoDto {
+  platform: 'bilibili' | 'youtube';
+  creatorId: string;
+  name: string;
+  handle?: string;
+  avatarUrl?: string;
+  followers?: number;
+  isOfficial?: boolean;
+  sourcePlaylistId: string;
+}
+
+export interface VideoCreatorUploadItemDto {
+  video: CanonicalTrack;
+  cleanedTitle: string;
+  cleanedArtists: string[];
+  cleanedAlbum?: string;
+}
+
+export interface VideoCreatorUploadsResponseDto {
+  platform: 'bilibili' | 'youtube';
+  creatorId: string;
+  creatorName?: string;
+  sourcePlaylistId: string;
+  total: number;
+  items: VideoCreatorUploadItemDto[];
+}
+
+export interface VideoCreatorSubscriptionDto {
+  ruleId: string;
+  name: string;
+  enabled: boolean;
+  isRunning?: boolean;
+  sourcePlatform: 'bilibili' | 'youtube';
+  sourceAccountId: string;
+  sourceAccountName: string;
+  sourcePlaylistId: string;
+  creatorId: string;
+  creatorName: string;
+  musicOnly: boolean;
+  limit: number;
+  targetPlatform: Platform;
+  targetAccountId: string;
+  targetAccountName: string;
+  targetPlaylistId: string;
+  targetPlaylistName?: string;
+  versionPolicy: VersionPolicy;
+  scheduleCron?: string | null;
+  lastRunAt?: number | null;
+  lastRunStatus?: SyncRunStatus | null;
+  lastRunSummary?: string | null;
+  createdAt: number;
+}
+
+export interface VideoChapterTrackDto {
+  index: number;
+  rawTitle: string;
+  title: string;
+  artists: string[];
+  album?: string;
+  partNumber?: number;
+  startMs?: number;
+  durationMs?: number;
+  likelyNonMusic: boolean;
+  externalUrl?: string;
+}
+
+export interface VideoChaptersParseResultDto {
+  platform: 'bilibili' | 'youtube';
+  videoId: string;
+  videoUrl: string;
+  videoTitle: string;
+  channelName?: string;
+  channelId?: string;
+  coverUrl?: string;
+  totalDurationMs?: number;
+  mode: 'multi_part' | 'chapters';
+  availableModes: Array<'multi_part' | 'chapters'>;
+  inferredArtist?: string;
+  inferredAlbum?: string;
+  entries: VideoChapterTrackDto[];
+  warnings: string[];
+}

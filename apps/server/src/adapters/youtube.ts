@@ -20,6 +20,10 @@ import {
 } from './youtubemusic.js';
 import { isOfficialMusicChannel } from '../core/video-matcher.js';
 import {
+  extractYouTubeChannelFromInput,
+  parseCreatorFeedPlaylistId,
+} from '../core/video-creator-feed.js';
+import {
   addYouTubeOAuthTracks,
   checkYouTubeOAuthHealth,
   createYouTubeOAuthPlaylist,
@@ -65,6 +69,7 @@ export function parseYouTubeCurlOrCookie(rawInput: string): {
 export function extractYouTubePlaylistId(raw: string): string {
   const s = raw.trim();
   if (!s) return s;
+  if (/^channel:/i.test(s)) return s;
   if (/^(watch_later|wl|vlwl)$/i.test(s)) return 'WL';
   if (/^(liked|ll|vlll)$/i.test(s)) return 'LL';
   return extractYouTubeMusicPlaylistId(s);
@@ -781,6 +786,7 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
   private async fetchPlaylistItemsWithSetIds(
     account: AccountContext<YouTubeCredentials>,
     playlistId: string,
+    maxItems?: number,
   ): Promise<ParsedYouTubeVideoItem[]> {
     const browseId = toYouTubeBrowseId(playlistId);
     const data = await this.requestInnerTube<JsonObj>(account, 'browse', { browseId });
@@ -798,6 +804,7 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
         if (seenKeys.has(dedupKey)) continue;
         seenKeys.add(dedupKey);
         items.push(parsed);
+        if (maxItems && items.length >= maxItems) break;
       }
     };
 
@@ -805,7 +812,7 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
 
     let continuation = extractContinuationToken(data);
     let pages = 0;
-    while (continuation && pages < 40) {
+    while (continuation && pages < 40 && (!maxItems || items.length < maxItems)) {
       pages++;
       const nextData = await this.requestInnerTube<JsonObj>(account, 'browse', { continuation });
       const before = items.length;
@@ -816,6 +823,107 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     }
 
     return items;
+  }
+
+  async resolveChannelInfo(
+    account: AccountContext<YouTubeCredentials>,
+    rawInput: string,
+  ): Promise<{
+    channelId: string;
+    name: string;
+    handle?: string;
+    avatarUrl?: string;
+    isOfficial: boolean;
+  }> {
+    const extracted = extractYouTubeChannelFromInput(rawInput);
+    let channelId = extracted.channelId;
+    let handle = extracted.handle;
+
+    if (!channelId && extracted.url) {
+      const resolved = await this.requestInnerTube<JsonObj>(account, 'navigation/resolve_url', {
+        url: extracted.url,
+      });
+      const ep = isObj(resolved.endpoint) ? resolved.endpoint : null;
+      const browse = ep && isObj(ep.browseEndpoint) ? ep.browseEndpoint : null;
+      if (browse && typeof browse.browseId === 'string' && browse.browseId.startsWith('UC')) {
+        channelId = browse.browseId;
+      }
+    }
+
+    if (!channelId) {
+      // Search channels by name (sp = EgIQAg== filters to Channels)
+      const searchRes = await this.requestInnerTube<JsonObj>(account, 'search', {
+        query: rawInput.trim(),
+        params: 'EgIQAg%3D%3D',
+      });
+      const channels: JsonObj[] = [];
+      collectByKey(searchRes, 'channelRenderer', channels);
+      const top = channels[0];
+      if (top && typeof top.channelId === 'string' && top.channelId.startsWith('UC')) {
+        const name = getText(top.title) || rawInput.trim();
+        const avatarUrl = extractThumbnailUrl(top.thumbnail);
+        const ownerHandle = getText(top.subscriberCountText).startsWith('@')
+          ? getText(top.subscriberCountText)
+          : undefined;
+        return {
+          channelId: top.channelId,
+          name,
+          handle: ownerHandle,
+          avatarUrl,
+          isOfficial: hasOfficialArtistBadge(top) || isOfficialMusicChannel(name),
+        };
+      }
+      throw new Error(`未找到 YouTube 频道「${rawInput.trim()}」，请尝试粘贴频道主页链接或 @handle`);
+    }
+
+    // Fetch channel metadata via browse
+    try {
+      const browseData = await this.requestInnerTube<JsonObj>(account, 'browse', {
+        browseId: channelId,
+      });
+      const metaList: JsonObj[] = [];
+      collectByKey(browseData, 'channelMetadataRenderer', metaList);
+      const meta = metaList[0];
+      const name =
+        (meta && typeof meta.title === 'string' && meta.title.trim()) ||
+        handle ||
+        channelId;
+      const avatarUrl = meta ? extractThumbnailUrl(meta.avatar) : undefined;
+      const vanity = meta && typeof meta.vanityChannelUrl === 'string' ? meta.vanityChannelUrl : '';
+      const handleMatch = /youtube\.com\/(@[A-Za-z0-9._-]+)/i.exec(vanity);
+      return {
+        channelId,
+        name,
+        handle: handle || handleMatch?.[1],
+        avatarUrl,
+        isOfficial: isOfficialMusicChannel(name),
+      };
+    } catch {
+      return {
+        channelId,
+        name: handle || channelId,
+        handle,
+        isOfficial: isOfficialMusicChannel(handle || channelId),
+      };
+    }
+  }
+
+  async getChannelUploads(
+    account: AccountContext<YouTubeCredentials>,
+    channelId: string,
+    limit = 20,
+  ): Promise<CanonicalTrack[]> {
+    const uploadsPlaylistId = channelId.startsWith('UC')
+      ? `UU${channelId.slice(2)}`
+      : channelId;
+    if (account.credentials.mode === 'oauth') {
+      const items = await getYouTubeOAuthPlaylistTracks(account, uploadsPlaylistId, 'youtube', {
+        maxItems: limit,
+      });
+      return items.map((item) => item.track);
+    }
+    const items = await this.fetchPlaylistItemsWithSetIds(account, uploadsPlaylistId, limit);
+    return items.map((item) => item.track);
   }
 
   async getPlaylistFingerprint(
@@ -830,6 +938,11 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     account: AccountContext<YouTubeCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
+    const creatorFeed = parseCreatorFeedPlaylistId(playlistId);
+    if (creatorFeed && creatorFeed.platform === 'youtube') {
+      return this.getChannelUploads(account, creatorFeed.creatorId, creatorFeed.limit);
+    }
+
     if (account.credentials.mode === 'oauth') {
       const items = await getYouTubeOAuthPlaylistTracks(account, playlistId, 'youtube');
       return items.map((item) => item.track);

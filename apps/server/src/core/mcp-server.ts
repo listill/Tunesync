@@ -2,15 +2,22 @@ import type { FastifyInstance } from 'fastify';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
+  CanonicalTrackSchema,
+  LibraryAuditCategorySchema,
+  LibraryAuditRemoveItemSchema,
+  LibraryAuditScopeSchema,
+  LibraryOrganizeActionSchema,
   PlatformSchema,
+  PreferredCreatorSchema,
   SyncModeSchema,
   VersionPolicySchema,
+  VideoContentModeSchema,
   VideoMatchOptionsSchema,
   type RuleDiffDto,
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
 
-export const MCP_TOOL_COUNT = 33;
+export const MCP_TOOL_COUNT = 46;
 
 export interface McpRuntimeDeps {
   app: FastifyInstance;
@@ -1158,6 +1165,316 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
       if (deps.isReadOnly()) return readOnlyBlockedResult();
       return toToolResponse(
         await callInternalApi(deps, 'POST', '/api/settings/auto-backup/run'),
+      );
+    },
+  );
+
+  // ===========================================================================
+  // 8. Library Audit Tools (3)
+  // ===========================================================================
+  server.registerTool(
+    'scan_library_audit',
+    {
+      title: 'Scan Library & Playlists for Duplicates or Mismatches',
+      description:
+        'Audit the cached library or a live playlist for exact duplicates, similar versions, low-quality covers, and cross-platform mapping mismatches.',
+      inputSchema: {
+        scope: LibraryAuditScopeSchema.optional().default('library_cache'),
+        platform: PlatformSchema.optional(),
+        ruleId: z.string().min(1).optional(),
+        accountId: z.string().min(1).optional(),
+        playlistId: z.string().min(1).optional(),
+        playlistName: z.string().max(200).optional(),
+        category: LibraryAuditCategorySchema.optional(),
+        q: z.string().max(200).optional(),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) => {
+      const qs = new URLSearchParams();
+      if (args.scope) qs.set('scope', args.scope);
+      if (args.platform) qs.set('platform', args.platform);
+      if (args.ruleId) qs.set('ruleId', args.ruleId);
+      if (args.accountId) qs.set('accountId', args.accountId);
+      if (args.playlistId) qs.set('playlistId', args.playlistId);
+      if (args.playlistName) qs.set('playlistName', args.playlistName);
+      if (args.category) qs.set('category', args.category);
+      if (args.q) qs.set('q', args.q);
+      return toToolResponse(
+        await callInternalApi(deps, 'GET', `/api/library/audit?${qs.toString()}`),
+      );
+    },
+  );
+
+  server.registerTool(
+    'clean_library_audit_items',
+    {
+      title: 'Remove Flagged Audit Items from Target Playlists',
+      description:
+        'Remove duplicate, cover-spam, or mismatched tracks flagged by scan_library_audit from their target platform playlists and optionally reset mappings.',
+      inputSchema: {
+        items: z.array(LibraryAuditRemoveItemSchema).min(1).max(100),
+        resetMappings: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    async ({ items, resetMappings }) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/library/audit/remove', {
+          items,
+          resetMappings,
+        }),
+      );
+    },
+  );
+
+  server.registerTool(
+    'confirm_library_audit_match',
+    {
+      title: 'Confirm Accurate Match (Dismiss Audit False Positive)',
+      description:
+        'Dismiss one or more audit groups as accurate matches and optionally learn a bilingual artist alias pair so future audits and syncs recognize them automatically.',
+      inputSchema: {
+        groupIds: z.array(z.string().min(1)).min(1).max(200),
+        learnArtistAlias: z
+          .object({
+            sourceArtist: z.string().min(1).max(120),
+            targetArtist: z.string().min(1).max(120),
+          })
+          .optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ groupIds, learnArtistAlias }) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/library/audit/dismiss', {
+          groupIds,
+          learnArtistAlias,
+        }),
+      );
+    },
+  );
+
+  // ===========================================================================
+  // 9. Video Music Library, Creator Subscriptions & Chapters Tools (7)
+  // ===========================================================================
+  server.registerTool(
+    'list_video_library_items',
+    {
+      title: 'List Video Music Library Items',
+      description:
+        'List videos inside a connected Bilibili favorite folder / Watch Later or YouTube playlist along with their linked music app tracks and availability status.',
+      inputSchema: {
+        accountId: z.string().min(1),
+        playlistId: z.string().min(1),
+        playlistName: z.string().max(200).optional(),
+        refresh: z.boolean().optional().default(false),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ accountId, playlistId, playlistName, refresh }) => {
+      const qs = new URLSearchParams({ accountId, playlistId });
+      if (playlistName) qs.set('playlistName', playlistName);
+      if (refresh) qs.set('refresh', 'true');
+      return toToolResponse(
+        await callInternalApi(deps, 'GET', `/api/video-library/items?${qs.toString()}`),
+      );
+    },
+  );
+
+  server.registerTool(
+    'search_video_candidates',
+    {
+      title: 'Search Video Music Candidates',
+      description:
+        'Search Bilibili or YouTube candidate videos scored by official artist/label channel priority, HD quality gate, duration accuracy, and content mode.',
+      inputSchema: {
+        accountId: z.string().min(1),
+        query: z.string().min(1).max(300),
+        contentMode: VideoContentModeSchema.optional().default('STUDIO_AUDIO'),
+        preferredCreator: PreferredCreatorSchema.optional(),
+        preferOfficialLabels: z.boolean().optional().default(true),
+        preferSinglePart: z.boolean().optional().default(true),
+        limit: z.number().int().min(1).max(20).optional().default(12),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) =>
+      toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/video-library/search-candidates', args),
+      ),
+  );
+
+  server.registerTool(
+    'replace_video_library_item',
+    {
+      title: 'Safely Replace Video in Folder or Playlist',
+      description:
+        'Replace a video in a Bilibili favorite folder or YouTube playlist with a higher-quality or available candidate (adds new video first before removing old and updates mappings).',
+      inputSchema: {
+        accountId: z.string().min(1),
+        playlistId: z.string().min(1),
+        oldTrackId: z.string().min(1),
+        newTrack: CanonicalTrackSchema,
+        removeOld: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/video-library/replace', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'block_video_creator',
+    {
+      title: 'Block Bilibili UP or YouTube Channel',
+      description:
+        'Add an unwanted Bilibili uploader or YouTube channel to the creator blocklist on matching video sync rules so future syncs never select their videos.',
+      inputSchema: {
+        accountId: z.string().min(1),
+        playlistId: z.string().min(1).optional(),
+        creatorId: z.string().max(120).optional(),
+        creatorName: z.string().min(1).max(120),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/video-library/creators/block', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'list_creator_subscriptions',
+    {
+      title: 'List Video Creator Auto-Follow Subscriptions',
+      description:
+        'List all configured Bilibili UP / YouTube channel auto-follow sync subscriptions that pull newly uploaded music videos into music app playlists.',
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () =>
+      toToolResponse(await callInternalApi(deps, 'GET', '/api/video-library/subscriptions')),
+  );
+
+  server.registerTool(
+    'create_creator_subscription',
+    {
+      title: 'Create Video Creator Auto-Follow Subscription',
+      description:
+        'Subscribe to a Bilibili UP (by UID) or YouTube channel (by UC... channelId) to automatically clean new upload titles and sync them into a target music playlist.',
+      inputSchema: {
+        name: z.string().min(1).max(120).optional(),
+        sourceAccountId: z.string().min(1),
+        creatorId: z.string().min(1).max(120),
+        creatorName: z.string().min(1).max(120),
+        musicOnly: z.boolean().optional().default(true),
+        limit: z.number().int().min(5).max(50).optional().default(20),
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().min(1),
+        targetPlaylistName: z.string().max(200).optional(),
+        versionPolicy: VersionPolicySchema.optional().default('PREFER_STUDIO'),
+        scheduleCron: z.string().max(100).nullable().optional(),
+        enabled: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/video-library/subscriptions', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'parse_video_chapters',
+    {
+      title: 'Extract Multi-Part Album or Concert Chapters Tracklist',
+      description:
+        'Parse a Bilibili multi-P album video or YouTube concert/album chapter timestamps into a clean tracklist ready for matching and playlist import.',
+      inputSchema: {
+        url: z.string().min(1).max(500),
+        accountId: z.string().min(1).optional(),
+        mode: z.enum(['auto', 'multi_part', 'chapters']).optional().default('auto'),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) =>
+      toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/video-library/parse-chapters', args),
+      ),
+  );
+
+  // ===========================================================================
+  // 10. Library Tags, Starring, Archiving & Batch Organization Tools (3)
+  // ===========================================================================
+  server.registerTool(
+    'organize_library_tracks',
+    {
+      title: 'Tag, Star, or Archive Library Tracks',
+      description:
+        'Batch add/remove/set custom tags, star/unstar, or archive/unarchive cached library tracks by their cacheKeys.',
+      inputSchema: {
+        cacheKeys: z.array(z.string().min(1)).min(1).max(200),
+        action: LibraryOrganizeActionSchema,
+        tags: z.array(z.string().min(1).max(40)).max(20).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/library/tracks/organize', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'auto_tag_library_tracks',
+    {
+      title: 'Auto-Classify & Tag Library Tracks',
+      description:
+        'Automatically classify and tag library tracks (language, decade, edition, optional AI genre/mood tags).',
+      inputSchema: {
+        cacheKeys: z.array(z.string().min(1)).max(200).optional(),
+        useAi: z.boolean().optional().default(false),
+        limit: z.number().int().min(1).max(200).optional().default(80),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/library/tracks/auto-tag', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'add_library_tracks_to_playlist',
+    {
+      title: 'Add Library Tracks to Connected Playlist',
+      description:
+        'Match selected cached library tracks onto a target platform account and add them directly to the specified target playlist.',
+      inputSchema: {
+        cacheKeys: z.array(z.string().min(1)).min(1).max(50),
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().min(1),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/library/tracks/add-to-playlist', args),
       );
     },
   );

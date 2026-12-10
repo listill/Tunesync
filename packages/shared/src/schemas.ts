@@ -1204,3 +1204,48 @@ export const LibraryAuditDismissSchema = z.object({
     .optional(),
 });
 export type LibraryAuditDismissInput = z.infer<typeof LibraryAuditDismissSchema>;
+
+// Phase 8: Creator Feed Auto-Follow & Video Multi-Part / Chapters Extraction Schemas
+export const VideoPlatformEnumSchema = z.enum(['bilibili', 'youtube']);
+export type VideoPlatformEnum = z.infer<typeof VideoPlatformEnumSchema>;
+
+export const VideoCreatorResolveSchema = z.object({
+  platform: VideoPlatformEnumSchema,
+  input: z.string().trim().min(1).max(300),
+  accountId: z.string().trim().min(1).optional(),
+});
+export type VideoCreatorResolveInput = z.infer<typeof VideoCreatorResolveSchema>;
+
+export const VideoCreatorUploadsQuerySchema = z.object({
+  platform: VideoPlatformEnumSchema,
+  creatorId: z.string().trim().min(1).max(120),
+  accountId: z.string().trim().min(1).optional(),
+  musicOnly: QueryBoolSchema,
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+});
+export type VideoCreatorUploadsQuery = z.infer<typeof VideoCreatorUploadsQuerySchema>;
+
+export const VideoCreatorSubscriptionCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  sourceAccountId: z.string().trim().min(1),
+  creatorId: z.string().trim().min(1).max(120),
+  creatorName: z.string().trim().min(1).max(120),
+  musicOnly: z.boolean().optional().default(true),
+  limit: z.number().int().min(5).max(50).optional().default(20),
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().min(1),
+  targetPlaylistName: z.string().trim().max(200).optional(),
+  versionPolicy: VersionPolicySchema.optional().default('PREFER_STUDIO'),
+  scheduleCron: z.string().trim().max(100).nullable().optional(),
+  enabled: z.boolean().optional().default(true),
+});
+export type VideoCreatorSubscriptionCreateInput = z.infer<
+  typeof VideoCreatorSubscriptionCreateSchema
+>;
+
+export const VideoChaptersParseSchema = z.object({
+  url: z.string().trim().min(1).max(500),
+  accountId: z.string().trim().min(1).optional(),
+  mode: z.enum(['auto', 'multi_part', 'chapters']).optional().default('auto'),
+});
+export type VideoChaptersParseInput = z.infer<typeof VideoChaptersParseSchema>;
