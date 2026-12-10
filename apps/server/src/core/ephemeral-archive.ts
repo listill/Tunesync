@@ -17,7 +17,15 @@ import {
   syncTrackMappings,
   type DbContext,
 } from '../db/index.js';
-import type { AdapterRegistry } from '../adapters/index.js';
+import {
+  extractDeezerPlaylistId,
+  extractNetEasePlaylistId,
+  extractQobuzPlaylistId,
+  extractQQPlaylistId,
+  extractTidalPlaylistId,
+  extractYouTubeMusicPlaylistId,
+  type AdapterRegistry,
+} from '../adapters/index.js';
 import { NETEASE_DAILY_RECOMMEND_PLAYLIST_ID } from '../adapters/netease.js';
 import type { SyncScheduler } from './scheduler.js';
 import type { SyncService } from './sync-engine.js';
@@ -76,18 +84,22 @@ export function classifyEphemeralPlaylist(
     return { kind: 'DAILY_RECOMMEND', cadence: 'daily', recommendedPollMinutes: 720 };
   }
 
-  // Discover Weekly / 每周发现 / Weekly Discovery
+  if (id === 'ephemeral:flow' || /^deezer\s*flow$/i.test(name)) {
+    return { kind: 'DAILY_RECOMMEND', cadence: 'daily', recommendedPollMinutes: 720 };
+  }
+
+  // Discover Weekly / 每周发现 / Weekly Discovery / YouTube 探索合辑
   if (
-    /discover\s*weekly|每周发现|每周推荐|discover\s*mix|monday\s*discovery|weekly\s*discovery/i.test(
+    /discover\s*weekly|每周发现|每周推荐|discover\s*mix|探索合辑|monday\s*discovery|weekly\s*discovery/i.test(
       name,
     )
   ) {
     return { kind: 'DISCOVER_WEEKLY', cadence: 'weekly', recommendedPollMinutes: 1440 };
   }
 
-  // Release Radar / 新歌雷达 / 私人雷达 / New Release Mix
+  // Release Radar / 新歌雷达 / 私人雷达 / New Release Mix / Apple Music 每周新歌精选
   if (
-    /release\s*radar|新歌雷达|私人雷达|new\s*release\s*mix|new\s*music\s*mix|每周新歌|friday\s*releases|my\s*new\s*arrivals/i.test(
+    /release\s*radar|新歌雷达|私人雷达|new\s*release\s*mix|新歌合辑|new\s*music\s*mix|每周新歌|friday\s*releases|my\s*new\s*arrivals/i.test(
       name,
     )
   ) {
@@ -103,9 +115,9 @@ export function classifyEphemeralPlaylist(
     return { kind: 'DAILY_RECOMMEND', cadence: 'daily', recommendedPollMinutes: 720 };
   }
 
-  // Rotating algorithmic mixes
+  // Rotating algorithmic mixes (Apple Music Favorites/Chill/Get Up/Heavy Rotation/Friends + YTM Supermix/My Mix/Replay/Archive)
   if (
-    /on\s*repeat|repeat\s*rewind|favorites?\s*mix|最爱精选|chill\s*mix|get\s*up!\s*mix|my\s*supermix|replay\s*mix|archive\s*mix|心动模式/i.test(
+    /on\s*repeat|repeat\s*rewind|favorites?\s*mix|最爱精选|chill\s*mix|放松精选|get\s*up!\s*mix|活力精选|heavy\s*rotation|重度循环|friends\s*mix|朋友在听|my\s*supermix|超级合辑|my\s*mix\s*\d*|我的合辑|replay\s*mix|重播合辑|archive\s*mix|回顾合辑|心动模式/i.test(
       name,
     )
   ) {
@@ -114,8 +126,15 @@ export function classifyEphemeralPlaylist(
 
   // Platform-specific official algorithmic IDs / owners
   if (
+    platform === 'apple_music' &&
+    id.startsWith('pl.pm-')
+  ) {
+    return { kind: 'MIX_ROTATING', cadence: 'weekly', recommendedPollMinutes: 1440 };
+  }
+
+  if (
     platform === 'youtube_music' &&
-    (/^(?:RDTMAK|RDCLAK)/i.test(id) || /mix|radar|discover/i.test(lower))
+    (/^(?:RDTMAK|RDCLAK|RDAMPL|RDAMVM)/i.test(id) || /mix|合辑|radar|discover/i.test(lower))
   ) {
     return { kind: 'MIX_ROTATING', cadence: 'weekly', recommendedPollMinutes: 1440 };
   }
@@ -141,6 +160,28 @@ const SCAN_PLATFORMS = new Set<Platform>([
   'deezer',
   'qobuz',
 ]);
+
+function normalizeEphemeralSourceId(platform: Platform, raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('ephemeral:')) return trimmed;
+  if (platform === 'spotify') {
+    const m =
+      trimmed.match(/spotify\.com\/playlist\/([A-Za-z0-9]+)/i) ??
+      trimmed.match(/^spotify:playlist:([A-Za-z0-9]+)$/i);
+    return m?.[1] ?? trimmed;
+  }
+  if (platform === 'apple_music') {
+    const m = trimmed.match(/\/playlist\/(?:[^/]+\/)?((?:p|pl)\.[A-Za-z0-9._-]+)/i);
+    return m?.[1] ?? trimmed;
+  }
+  if (platform === 'qqmusic') return extractQQPlaylistId(trimmed);
+  if (platform === 'netease') return extractNetEasePlaylistId(trimmed);
+  if (platform === 'youtube_music') return extractYouTubeMusicPlaylistId(trimmed);
+  if (platform === 'deezer') return extractDeezerPlaylistId(trimmed);
+  if (platform === 'tidal') return extractTidalPlaylistId(trimmed);
+  if (platform === 'qobuz') return extractQobuzPlaylistId(trimmed);
+  return trimmed;
+}
 
 function isPublicOnlyAccount(platform: string, authMode: string): boolean {
   const supported =
@@ -290,10 +331,50 @@ export async function discoverEphemeralOverview(
         try {
           const accountCtx = syncService.loadAccountContext(accRow.id);
           const adapter = adapters.get(platform);
+          const seenPlaylistIds = new Set<string>();
+
+          // 1. Dedicated platform recommendation / ephemeral endpoints (Apple /me/recommendations, YTM FEmusic_home, QQ fav, Deezer Flow)
+          if (adapter.listEphemeralPlaylists) {
+            try {
+              const dedicated = await adapter.listEphemeralPlaylists(accountCtx);
+              for (const pl of dedicated) {
+                if (!pl.id || seenPlaylistIds.has(pl.id)) continue;
+                seenPlaylistIds.add(pl.id);
+                const classified = classifyEphemeralPlaylist(platform, pl) ?? {
+                  kind: 'MIX_ROTATING' as const,
+                  cadence: 'weekly' as const,
+                  recommendedPollMinutes: 1440,
+                };
+                const existing = existingBySourceKey.get(`${accRow.id}:${pl.id}`);
+                candidates.push({
+                  accountId: accRow.id,
+                  accountName: accRow.displayName,
+                  platform,
+                  playlistId: pl.id,
+                  playlistName: pl.name,
+                  description: pl.description,
+                  coverUrl: pl.coverUrl,
+                  trackCount: pl.trackCount,
+                  ephemeralKind: classified.kind,
+                  refreshCadence: classified.cadence,
+                  recommendedPollMinutes: classified.recommendedPollMinutes,
+                  isVirtual: pl.id.startsWith('ephemeral:'),
+                  alreadyArchivedRuleId: existing?.id ?? null,
+                  alreadyArchivedRuleName: existing?.name ?? null,
+                });
+              }
+            } catch {
+              // Non-fatal: still scan user playlists below
+            }
+          }
+
+          // 2. Scan user's saved / followed playlists (catches Spotify Discover Weekly / Release Radar, NetEase Radar, etc.)
           const playlists = await adapter.listUserPlaylists(accountCtx);
           for (const pl of playlists) {
+            if (!pl.id || seenPlaylistIds.has(pl.id)) continue;
             const classified = classifyEphemeralPlaylist(platform, pl);
             if (!classified) continue;
+            seenPlaylistIds.add(pl.id);
             const existing = existingBySourceKey.get(`${accRow.id}:${pl.id}`);
             candidates.push({
               accountId: accRow.id,
@@ -394,16 +475,20 @@ export async function createEphemeralArchive(
     throw new EphemeralArchiveError('请选择目标永久歌单或输入要新建的归档歌单名称', 400);
   }
 
+  const normalizedSourcePlaylistId = normalizeEphemeralSourceId(
+    srcAccount.platform as Platform,
+    input.sourcePlaylistId,
+  );
   const kind: EphemeralPlaylistKind =
     input.ephemeralKind ??
-    (input.sourcePlaylistId === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID
+    (normalizedSourcePlaylistId === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID
       ? 'DAILY_RECOMMEND'
       : 'CUSTOM');
   const sourcePlaylistName =
     input.sourcePlaylistName?.trim() ||
-    (input.sourcePlaylistId === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID
+    (normalizedSourcePlaylistId === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID
       ? '每日推荐歌曲'
-      : input.sourcePlaylistId);
+      : normalizedSourcePlaylistId);
 
   const ruleName =
     input.name?.trim() ||
@@ -419,7 +504,7 @@ export async function createEphemeralArchive(
       id: ruleId,
       name: ruleName,
       sourceAccountId: srcAccount.id,
-      sourcePlaylistId: input.sourcePlaylistId.trim(),
+      sourcePlaylistId: normalizedSourcePlaylistId,
       sourcePlaylistName,
       extraSourcesJson: null,
       targetAccountId: tgtAccount.id,

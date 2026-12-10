@@ -345,6 +345,76 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     return playlists;
   }
 
+  async listEphemeralPlaylists(
+    account: AccountContext<AppleMusicCredentials>,
+  ): Promise<PlaylistSummary[]> {
+    const locale = account.credentials.preferredLocale || 'zh-Hans-CN';
+    const playlists: PlaylistSummary[] = [];
+    const seen = new Set<string>();
+
+    try {
+      const res = await this.request<{
+        data?: Array<{
+          id?: string;
+          type?: string;
+          attributes?: {
+            title?: { stringForDisplay?: string };
+            isGroupRecommendation?: boolean;
+          };
+          relationships?: {
+            contents?: {
+              data?: Array<{
+                id?: string;
+                type?: string;
+                attributes?: {
+                  name?: string;
+                  description?: { standard?: string; short?: string };
+                  artwork?: { url?: string };
+                  curatorName?: string;
+                  playlistType?: string;
+                };
+              }>;
+            };
+          };
+        }>;
+      }>(account, `/me/recommendations?limit=25&l=${encodeURIComponent(locale)}`);
+
+      for (const group of res.data ?? []) {
+        const groupTitle = group.attributes?.title?.stringForDisplay ?? '';
+        for (const item of group.relationships?.contents?.data ?? []) {
+          if (item.type !== 'playlists' || !item.id || seen.has(item.id)) continue;
+          const name = item.attributes?.name?.trim() || '';
+          const playlistType = item.attributes?.playlistType ?? '';
+          // Personal mixes have IDs starting with pl.pm- or playlistType personal-mix, or match known rotating mix titles
+          const isPersonalMix =
+            item.id.startsWith('pl.pm-') ||
+            playlistType === 'personal-mix' ||
+            /mix|精选|精选集|新歌|最爱|放松|活力|重度|朋友|discovery|station|made for you|为你推荐/i.test(
+              `${name} ${groupTitle}`,
+            );
+          if (!isPersonalMix) continue;
+          seen.add(item.id);
+          playlists.push({
+            id: item.id,
+            name: name || item.id,
+            description:
+              item.attributes?.description?.short ||
+              item.attributes?.description?.standard ||
+              groupTitle ||
+              undefined,
+            coverUrl: formatArtworkUrl(item.attributes?.artwork?.url),
+            ownerName: item.attributes?.curatorName || 'Apple Music',
+            editable: false,
+          });
+        }
+      }
+    } catch {
+      // Best-effort discovery; ignore if storefront/token restricts /me/recommendations
+    }
+
+    return playlists;
+  }
+
   async getPlaylistFingerprint(
     account: AccountContext<AppleMusicCredentials>,
     playlistId: string,
@@ -358,9 +428,12 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
     const locale = account.credentials.preferredLocale || 'zh-Hans-CN';
+    const storefront = account.credentials.storefront || 'us';
     const tracks: CanonicalTrack[] = [];
-    let nextPath: string | null =
-      `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&include=catalog&l=${encodeURIComponent(locale)}`;
+    const isPersonalLibraryPlaylist = playlistId.startsWith('p.');
+    let nextPath: string | null = isPersonalLibraryPlaylist
+      ? `/me/library/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&include=catalog&l=${encodeURIComponent(locale)}`
+      : `/catalog/${encodeURIComponent(storefront)}/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100&l=${encodeURIComponent(locale)}`;
 
     while (nextPath) {
       const url = nextPath.startsWith('/v1/')
@@ -383,7 +456,6 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
     }
 
     // If storefront is non-CN (e.g. us/jp) and user tracks are localized, enrich Chinese titles via catalog batch lookup
-    const storefront = account.credentials.storefront || 'us';
     if (storefront !== 'cn' && tracks.length > 0 && locale.startsWith('zh')) {
       const catalogIds = tracks.map((t) => t.trackId).filter((id) => /^\d+$/.test(id));
       for (const batch of chunkArray(catalogIds, 100)) {

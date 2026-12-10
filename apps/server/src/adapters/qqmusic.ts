@@ -429,6 +429,74 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       }));
   }
 
+  async listEphemeralPlaylists(
+    account: AccountContext<QQMusicCredentials>,
+  ): Promise<PlaylistSummary[]> {
+    const creds = account.credentials;
+    if (creds.mode === 'public_only') return [];
+
+    const uin = resolveUin(creds);
+    const gtk = computeGtk(creds.cookie);
+    const results: PlaylistSummary[] = [];
+    const seen = new Set<string>();
+
+    // Check user's collected/subscribed playlists (fcg_user_fav_diss) for subscribed official daily/radar playlists
+    try {
+      await this.limiter.wait();
+      const url = new URL('https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg');
+      url.searchParams.set('format', 'json');
+      url.searchParams.set('inCharset', 'utf8');
+      url.searchParams.set('outCharset', 'utf-8');
+      url.searchParams.set('ct', '20');
+      url.searchParams.set('cid', '205360956');
+      url.searchParams.set('userid', uin);
+      url.searchParams.set('reqtype', '3');
+      url.searchParams.set('sin', '0');
+      url.searchParams.set('ein', '50');
+      url.searchParams.set('g_tk', String(gtk));
+
+      const res = await fetchWithRetry(url, { headers: this.buildHeaders(creds) });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          code?: number;
+          data?: {
+            cdlist?: Array<{
+              dissid?: number | string;
+              dissname?: string;
+              songnum?: number;
+              logo?: string;
+              nickname?: string;
+            }>;
+          };
+        };
+        for (const item of json.data?.cdlist ?? []) {
+          const id = String(item.dissid ?? '').trim();
+          const name = item.dissname?.trim() || '';
+          if (!id || id === '0' || !name || seen.has(id)) continue;
+          if (
+            /每日\s*30|每日推荐|猜你喜欢|新歌雷达|私人雷达|每周推荐|雷达|周推|日推|discovery|radar/i.test(
+              name,
+            )
+          ) {
+            seen.add(id);
+            results.push({
+              id,
+              name,
+              trackCount: typeof item.songnum === 'number' ? item.songnum : undefined,
+              coverUrl: item.logo || undefined,
+              ownerName: item.nickname || 'QQ音乐',
+              editable: false,
+            });
+          }
+        }
+      }
+    } catch {
+      // Best-effort discovery
+    }
+
+    return results;
+  }
+
   async getPlaylistFingerprint(
     account: AccountContext<QQMusicCredentials>,
     playlistId: string,

@@ -199,6 +199,7 @@ export interface MusicPlatformAdapter<T extends PlatformCredentials = PlatformCr
     trackId: string,
   ): Promise<VideoQualityInspection | null>;
   listUserPlaylists(account: AccountContext<T>): Promise<PlaylistSummary[]>;
+  listEphemeralPlaylists?(account: AccountContext<T>): Promise<PlaylistSummary[]>;
   getPlaylistFingerprint(account: AccountContext<T>, playlistId: string): Promise<string | null>;
   getPlaylistTracks(account: AccountContext<T>, playlistId: string): Promise<CanonicalTrack[]>;
   searchByIsrc(account: AccountContext<T>, isrcs: string[]): Promise<Map<string, CanonicalTrack[]>>;

@@ -3,6 +3,7 @@ import {
   Archive,
   CheckCircle2,
   Clock,
+  Link2,
   Play,
   Radar,
   RefreshCw,
@@ -81,6 +82,10 @@ export function EphemeralArchivePanel({
 
   const [selectedCandidate, setSelectedCandidate] =
     useState<EphemeralPlaylistCandidateDto | null>(null);
+  const [manualMode, setManualMode] = useState(false);
+  const [manualSourceAccountId, setManualSourceAccountId] = useState('');
+  const [manualSourcePlaylistInput, setManualSourcePlaylistInput] = useState('');
+  const [manualSourceName, setManualSourceName] = useState('');
   const [targetAccountId, setTargetAccountId] = useState('');
   const [targetPlaylists, setTargetPlaylists] = useState<PlaylistSummary[]>([]);
   const [loadingPlaylists, setLoadingPlaylists] = useState(false);
@@ -121,7 +126,7 @@ export function EphemeralArchivePanel({
   }, [loadOverview]);
 
   useEffect(() => {
-    if (!selectedCandidate || !targetAccountId) {
+    if ((!selectedCandidate && !manualMode) || !targetAccountId) {
       setTargetPlaylists([]);
       return;
     }
@@ -141,9 +146,10 @@ export function EphemeralArchivePanel({
     return () => {
       cancelled = true;
     };
-  }, [selectedCandidate, targetAccountId]);
+  }, [selectedCandidate, manualMode, targetAccountId]);
 
   const openArchiveModal = (candidate: EphemeralPlaylistCandidateDto) => {
+    setManualMode(false);
     setSelectedCandidate(candidate);
     const sameAccountWritable = writableAccounts.find((a) => a.id === candidate.accountId);
     setTargetAccountId(sameAccountWritable?.id ?? writableAccounts[0]?.id ?? '');
@@ -155,9 +161,41 @@ export function EphemeralArchivePanel({
     setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
   };
 
+  const openManualArchiveModal = () => {
+    setSelectedCandidate(null);
+    setManualMode(true);
+    const firstSource = accounts[0];
+    setManualSourceAccountId(firstSource?.id ?? '');
+    setManualSourcePlaylistInput('');
+    setManualSourceName('');
+    const sameWritable = writableAccounts.find((a) => a.id === firstSource?.id);
+    setTargetAccountId(sameWritable?.id ?? writableAccounts[0]?.id ?? '');
+    setTargetPlaylistId(CREATE_NEW_PLAYLIST_VALUE);
+    setNewPlaylistName('');
+    setRuleName('');
+    setPollIntervalMinutes(1440);
+    setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
+  };
+
+  const closeArchiveModal = () => {
+    setSelectedCandidate(null);
+    setManualMode(false);
+  };
+
   const handleCreateArchive = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCandidate || !targetAccountId) return;
+    if ((!selectedCandidate && !manualMode) || !targetAccountId) return;
+    const effectiveSourceAccountId = manualMode
+      ? manualSourceAccountId
+      : selectedCandidate!.accountId;
+    const effectiveSourcePlaylistId = manualMode
+      ? manualSourcePlaylistInput.trim()
+      : selectedCandidate!.playlistId;
+    const effectiveSourceName = manualMode
+      ? manualSourceName.trim() || effectiveSourcePlaylistId
+      : selectedCandidate!.playlistName;
+
+    if (!effectiveSourceAccountId || !effectiveSourcePlaylistId) return;
     const isNew = targetPlaylistId === CREATE_NEW_PLAYLIST_VALUE;
     if (isNew && !newPlaylistName.trim()) return;
     if (!isNew && !targetPlaylistId.trim()) return;
@@ -169,10 +207,10 @@ export function EphemeralArchivePanel({
     try {
       const created = await api.createEphemeralArchive({
         name: ruleName.trim() || undefined,
-        sourceAccountId: selectedCandidate.accountId,
-        sourcePlaylistId: selectedCandidate.playlistId,
-        sourcePlaylistName: selectedCandidate.playlistName,
-        ephemeralKind: selectedCandidate.ephemeralKind,
+        sourceAccountId: effectiveSourceAccountId,
+        sourcePlaylistId: effectiveSourcePlaylistId,
+        sourcePlaylistName: effectiveSourceName,
+        ephemeralKind: manualMode ? 'CUSTOM' : selectedCandidate!.ephemeralKind,
         targetAccountId,
         ...(isNew
           ? { createTargetPlaylistName: newPlaylistName.trim() }
@@ -185,7 +223,7 @@ export function EphemeralArchivePanel({
         enabled: true,
       });
       await Promise.all([loadOverview(true), onRefreshParent()]);
-      setSelectedCandidate(null);
+      closeArchiveModal();
       onNotify(t('ephemeral.createSuccess', { name: created.name }));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -212,6 +250,11 @@ export function EphemeralArchivePanel({
       onNotify(err instanceof Error ? err.message : String(err), true);
     }
   };
+
+  const allAccountOptions: SelectOption[] = accounts.map((acc) => ({
+    value: acc.id,
+    label: `${acc.displayName} (${getPlatformLabel(acc.platform, isEn)})`,
+  }));
 
   const accountOptions: SelectOption[] = writableAccounts.map((acc) => ({
     value: acc.id,
@@ -244,18 +287,32 @@ export function EphemeralArchivePanel({
           title={t('ephemeral.title')}
           description={t('ephemeral.desc')}
           action={
-            <Button
-              variant="primary"
-              size="sm"
-              loading={scanning}
-              onClick={() => void loadOverview(true)}
-            >
-              {!scanning && <RefreshCw className="size-3.5" />}
-              {scanning ? t('ephemeral.scanning') : t('ephemeral.scanBtn')}
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={accounts.length === 0 || writableAccounts.length === 0}
+                onClick={openManualArchiveModal}
+              >
+                <Link2 className="size-3.5" />
+                {t('ephemeral.manualAddBtn')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={scanning}
+                onClick={() => void loadOverview(true)}
+              >
+                {!scanning && <RefreshCw className="size-3.5" />}
+                {scanning ? t('ephemeral.scanning') : t('ephemeral.scanBtn')}
+              </Button>
+            </div>
           }
         />
         <CardBody className="space-y-4">
+          <p className="text-[12px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+            {t('ephemeral.discoveryTip')}
+          </p>
           {overview && overview.warnings.length > 0 && (
             <AlertBanner
               tone="warning"
@@ -417,26 +474,63 @@ export function EphemeralArchivePanel({
         </CardBody>
       </Card>
 
-      {/* Setup Permanent Archive Modal */}
+      {/* Setup Permanent Archive Modal (Discovered or Manual URL) */}
       <Modal
-        open={Boolean(selectedCandidate)}
-        onClose={() => setSelectedCandidate(null)}
-        title={t('ephemeral.modalTitle')}
+        open={Boolean(selectedCandidate) || manualMode}
+        onClose={closeArchiveModal}
+        title={manualMode ? t('ephemeral.manualModalTitle') : t('ephemeral.modalTitle')}
         size="md"
       >
-        {selectedCandidate && (
+        {(selectedCandidate || manualMode) && (
           <form onSubmit={handleCreateArchive} className="space-y-4">
-            <div className="rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-3 flex items-center gap-2.5">
-              <PlatformLogo platform={selectedCandidate.platform} className="size-5" />
-              <div className="min-w-0">
-                <div className="text-[11.5px] text-slate-500 dark:text-zinc-400">
-                  {t('ephemeral.modalSourceLabel')}
-                </div>
-                <div className="font-semibold text-[13.5px] text-slate-900 dark:text-zinc-100 truncate">
-                  {selectedCandidate.playlistName} ({selectedCandidate.accountName})
+            {selectedCandidate ? (
+              <div className="rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-3 flex items-center gap-2.5">
+                <PlatformLogo platform={selectedCandidate.platform} className="size-5" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] text-slate-500 dark:text-zinc-400">
+                    {t('ephemeral.modalSourceLabel')}
+                  </div>
+                  <div className="font-semibold text-[13.5px] text-slate-900 dark:text-zinc-100 truncate">
+                    {selectedCandidate.playlistName} ({selectedCandidate.accountName})
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-3 rounded-lg bg-slate-50/70 dark:bg-zinc-900/60 border border-slate-200 dark:border-zinc-800 p-3.5">
+                <FormField label={t('ephemeral.manualSourceAccount')}>
+                  <Select
+                    value={manualSourceAccountId}
+                    options={allAccountOptions}
+                    onChange={(e) => setManualSourceAccountId(e.target.value)}
+                  />
+                </FormField>
+                <FormField label={t('ephemeral.manualSourcePlaylist')}>
+                  <Input
+                    value={manualSourcePlaylistInput}
+                    onChange={(e) => setManualSourcePlaylistInput(e.target.value)}
+                    placeholder={t('ephemeral.manualSourcePlaylistPh')}
+                    required
+                  />
+                </FormField>
+                <FormField label={t('ephemeral.manualSourceName')}>
+                  <Input
+                    value={manualSourceName}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setManualSourceName(v);
+                      if (v.trim()) {
+                        const suffix = t('ephemeral.archiveNameSuffix');
+                        setRuleName(`${v.trim()}${suffix}`);
+                        if (targetPlaylistId === CREATE_NEW_PLAYLIST_VALUE) {
+                          setNewPlaylistName(`${v.trim()}${suffix}`);
+                        }
+                      }
+                    }}
+                    placeholder={t('ephemeral.manualSourceNamePh')}
+                  />
+                </FormField>
+              </div>
+            )}
 
             <FormField label={t('ephemeral.modalRuleName')}>
               <Input
@@ -496,7 +590,7 @@ export function EphemeralArchivePanel({
             )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
-              <Button type="button" variant="secondary" onClick={() => setSelectedCandidate(null)}>
+              <Button type="button" variant="secondary" onClick={closeArchiveModal}>
                 {t('common.cancel')}
               </Button>
               <Button type="submit" variant="primary" loading={submitting}>

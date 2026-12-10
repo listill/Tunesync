@@ -114,8 +114,11 @@ interface DeezerPlaylistItem {
   };
 }
 
+export const DEEZER_FLOW_PLAYLIST_ID = 'ephemeral:flow';
+
 export function extractDeezerPlaylistId(input: string): string {
   const trimmed = input.trim();
+  if (trimmed === DEEZER_FLOW_PLAYLIST_ID) return trimmed;
   if (!trimmed) return '';
   if (/^\d+$/.test(trimmed)) return trimmed;
 
@@ -770,11 +773,57 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     return playlists;
   }
 
+  async listEphemeralPlaylists(
+    account: AccountContext<DeezerCredentials>,
+  ): Promise<PlaylistSummary[]> {
+    if (account.credentials.mode === 'public_only') {
+      return [];
+    }
+    return [
+      {
+        id: DEEZER_FLOW_PLAYLIST_ID,
+        name: 'Deezer Flow',
+        description: 'Deezer 个性化智能电台流（每次拉取最新一批个性化推荐曲目，支持定期去重归档）',
+        ownerName: 'Deezer',
+        editable: false,
+      },
+    ];
+  }
+
   async getPlaylistTracks(
     account: AccountContext<DeezerCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
     const id = extractDeezerPlaylistId(playlistId);
+
+    if (id === DEEZER_FLOW_PLAYLIST_ID) {
+      if (this.isArlMode(account)) {
+        const arl = account.credentials.arl!;
+        const session = await this.getGwSession(arl);
+        const res = await this.gwRequest<{ data?: DeezerGwSong[] }>(arl, 'radio.getUserRadio', {
+          user_id: Number(session.userId) || session.userId,
+          config_id: 'default',
+        });
+        const tracks: CanonicalTrack[] = [];
+        for (const raw of res?.data ?? []) {
+          const mapped = mapDeezerGwSong(raw);
+          if (mapped) tracks.push(mapped);
+        }
+        return tracks;
+      }
+      if (account.credentials.mode === 'token' && account.credentials.accessToken?.trim()) {
+        const token = account.credentials.accessToken.trim();
+        const url = `${getDeezerApiBase()}/user/me/flow?access_token=${encodeURIComponent(token)}&limit=40`;
+        const data = await this.requestJson<DeezerPagedResponse<DeezerRawTrack>>(url);
+        const tracks: CanonicalTrack[] = [];
+        for (const raw of data.data ?? []) {
+          const mapped = mapDeezerTrack(raw);
+          if (mapped) tracks.push(mapped);
+        }
+        return tracks;
+      }
+      throw new Error('读取 Deezer Flow 需要 ARL Cookie 或 Access Token');
+    }
 
     if (this.isArlMode(account)) {
       const arl = account.credentials.arl!;

@@ -850,6 +850,72 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
     return playlists;
   }
 
+  async listEphemeralPlaylists(
+    account: AccountContext<YouTubeMusicCredentials>,
+  ): Promise<PlaylistSummary[]> {
+    if (account.credentials.mode === 'public_only' || account.credentials.mode === 'oauth') {
+      return [];
+    }
+
+    const playlists: PlaylistSummary[] = [];
+    const seen = new Set<string>();
+
+    try {
+      const data = await this.requestInnerTube<JsonObj>(
+        account,
+        'browse',
+        { browseId: 'FEmusic_home' },
+        { requireAuth: true },
+      );
+
+      const cards: JsonObj[] = [];
+      collectByKey(data, 'musicTwoRowItemRenderer', cards);
+
+      for (const card of cards) {
+        const title = getRunsText(card.title);
+        if (!title) continue;
+
+        let rawId: string | undefined;
+        const nav = isObj(card.navigationEndpoint) ? card.navigationEndpoint : null;
+        if (nav && isObj(nav.browseEndpoint) && typeof nav.browseEndpoint.browseId === 'string') {
+          rawId = nav.browseEndpoint.browseId;
+        } else if (
+          nav &&
+          isObj(nav.watchPlaylistEndpoint) &&
+          typeof nav.watchPlaylistEndpoint.playlistId === 'string'
+        ) {
+          rawId = nav.watchPlaylistEndpoint.playlistId;
+        }
+        if (!rawId) continue;
+
+        const id = extractYouTubeMusicPlaylistId(rawId);
+        if (!id || seen.has(id)) continue;
+
+        const isMixId = /^(?:RDTMAK|RDCLAK|RDAMPL|RDAMVM)/i.test(id);
+        const isMixTitle =
+          /discover\s*mix|new\s*release|replay\s*mix|archive\s*mix|supermix|my\s*mix|chill\s*mix|energy\s*mix|focus\s*mix|workout\s*mix|探索合辑|新歌|重播|超级合辑|我的合辑|回顾|精选合辑|每周发现/i.test(
+            title,
+          );
+        if (!isMixId && !isMixTitle) continue;
+
+        seen.add(id);
+        const subtitleText = getRunsText(card.subtitle);
+        playlists.push({
+          id,
+          name: title,
+          description: subtitleText || undefined,
+          coverUrl: extractBestThumbnail(card),
+          ownerName: 'YouTube Music',
+          editable: false,
+        });
+      }
+    } catch {
+      // Best-effort discovery from Home feed
+    }
+
+    return playlists;
+  }
+
   private async fetchPlaylistItemsWithSetIds(
     account: AccountContext<YouTubeMusicCredentials>,
     playlistId: string,
@@ -879,6 +945,58 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
       const nextToken = extractContinuationToken(nextData);
       if (!nextToken || nextToken === continuation || items.length === beforeCount) break;
       continuation = nextToken;
+    }
+
+    // Fallback for dynamic radio/mix playlists (e.g. RDTMAK / RDAMVM Supermix) whose tracks live under InnerTube `next`
+    if (items.length === 0 && /^RD/i.test(extractYouTubeMusicPlaylistId(playlistId))) {
+      try {
+        const canonicalId = extractYouTubeMusicPlaylistId(playlistId);
+        const nextData = await this.requestInnerTube<JsonObj>(account, 'next', {
+          playlistId: canonicalId,
+          isAudioOnly: true,
+        });
+        const panelRows: JsonObj[] = [];
+        collectByKey(nextData, 'playlistPanelVideoRenderer', panelRows);
+        for (const row of panelRows) {
+          const videoId = typeof row.videoId === 'string' ? row.videoId.trim() : '';
+          const title = getRunsText(row.title);
+          if (!videoId || !title) continue;
+          const bylineRuns = getRuns(row.longBylineText);
+          const artists: string[] = [];
+          let album: string | undefined;
+          for (let i = 0; i < bylineRuns.length; i += 1) {
+            const run = bylineRuns[i]!;
+            const txt = (run.text ?? '').trim();
+            if (!txt || txt === '•' || txt === '&' || txt === ',' || txt === '·') continue;
+            const pt = isObj(run.navigationEndpoint) && isObj(run.navigationEndpoint.browseEndpoint)
+              ? (run.navigationEndpoint.browseEndpoint.browseEndpointContextSupportedConfigs as JsonObj | undefined)
+                  ?.browseEndpointContextMusicConfig
+              : undefined;
+            const pageType = isObj(pt) && typeof pt.pageType === 'string' ? pt.pageType : undefined;
+            if (pageType === 'MUSIC_PAGE_TYPE_ALBUM') {
+              if (!album) album = txt;
+            } else if (!/^\d{4}$/.test(txt)) {
+              if (!artists.includes(txt)) artists.push(txt);
+            }
+          }
+          const durationMs = parseDurationTextToMs(getRunsText(row.lengthText));
+          items.push({
+            track: {
+              platform: 'youtube_music',
+              trackId: videoId,
+              title,
+              artists: artists.length > 0 ? artists : ['Unknown Artist'],
+              album,
+              durationMs,
+              coverUrl: extractBestThumbnail(row),
+              externalUrl: `${YTM_ORIGIN}/watch?v=${encodeURIComponent(videoId)}`,
+              availability: 'AVAILABLE',
+            },
+          });
+        }
+      } catch {
+        // Return whatever was collected via browse
+      }
     }
 
     return items;
