@@ -942,9 +942,9 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'inline-flex items-center justify-center h-7 px-2.5 text-xs leading-none rounded-full whitespace-nowrap transition-transform duration-100 active:scale-[0.98]',
+              'inline-flex items-center justify-center h-7 px-2.5 text-xs font-medium leading-none rounded-full whitespace-nowrap transition-transform duration-100 active:scale-[0.98]',
               active
-                ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-medium shadow-xs'
+                ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 shadow-xs'
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100',
             )}
           >
