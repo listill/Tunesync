@@ -24,6 +24,7 @@ import {
   type RuleRetryNotFoundResultDto,
   type RuleSourceDto,
   type SyncRunDto,
+  type TrackVersionType,
   type VersionClassification,
   type VersionPolicy,
   type VersionPriorityType,
@@ -44,6 +45,7 @@ import {
 } from '../db/index.js';
 import {
   AdapterRegistry,
+  chunkArray,
   computeTrackListFingerprint,
   RateLimitError,
   type AccountContext,
@@ -2123,44 +2125,56 @@ export class SyncService {
         timestamp: Date.now(),
       });
 
-      // Step 2.5: Optional MusicBrainz ISRC enrichment & low-confidence version assistance
-      // Video platforms (Bilibili / YouTube) do not use ISRC, so skip MusicBrainz entirely when targeting them.
+      // Step 2.5: MusicBrainz ISRC & version enrichment settings (executed inline per-track in Step 4
+      // instead of blocking the entire playlist upfront for 15-20 minutes at 1 req/s with 0 progress!)
       const mbSettings = this.getMusicBrainzSettings();
-      if (
+      const mbActiveForRule =
         !isVideoPlatform(targetAccount.platform) &&
         mbSettings.enabled &&
-        (mbSettings.enrichMissingIsrc || mbSettings.assistVersionClassification)
-      ) {
-        for (let i = 0; i < pendingTracks.length; i++) {
-          if (abortController.signal.aborted) break;
-          const track = pendingTracks[i]!;
-          const ruleCls = classifyTrackByRules(track);
-          const needsIsrc = mbSettings.enrichMissingIsrc && !track.isrc;
-          const needsVersion = mbSettings.assistVersionClassification && ruleCls.confidence < 0.85;
-          if (!needsIsrc && !needsVersion) continue;
+        (mbSettings.enrichMissingIsrc || mbSettings.assistVersionClassification);
 
-          const mbInfo = await lookupMusicBrainzRecording({
-            title: track.title,
-            artists: track.artists,
-            album: track.album,
-            durationMs: track.durationMs,
-          });
-          if (!mbInfo) continue;
-
-          const enrichedTrack: CanonicalTrack = {
-            ...track,
-            ...(needsIsrc && mbInfo.isrc ? { isrc: mbInfo.isrc } : {}),
-            ...(needsVersion && mbInfo.versionType
+      // Hydrate any previously cached MusicBrainz ISRCs / classifications from SQLite in 0ms
+      const cachedSourceMetaMap = new Map<
+        string,
+        { isrc: string | null; versionType: string; versionConfidence: number; classifierSource: string }
+      >();
+      if (mbActiveForRule && pendingTracks.length > 0) {
+        const keys = pendingTracks.map((t) => makeTrackCacheKey(t.platform, t.trackId));
+        for (const chunk of chunkArray(keys, 400)) {
+          const rows = this.ctx.db
+            .select({
+              cacheKey: trackCatalogCache.cacheKey,
+              isrc: trackCatalogCache.isrc,
+              versionType: trackCatalogCache.versionType,
+              versionConfidence: trackCatalogCache.versionConfidence,
+              classifierSource: trackCatalogCache.classifierSource,
+            })
+            .from(trackCatalogCache)
+            .where(inArray(trackCatalogCache.cacheKey, chunk))
+            .all();
+          for (const r of rows) {
+            cachedSourceMetaMap.set(r.cacheKey, r);
+          }
+        }
+        for (let idx = 0; idx < pendingTracks.length; idx++) {
+          const t = pendingTracks[idx]!;
+          const cached = cachedSourceMetaMap.get(makeTrackCacheKey(t.platform, t.trackId));
+          if (!cached) continue;
+          const patchedIsrc = !t.isrc && cached.isrc ? cached.isrc : t.isrc;
+          const patchedVersion =
+            cached.classifierSource === 'MUSICBRAINZ'
               ? {
-                  versionType: mbInfo.versionType,
-                  versionConfidence: mbInfo.confidence,
+                  versionType: cached.versionType as TrackVersionType,
+                  versionConfidence: cached.versionConfidence,
                   classifierSource: 'MUSICBRAINZ' as const,
                 }
-              : {}),
-          };
-          pendingTracks[i] = enrichedTrack;
-          if (needsVersion && mbInfo.versionType) {
-            this.upsertTrackCache(enrichedTrack);
+              : null;
+          if (patchedIsrc !== t.isrc || patchedVersion) {
+            pendingTracks[idx] = {
+              ...t,
+              ...(patchedIsrc ? { isrc: patchedIsrc } : {}),
+              ...(patchedVersion ?? {}),
+            };
           }
         }
       }
@@ -2276,6 +2290,9 @@ export class SyncService {
       };
 
       const ruleVideoOptions = this.parseRuleVideoOptions(rule);
+      const ruleVersionPriorities = this.parseRuleVersionPriorities(rule);
+      const customAliasLookup = buildArtistAliasLookup(this.loadArtistAliasCache());
+      const blockedArtistsSet = this.getBlockedCoverArtistsSet();
       for (let i = 0; i < pendingTracks.length; i++) {
         if (abortController.signal.aborted) {
           try {
@@ -2286,7 +2303,45 @@ export class SyncService {
           stopNotice = `已由用户手动停止（已保存本批写入的 ${flushedWriteCount} 首，剩余 ${pendingTracks.length - i} 首将在下次同步继续）`;
           break;
         }
-        const track = pendingTracks[i]!;
+        let track = pendingTracks[i]!;
+
+        // Inline per-track MusicBrainz enrichment (streams live progress & flushes batches continuously
+        // instead of stalling at 0% for 20 minutes before processing track #1)
+        if (mbActiveForRule && !abortController.signal.aborted) {
+          const ruleCls = classifyTrackByRules(track);
+          const needsIsrc = mbSettings.enrichMissingIsrc && !track.isrc;
+          const needsVersion =
+            mbSettings.assistVersionClassification &&
+            track.classifierSource !== 'MUSICBRAINZ' &&
+            ruleCls.confidence < 0.85;
+          if (needsIsrc || needsVersion) {
+            const mbInfo = await lookupMusicBrainzRecording({
+              title: track.title,
+              artists: track.artists,
+              album: track.album,
+              durationMs: track.durationMs,
+            });
+            if (mbInfo) {
+              const enrichedTrack: CanonicalTrack = {
+                ...track,
+                ...(needsIsrc && mbInfo.isrc ? { isrc: mbInfo.isrc } : {}),
+                ...(needsVersion && mbInfo.versionType
+                  ? {
+                      versionType: mbInfo.versionType,
+                      versionConfidence: mbInfo.confidence,
+                      classifierSource: 'MUSICBRAINZ' as const,
+                    }
+                  : {}),
+              };
+              track = enrichedTrack;
+              pendingTracks[i] = enrichedTrack;
+              if ((needsIsrc && mbInfo.isrc) || (needsVersion && mbInfo.versionType)) {
+                this.upsertTrackCache(enrichedTrack);
+              }
+            }
+          }
+        }
+
         let outcome;
         try {
           outcome = await matchTrackAcrossPlatforms({
@@ -2294,13 +2349,13 @@ export class SyncService {
             targetAdapter,
             targetAccount,
             policy,
-            versionPriorities: this.parseRuleVersionPriorities(rule),
+            versionPriorities: ruleVersionPriorities,
             strictVersionOnly: Boolean(rule.strictVersionOnly),
             aiSettings,
             prefetchedIsrcMap,
             resolveArtistAliases,
-            customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
-            blockedArtists: this.getBlockedCoverArtistsSet(),
+            customAliasLookup,
+            blockedArtists: blockedArtistsSet,
             prematchEnricher,
             lookupCachedTargetByIsrc,
             quotaSaverMode: useFreePrematch,
