@@ -1737,11 +1737,29 @@ export function registerAccountRoutes(
     }
   });
 
+  const playlistsListCache = new Map<
+    string,
+    { data: Awaited<ReturnType<ReturnType<AdapterRegistry['get']>['listUserPlaylists']>>; fetchedAt: number }
+  >();
+  const PLAYLISTS_LIST_CACHE_TTL_MS = 60_000;
+
   app.get('/api/accounts/:id/playlists', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const query = req.query as { refresh?: string } | undefined;
+    const forceRefresh = query?.refresh === '1' || query?.refresh === 'true';
+
+    if (!forceRefresh) {
+      const cached = playlistsListCache.get(id);
+      if (cached && Date.now() - cached.fetchedAt < PLAYLISTS_LIST_CACHE_TTL_MS) {
+        return cached.data;
+      }
+    }
+
     return runMaybeAsync(req, reply, `account-playlists:${id}`, async () => {
       const accountCtx = syncService.loadAccountContext(id);
-      return adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
+      const list = await adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
+      playlistsListCache.set(id, { data: list, fetchedAt: Date.now() });
+      return list;
     });
   });
 
@@ -1758,6 +1776,7 @@ export function registerAccountRoutes(
         return reply.code(400).send({ error: '当前平台暂不支持新建歌单' });
       }
       const created = await adapter.createPlaylist(accountCtx, parsed.data);
+      playlistsListCache.delete(id);
       return reply.code(201).send(created);
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });

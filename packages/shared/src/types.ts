@@ -841,6 +841,8 @@ export interface VideoLibraryListResponseDto {
   total: number;
   linkedCount: number;
   deadCount: number;
+  cachedAt?: number;
+  refreshing?: boolean;
   items: VideoLibraryItemDto[];
 }
 

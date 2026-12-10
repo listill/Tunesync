@@ -468,6 +468,30 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
         setItemsErrorKey(null);
         setLibraryData(data);
         syncPlaylistTrackCount(data.total);
+
+        // If server served an instant SQLite snapshot while revalidating in background,
+        // quietly pull the refreshed snapshot once after a short delay with zero loading spinner.
+        if (data.refreshing && !forceRefresh) {
+          window.setTimeout(() => {
+            if (itemsSeqRef.current !== seq || controller.signal.aborted) return;
+            void api
+              .getVideoLibraryItems(
+                { accountId: accId, playlistId: plId, playlistName: plName, refresh: false },
+                { signal: controller.signal },
+              )
+              .then((fresh) => {
+                if (itemsSeqRef.current !== seq || controller.signal.aborted) return;
+                if (!fresh.refreshing || fresh.total !== data.total) {
+                  videoItemsCache.set(cacheKey, { data: fresh, fetchedAt: Date.now() });
+                  setLibraryData(fresh);
+                  syncPlaylistTrackCount(fresh.total);
+                }
+              })
+              .catch(() => {
+                // Silent background update
+              });
+          }, 4000);
+        }
       } catch (err) {
         if (isAbortError(err) || itemsSeqRef.current !== seq) return;
         setItemsErrorKey(cacheKey);

@@ -281,12 +281,12 @@ async function requestAsync<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const isEn = getActiveLocale() === 'en-US';
-  let pollDelayMs = 600;
+  let pollDelayMs = 200;
   let consecutivePollErrors = 0;
 
   while (true) {
     await sleepWithAbort(pollDelayMs, init?.signal);
-    pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.25));
+    pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.45));
 
     let pollRes: Response;
     try {

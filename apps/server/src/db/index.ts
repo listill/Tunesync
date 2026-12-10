@@ -245,6 +245,12 @@ CREATE TABLE IF NOT EXISTS media_music_classifications (
   source TEXT NOT NULL DEFAULT 'RULE',
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS video_playlist_cache (
+  cache_key TEXT PRIMARY KEY,
+  videos_json TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

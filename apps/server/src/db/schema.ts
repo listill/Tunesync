@@ -236,3 +236,9 @@ export const mediaMusicClassifications = sqliteTable('media_music_classification
   source: text('source').notNull().default('RULE'), // 'RULE' | 'AI' | 'MANUAL'
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const videoPlaylistCache = sqliteTable('video_playlist_cache', {
+  cacheKey: text('cache_key').primaryKey(), // `${accountId}:${playlistId}`
+  videosJson: text('videos_json').notNull(),
+  fetchedAt: integer('fetched_at').notNull(),
+});

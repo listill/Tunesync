@@ -34,10 +34,11 @@ import {
   syncRuns,
   syncTrackMappings,
   trackCatalogCache,
+  videoPlaylistCache,
   type DbContext,
 } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
-import type { AccountContext, BilibiliCredentials, YouTubeCredentials } from '../adapters/base.js';
+import { chunkArray, type AccountContext, type BilibiliCredentials, type YouTubeCredentials } from '../adapters/base.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import {
@@ -115,7 +116,7 @@ function upsertVideoTrackCache(ctx: DbContext, track: CanonicalTrack): void {
     .run();
 }
 
-const VIDEO_PLAYLIST_CACHE_TTL_MS = 3 * 60 * 1000;
+const VIDEO_PLAYLIST_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CachedPlaylistVideos {
   videos: CanonicalTrack[];
@@ -132,6 +133,52 @@ export function registerVideoLibraryRoutes(
 ): void {
   const playlistVideosCache = new Map<string, CachedPlaylistVideos>();
   const inflightPlaylistFetches = new Map<string, Promise<CanonicalTrack[]>>();
+
+  const readCachedPlaylist = (cacheKey: string): CachedPlaylistVideos | undefined => {
+    const mem = playlistVideosCache.get(cacheKey);
+    if (mem) return mem;
+    const row = ctx.db
+      .select()
+      .from(videoPlaylistCache)
+      .where(eq(videoPlaylistCache.cacheKey, cacheKey))
+      .get();
+    if (!row) return undefined;
+    try {
+      const parsed = JSON.parse(row.videosJson) as CanonicalTrack[];
+      if (Array.isArray(parsed)) {
+        const entry = { videos: parsed, fetchedAt: row.fetchedAt };
+        playlistVideosCache.set(cacheKey, entry);
+        return entry;
+      }
+    } catch {
+      // ignore corrupted cache row
+    }
+    return undefined;
+  };
+
+  const writeCachedPlaylist = (cacheKey: string, videos: CanonicalTrack[], fetchedAt = Date.now()): void => {
+    playlistVideosCache.set(cacheKey, { videos, fetchedAt });
+    ctx.db
+      .insert(videoPlaylistCache)
+      .values({
+        cacheKey,
+        videosJson: JSON.stringify(videos),
+        fetchedAt,
+      })
+      .onConflictDoUpdate({
+        target: videoPlaylistCache.cacheKey,
+        set: {
+          videosJson: JSON.stringify(videos),
+          fetchedAt,
+        },
+      })
+      .run();
+  };
+
+  const invalidateCachedPlaylist = (cacheKey: string): void => {
+    playlistVideosCache.delete(cacheKey);
+    ctx.db.delete(videoPlaylistCache).where(eq(videoPlaylistCache.cacheKey, cacheKey)).run();
+  };
 
   const getLatestSyncFinishedAtForAccount = (accountId: string): number => {
     const ruleRows = ctx.db
@@ -180,197 +227,228 @@ export function registerVideoLibraryRoutes(
 
     const platform = accountCtx.platform;
     const cacheKey = `${accountId}:${playlistId}`;
-    return runMaybeAsync(req, reply, `video-library-items:${accountId}:${playlistId}`, async () => {
-      const nowMs = Date.now();
-      let videos: CanonicalTrack[];
-      const cached = !refresh ? playlistVideosCache.get(cacheKey) : undefined;
-      const latestSyncAt = cached ? getLatestSyncFinishedAtForAccount(accountId) : 0;
-      const isCacheFresh =
-        cached !== undefined &&
-        nowMs - cached.fetchedAt < VIDEO_PLAYLIST_CACHE_TTL_MS &&
-        cached.fetchedAt >= latestSyncAt;
 
-      if (isCacheFresh) {
-        videos = cached.videos;
-      } else {
-        let fetchPromise = !refresh ? inflightPlaylistFetches.get(cacheKey) : undefined;
-        if (!fetchPromise) {
-          fetchPromise = adapters
-            .get(platform)
-            .getPlaylistTracks(accountCtx, playlistId)
-            .then((fetched) => {
-              playlistVideosCache.set(cacheKey, { videos: fetched, fetchedAt: Date.now() });
-              return fetched;
-            })
-            .finally(() => {
-              if (inflightPlaylistFetches.get(cacheKey) === fetchPromise) {
-                inflightPlaylistFetches.delete(cacheKey);
-              }
-            });
-          inflightPlaylistFetches.set(cacheKey, fetchPromise);
-        }
-        videos = await fetchPromise;
-      }
-
-    const videoKeys = videos.map((v) => makeTrackKey(platform, v.trackId));
-    const mappingsByVideoKey = new Map<
-      string,
-      Array<{
-        mappingId: string;
-        otherKey: string;
-        ruleId: string;
-        matchScore: number;
-        matchStatus: MappingStatus;
-        matchReason?: string;
-      }>
-    >();
-    const otherTrackKeys = new Set<string>();
-    const ruleIds = new Set<string>();
-
-    if (videoKeys.length > 0) {
-      const mappingRows = ctx.db
-        .select()
-        .from(syncTrackMappings)
-        .where(
-          or(
-            inArray(syncTrackMappings.targetTrackKey, videoKeys),
-            inArray(syncTrackMappings.sourceTrackKey, videoKeys),
-          ),
-        )
-        .all();
-
-      const videoKeySet = new Set(videoKeys);
-      for (const m of mappingRows) {
-        if (m.targetTrackKey && videoKeySet.has(m.targetTrackKey) && m.sourceTrackKey) {
-          const list = mappingsByVideoKey.get(m.targetTrackKey) ?? [];
-          list.push({
-            mappingId: m.id,
-            otherKey: m.sourceTrackKey,
-            ruleId: m.ruleId,
-            matchScore: m.matchScore,
-            matchStatus: m.status as MappingStatus,
-            matchReason: m.matchReason ?? undefined,
+    const startUpstreamFetch = (forceNew: boolean): Promise<CanonicalTrack[]> => {
+      let fetchPromise = !forceNew ? inflightPlaylistFetches.get(cacheKey) : undefined;
+      if (!fetchPromise) {
+        fetchPromise = adapters
+          .get(platform)
+          .getPlaylistTracks(accountCtx, playlistId)
+          .then((fetched) => {
+            writeCachedPlaylist(cacheKey, fetched, Date.now());
+            return fetched;
+          })
+          .finally(() => {
+            if (inflightPlaylistFetches.get(cacheKey) === fetchPromise) {
+              inflightPlaylistFetches.delete(cacheKey);
+            }
           });
-          mappingsByVideoKey.set(m.targetTrackKey, list);
-          otherTrackKeys.add(m.sourceTrackKey);
-          ruleIds.add(m.ruleId);
-        } else if (m.sourceTrackKey && videoKeySet.has(m.sourceTrackKey) && m.targetTrackKey) {
-          const list = mappingsByVideoKey.get(m.sourceTrackKey) ?? [];
-          list.push({
-            mappingId: m.id,
-            otherKey: m.targetTrackKey,
-            ruleId: m.ruleId,
-            matchScore: m.matchScore,
-            matchStatus: m.status as MappingStatus,
-            matchReason: m.matchReason ?? undefined,
-          });
-          mappingsByVideoKey.set(m.sourceTrackKey, list);
-          otherTrackKeys.add(m.targetTrackKey);
-          ruleIds.add(m.ruleId);
-        }
+        inflightPlaylistFetches.set(cacheKey, fetchPromise);
       }
-    }
-
-    const cacheMap = new Map<string, typeof trackCatalogCache.$inferSelect>();
-    if (otherTrackKeys.size > 0) {
-      const cacheRows = ctx.db
-        .select()
-        .from(trackCatalogCache)
-        .where(inArray(trackCatalogCache.cacheKey, [...otherTrackKeys]))
-        .all();
-      for (const row of cacheRows) {
-        cacheMap.set(row.cacheKey, row);
-      }
-    }
-
-    const ruleNameMap = new Map<string, string>();
-    if (ruleIds.size > 0) {
-      const ruleRows = ctx.db
-        .select({ id: syncRules.id, name: syncRules.name })
-        .from(syncRules)
-        .where(inArray(syncRules.id, [...ruleIds]))
-        .all();
-      for (const r of ruleRows) {
-        ruleNameMap.set(r.id, r.name);
-      }
-    }
-
-    let linkedCount = 0;
-    let deadCount = 0;
-
-    const items: VideoLibraryItemDto[] = videos.map((video) => {
-      if (video.availability === 'UNAVAILABLE') {
-        deadCount++;
-      }
-      const key = makeTrackKey(platform, video.trackId);
-      const rawLinks = mappingsByVideoKey.get(key) ?? [];
-      const mappingIds = [...new Set(rawLinks.map((l) => l.mappingId))];
-      const seenLinked = new Set<string>();
-      const linkedTracks: VideoLibraryLinkedTrackDto[] = [];
-
-      for (const link of rawLinks) {
-        const cached = cacheMap.get(link.otherKey);
-        if (!cached) continue;
-        const dedupKey = `${cached.platform}:${cached.trackId}`;
-        if (seenLinked.has(dedupKey)) continue;
-        seenLinked.add(dedupKey);
-        linkedTracks.push({
-          platform: cached.platform as Platform,
-          trackId: cached.trackId,
-          title: cached.title,
-          artists: parseArtistsJson(cached.artistsJson),
-          album: cached.album ?? undefined,
-          coverUrl: cached.coverUrl ?? undefined,
-          externalUrl: cached.externalUrl ?? undefined,
-          versionType: (cached.versionType as TrackVersionType) || undefined,
-          ruleId: link.ruleId,
-          ruleName: ruleNameMap.get(link.ruleId),
-          matchScore: link.matchScore,
-          matchStatus: link.matchStatus,
-          matchReason: link.matchReason,
-        });
-      }
-
-      if (linkedTracks.length > 0) {
-        linkedCount++;
-      }
-
-      let suggestedSearchQuery = '';
-      const primaryLinked = linkedTracks[0];
-      if (primaryLinked) {
-        suggestedSearchQuery = [primaryLinked.title, primaryLinked.artists[0]]
-          .filter(Boolean)
-          .join(' ')
-          .trim();
-      } else if (video.availability !== 'UNAVAILABLE') {
-        const cleaned = cleanVideoTrackForMusicSync(video);
-        suggestedSearchQuery = [cleaned.title, cleaned.artists[0]]
-          .filter(Boolean)
-          .join(' ')
-          .trim();
-      }
-
-      return {
-        video,
-        suggestedSearchQuery,
-        linkedTracks,
-        mappingIds,
-      };
-    });
-
-    const response: VideoLibraryListResponseDto = {
-      accountId,
-      accountName: accountCtx.displayName,
-      platform,
-      playlistId,
-      playlistName: playlistName || playlistId,
-      total: items.length,
-      linkedCount,
-      deadCount,
-      items,
+      return fetchPromise;
     };
 
-    return response;
+    const buildResponse = (
+      videos: CanonicalTrack[],
+      meta: { cachedAt?: number; refreshing?: boolean } = {},
+    ): VideoLibraryListResponseDto => {
+      const videoKeys = videos.map((v) => makeTrackKey(platform, v.trackId));
+      const mappingsByVideoKey = new Map<
+        string,
+        Array<{
+          mappingId: string;
+          otherKey: string;
+          ruleId: string;
+          matchScore: number;
+          matchStatus: MappingStatus;
+          matchReason?: string;
+        }>
+      >();
+      const otherTrackKeys = new Set<string>();
+      const ruleIds = new Set<string>();
+
+      if (videoKeys.length > 0) {
+        const videoKeySet = new Set(videoKeys);
+        const seenMappingIds = new Set<string>();
+        // Chunk inArray lookups to stay safely within SQLite variable limits on 1,000+ video playlists
+        for (const chunk of chunkArray([...videoKeySet], 350)) {
+          const mappingRows = ctx.db
+            .select()
+            .from(syncTrackMappings)
+            .where(
+              or(
+                inArray(syncTrackMappings.targetTrackKey, chunk),
+                inArray(syncTrackMappings.sourceTrackKey, chunk),
+              ),
+            )
+            .all();
+
+          for (const m of mappingRows) {
+            if (seenMappingIds.has(m.id)) continue;
+            seenMappingIds.add(m.id);
+            if (m.targetTrackKey && videoKeySet.has(m.targetTrackKey) && m.sourceTrackKey) {
+              const list = mappingsByVideoKey.get(m.targetTrackKey) ?? [];
+              list.push({
+                mappingId: m.id,
+                otherKey: m.sourceTrackKey,
+                ruleId: m.ruleId,
+                matchScore: m.matchScore,
+                matchStatus: m.status as MappingStatus,
+                matchReason: m.matchReason ?? undefined,
+              });
+              mappingsByVideoKey.set(m.targetTrackKey, list);
+              otherTrackKeys.add(m.sourceTrackKey);
+              ruleIds.add(m.ruleId);
+            } else if (m.sourceTrackKey && videoKeySet.has(m.sourceTrackKey) && m.targetTrackKey) {
+              const list = mappingsByVideoKey.get(m.sourceTrackKey) ?? [];
+              list.push({
+                mappingId: m.id,
+                otherKey: m.targetTrackKey,
+                ruleId: m.ruleId,
+                matchScore: m.matchScore,
+                matchStatus: m.status as MappingStatus,
+                matchReason: m.matchReason ?? undefined,
+              });
+              mappingsByVideoKey.set(m.sourceTrackKey, list);
+              otherTrackKeys.add(m.targetTrackKey);
+              ruleIds.add(m.ruleId);
+            }
+          }
+        }
+      }
+
+      const cacheMap = new Map<string, typeof trackCatalogCache.$inferSelect>();
+      if (otherTrackKeys.size > 0) {
+        for (const chunk of chunkArray([...otherTrackKeys], 400)) {
+          const cacheRows = ctx.db
+            .select()
+            .from(trackCatalogCache)
+            .where(inArray(trackCatalogCache.cacheKey, chunk))
+            .all();
+          for (const row of cacheRows) {
+            cacheMap.set(row.cacheKey, row);
+          }
+        }
+      }
+
+      const ruleNameMap = new Map<string, string>();
+      if (ruleIds.size > 0) {
+        for (const chunk of chunkArray([...ruleIds], 400)) {
+          const ruleRows = ctx.db
+            .select({ id: syncRules.id, name: syncRules.name })
+            .from(syncRules)
+            .where(inArray(syncRules.id, chunk))
+            .all();
+          for (const r of ruleRows) {
+            ruleNameMap.set(r.id, r.name);
+          }
+        }
+      }
+
+      let linkedCount = 0;
+      let deadCount = 0;
+
+      const items: VideoLibraryItemDto[] = videos.map((video) => {
+        if (video.availability === 'UNAVAILABLE') {
+          deadCount++;
+        }
+        const key = makeTrackKey(platform, video.trackId);
+        const rawLinks = mappingsByVideoKey.get(key) ?? [];
+        const mappingIds = [...new Set(rawLinks.map((l) => l.mappingId))];
+        const seenLinked = new Set<string>();
+        const linkedTracks: VideoLibraryLinkedTrackDto[] = [];
+
+        for (const link of rawLinks) {
+          const cached = cacheMap.get(link.otherKey);
+          if (!cached) continue;
+          const dedupKey = `${cached.platform}:${cached.trackId}`;
+          if (seenLinked.has(dedupKey)) continue;
+          seenLinked.add(dedupKey);
+          linkedTracks.push({
+            platform: cached.platform as Platform,
+            trackId: cached.trackId,
+            title: cached.title,
+            artists: parseArtistsJson(cached.artistsJson),
+            album: cached.album ?? undefined,
+            coverUrl: cached.coverUrl ?? undefined,
+            externalUrl: cached.externalUrl ?? undefined,
+            versionType: (cached.versionType as TrackVersionType) || undefined,
+            ruleId: link.ruleId,
+            ruleName: ruleNameMap.get(link.ruleId),
+            matchScore: link.matchScore,
+            matchStatus: link.matchStatus,
+            matchReason: link.matchReason,
+          });
+        }
+
+        if (linkedTracks.length > 0) {
+          linkedCount++;
+        }
+
+        let suggestedSearchQuery = '';
+        const primaryLinked = linkedTracks[0];
+        if (primaryLinked) {
+          suggestedSearchQuery = [primaryLinked.title, primaryLinked.artists[0]]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        } else if (video.availability !== 'UNAVAILABLE') {
+          const cleaned = cleanVideoTrackForMusicSync(video);
+          suggestedSearchQuery = [cleaned.title, cleaned.artists[0]]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        }
+
+        return {
+          video,
+          suggestedSearchQuery,
+          linkedTracks,
+          mappingIds,
+        };
+      });
+
+      return {
+        accountId,
+        accountName: accountCtx.displayName,
+        platform,
+        playlistId,
+        playlistName: playlistName || playlistId,
+        total: items.length,
+        linkedCount,
+        deadCount,
+        ...(meta.cachedAt ? { cachedAt: meta.cachedAt } : {}),
+        ...(meta.refreshing ? { refreshing: true } : {}),
+        items,
+      };
+    };
+
+    // Fast path (Stale-While-Revalidate): if a persistent SQLite or memory snapshot exists
+    // and caller did not explicitly force-refresh, return immediately (<15ms, HTTP 200)
+    // and silently refresh in background whenever stale!
+    if (!refresh) {
+      const cached = readCachedPlaylist(cacheKey);
+      if (cached) {
+        const latestSyncAt = getLatestSyncFinishedAtForAccount(accountId);
+        const isFresh =
+          Date.now() - cached.fetchedAt < VIDEO_PLAYLIST_CACHE_TTL_MS &&
+          cached.fetchedAt >= latestSyncAt;
+        if (!isFresh) {
+          void startUpstreamFetch(false).catch(() => {
+            // Background revalidation errors are non-fatal
+          });
+        }
+        return buildResponse(cached.videos, {
+          cachedAt: cached.fetchedAt,
+          refreshing: !isFresh,
+        });
+      }
+    }
+
+    // Cold cache or explicit refresh: run via async job mode when requested so huge lists never 504
+    return runMaybeAsync(req, reply, `video-library-items:${accountId}:${playlistId}`, async () => {
+      const videos = await startUpstreamFetch(Boolean(refresh));
+      return buildResponse(videos, { cachedAt: Date.now() });
     });
   });
 
@@ -507,7 +585,7 @@ export function registerVideoLibraryRoutes(
     }
 
     // 3. Invalidate cached playlist videos so subsequent reload sees the updated video immediately
-    playlistVideosCache.delete(`${accountId}:${playlistId}`);
+    invalidateCachedPlaylist(`${accountId}:${playlistId}`);
 
     // 4. Cache new video and re-link any existing sync_track_mappings & dead_track_findings
     upsertVideoTrackCache(ctx, normalizedNewTrack);
