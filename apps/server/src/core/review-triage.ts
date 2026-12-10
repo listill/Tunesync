@@ -29,6 +29,7 @@ import {
   evaluatePreSyncSanityGuard,
   getEnglishArtistAlias,
   isCrossScriptArtistPair,
+  titleSimilarity,
 } from './matcher.js';
 import type { SyncService } from './sync-engine.js';
 
@@ -52,6 +53,16 @@ export function isObviouslyUnrelatedCandidate(
     return false;
   }
   if (areTitlesMutuallyExclusive(sourceTrack, cand.track)) {
+    return true;
+  }
+  // Cross-script 0%-title + >25s duration drift (e.g. homonymous band 动力火车 vs POWER STATION "Friend Zone Blues" +119s)
+  if (
+    !isVideoPlatform(cand.track.platform) &&
+    titleSimilarity(sourceTrack, cand.track) < 0.15 &&
+    sourceTrack.durationMs &&
+    cand.track.durationMs &&
+    Math.abs(sourceTrack.durationMs - cand.track.durationMs) / 1000 > 25
+  ) {
     return true;
   }
   if (isUnwantedSpamCandidate(sourceTrack, cand.track, cand.versionType)) {

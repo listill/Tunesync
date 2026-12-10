@@ -794,16 +794,29 @@ export function scoreCandidates(params: {
           )
         : { isKnockoff: false };
 
-    // Detect completely different song titles in the same script (e.g. 说谎 vs 全世界谁倾听你,
-    // 枫 vs 布拉格广场, 偷故事的人 vs 掉了, 海藏 vs 大魚, Staring At You vs Love and War).
-    // Cross-script translations (e.g. 晴天 vs Sunny Day) are NOT flagged here.
+    // Detect completely different song titles:
+    // 1) Same script with <30% title similarity (e.g. 说谎 vs 全世界谁倾听你, Staring At You vs Love and War)
+    // 2) Cross-script with <15% title similarity AND >25s duration drift (e.g. 动力火车 "我很好骗" 5:13 vs
+    //    homonymous Western band POWER STATION "Friend Zone Blues" 7:12 +119s).
+    // Genuine cross-script translations (e.g. 晴天 vs Sunny Day) have matching duration and are NOT flagged.
     const srcCleanTitle = cleanTrackTitle(sourceTrack.title);
     const candCleanTitle = cleanTrackTitle(
       candIsVideo && cleanedVideoCand ? cleanedVideoCand.title : cand.title,
     );
     const sameScriptTitles = hasCjkChars(srcCleanTitle) === hasCjkChars(candCleanTitle);
+    const durDiffSec =
+      sourceTrack.durationMs && cand.durationMs
+        ? Math.abs(sourceTrack.durationMs - cand.durationMs) / 1000
+        : null;
+    const crossScriptDurationMismatch =
+      !sameScriptTitles &&
+      !candIsVideo &&
+      !needsCrossVersion &&
+      sTitle < 0.15 &&
+      durDiffSec !== null &&
+      durDiffSec > 25;
     const titleMutuallyExclusive =
-      !isrcMatched && sTitle < 0.3 && sameScriptTitles;
+      !isrcMatched && ((sTitle < 0.3 && sameScriptTitles) || crossScriptDurationMismatch);
 
     // Album & release year cross-verification bonus (helps cross-script titles & studio editions clear threshold).
     // Do NOT grant album/year bonus when the song title itself is a different track on the same album

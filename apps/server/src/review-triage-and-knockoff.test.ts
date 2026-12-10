@@ -351,6 +351,14 @@ describe('Anti-Knockoff Artist Guard & Full-Metadata Matching', () => {
           makeTrack({ platform: 'spotify', trackId: 'sp-3', title: 'staring at you', artists: ['5gjm999'], album: 'people love raw', durationMs: 220_000 }),
         ],
       },
+      {
+        // Homonymous English band name (动力火车 / Power Station vs UK rock band POWER STATION) with +119s drift
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-whhp', title: '我很好骗', artists: ['动力火车'], album: '都是因为爱', durationMs: 313_000 }),
+        cands: [
+          makeTrack({ platform: 'netease', trackId: 'ne-ps', title: 'Friend Zone Blues', artists: ['POWER STATION'], album: 'Power Station', durationMs: 432_000 }),
+          makeTrack({ platform: 'netease', trackId: 'ne-aq', title: '我很好骗 (原创版)', artists: ['阿沁'], album: '我很好骗 (原创版)', durationMs: 314_000 }),
+        ],
+      },
     ];
 
     for (const c of cases) {
