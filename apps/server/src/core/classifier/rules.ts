@@ -43,6 +43,7 @@ const LIVE_TITLE_FALSE_POSITIVES = [
 const INSTRUMENTAL_PATTERNS = [
   /[\(（\[【\s\-–—](?:伴奏|纯音乐|消音|无损伴奏|原版伴奏|和声伴奏|钢琴|八音盒|铃声)版?(?:[\)）\]】\s]|$)/i,
   /\b(?:instrumental|karaoke|off\s*vocal|backing\s*track|minus\s*one|piano\s*cover)\b/i,
+  /\b(?:type|trap|hip-?hop|rap|drill|lo-?fi|r&b|boom\s*bap|free)(?:\s*\/\s*(?:trap|hip-?hop|rap|drill|lo-?fi|r&b))*\s+beats?\b/i,
 ];
 
 const REMIX_PATTERNS = [
@@ -127,16 +128,19 @@ export function cleanTrackTitle(title: string): string {
   const normalized = title.normalize('NFKC').trim();
   // Preserve authentic Japanese Kanji (e.g. 駆, 櫻, 廣) when title contains Kana so Apple Music/Spotify JP search stays exact
   let cleaned = KANA_RE.test(normalized) ? normalized : toSimplifiedChinese(normalized);
-  // Remove bracketed annotations like (Live), (2013长江迷笛音乐节), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
+  // Remove bracketed annotations like (Live), (2013长江迷笛音乐节), (有歌第二季第二期), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
   cleaned = cleaned.replace(
-    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|音乐节|音乐会|迷笛|草莓|巡演|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|\d{4})[^\)）\]】]*[\)）\]】]/gi,
+    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|音乐节|音乐会|迷笛|草莓|巡演|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|第[一二三四五六七八九十\d]+[季期]|\d{4})[^\)）\]】]*[\)）\]】]/gi,
     ' ',
   );
-  // Remove trailing " - Live ...", " - Remastered ...", " - From ...", " - 国语"
+  // Remove trailing " - Live ...", " - Remastered ...", " - From ...", " - 国语", or bare trailing " Live"
   cleaned = cleaned.replace(
     /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会|国语|粤语).*$/i,
     '',
   );
+  if (!LIVE_TITLE_FALSE_POSITIVES.some((re) => re.test(cleaned))) {
+    cleaned = cleaned.replace(/\s+(?:live|现场版?)$/i, '');
+  }
   cleaned = stripCrossScriptTranslationBrackets(cleaned.replace(/\s+/g, ' ').trim());
   return cleaned.replace(/\s+/g, ' ').trim() || title.trim();
 }
@@ -311,10 +315,56 @@ export function resolveVersionPolicy(
 }
 
 const SPAM_TITLE_PATTERNS =
-  /\bcover\b|cover\s+parody|\bparody\b|翻唱|吉他弹唱|弹唱版|烟嗓|网红翻唱|钢琴翻弹|八音盒|music\s*box|lullaby|8-?bit|tribute\s+to|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|女生版|男生版|女声版|男声版|伤感版|抖音版|抖音热歌版/i;
+  /\bcover\b|cover\s+parody|\bparody\b|翻唱|翻自|改大调|改小调|治愈版|氛围版|降调[^\s)）\]】]*版|升调[^\s)）\]】]*版|emo版|吉他弹唱|弹唱版|烟嗓|网红翻唱|钢琴翻弹|八音盒|music\s*box|lullaby|8-?bit|tribute\s+to|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|女生版|男生版|女声版|男声版|伤感版|抖音版|抖音热歌版/i;
 
 const SPAM_ARTIST_PATTERNS =
   /karaoke|tribute\s*band|piano\s*tribute|piano\s*dreamland|acoustic\s*heartstrings|string\s*orchestra|lullaby\s*babies|8-?bit|ringtone|music\s*box|cover\s*version|prosound|hit\s*crew|翻唱|伴奏/i;
+
+const MEDLEY_OR_MIXTAPE_PATTERNS =
+  /(?:串烧|组曲|金曲联唱|联唱|\bmedley\b|\bmixtape\b|\bmegamix\b|\bmashup\b)/i;
+
+/**
+ * Returns true when a candidate is a multi-song medley or mixtape while the source is a single song,
+ * e.g. "相见不如怀念 + 默 + 白天不懂夜的黑 + 征服 - Live" or "SKYCII MIXTAPE IN 广州".
+ */
+export function isMedleyOrMixtapeCandidate(
+  source: CanonicalTrack,
+  candidate: CanonicalTrack,
+): boolean {
+  const srcTitle = source.title.normalize('NFKC');
+  const candTitle = candidate.title.normalize('NFKC');
+  const srcText = toSimplifiedChinese(`${srcTitle} ${source.album ?? ''}`);
+  const candText = toSimplifiedChinese(`${candTitle} ${candidate.album ?? ''}`);
+
+  if (MEDLEY_OR_MIXTAPE_PATTERNS.test(candText) && !MEDLEY_OR_MIXTAPE_PATTERNS.test(srcText)) {
+    return true;
+  }
+
+  if (!/[+＋]/.test(srcTitle) && /[+＋]/.test(candTitle)) {
+    const mainCand = candTitle
+      .replace(/\s*[\(（\[【][^\)）\]】]*[\)）\]】]\s*$/, '')
+      .replace(/\s*[-–—]\s*(?:live|现场).*$/i, '');
+    const segments = mainCand
+      .split(/\s*[+＋]\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 1);
+    if (segments.length >= 3) {
+      return true;
+    }
+    if (
+      segments.length === 2 &&
+      segments[0]!.length >= 2 &&
+      segments[1]!.length >= 2 &&
+      source.durationMs &&
+      candidate.durationMs &&
+      (candidate.durationMs - source.durationMs) / 1000 >= 60
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 export function isUnwantedSpamCandidate(
   source: CanonicalTrack,
@@ -322,12 +372,21 @@ export function isUnwantedSpamCandidate(
   candidateVersion: TrackVersionType,
 ): boolean {
   const sourceCls = classifyTrackByRules(source);
-  // Reject karaoke/instrumental unless source itself is instrumental
-  if (candidateVersion === 'INSTRUMENTAL' && sourceCls.versionType !== 'INSTRUMENTAL') {
+  const effectiveCandVersion =
+    candidateVersion === 'INSTRUMENTAL' || candidateVersion === 'REMIX'
+      ? candidateVersion
+      : classifyTrackByRules(candidate).versionType;
+
+  // Reject karaoke/instrumental/beat-packs unless source itself is instrumental
+  if (effectiveCandVersion === 'INSTRUMENTAL' && sourceCls.versionType !== 'INSTRUMENTAL') {
     return true;
   }
   // Reject remix/DJ/sped-up/slowed unless source itself is remix
-  if (candidateVersion === 'REMIX' && sourceCls.versionType !== 'REMIX') {
+  if (effectiveCandVersion === 'REMIX' && sourceCls.versionType !== 'REMIX') {
+    return true;
+  }
+  // Reject multi-song live medleys / mixtapes unless source itself is a medley / mixtape
+  if (isMedleyOrMixtapeCandidate(source, candidate)) {
     return true;
   }
   const sourceText = toSimplifiedChinese(`${source.title} ${source.album ?? ''} ${source.artists.join(' ')}`);

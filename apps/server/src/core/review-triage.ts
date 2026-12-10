@@ -26,6 +26,7 @@ import {
   areTitlesMutuallyExclusive,
   artistSimilarity,
   buildArtistAliasLookup,
+  detectArtistKnockoffPair,
   evaluatePreSyncSanityGuard,
   getEnglishArtistAlias,
   isCrossScriptArtistPair,
@@ -69,6 +70,9 @@ export function isObviouslyUnrelatedCandidate(
     return true;
   }
   if (!isVideoPlatform(cand.track.platform)) {
+    if (detectArtistKnockoffPair(sourceTrack.artists, cand.track.artists).isKnockoff) {
+      return true;
+    }
     const artSim = artistSimilarity(sourceTrack.artists, cand.track.artists);
     if (artSim < 0.15) {
       const crossScript = isCrossScriptArtistPair(sourceTrack.artists, cand.track.artists);

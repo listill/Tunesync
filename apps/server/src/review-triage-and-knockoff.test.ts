@@ -26,6 +26,7 @@ import {
   stripBenignArtistDecorations,
 } from './core/artist-guard.js';
 import {
+  areTitlesMutuallyExclusive,
   artistSimilarity,
   detectArtistKnockoffPair,
   evaluatePreSyncSanityGuard,
@@ -35,7 +36,11 @@ import {
   scoreCandidates,
   titleSimilarity,
 } from './core/matcher.js';
-import { classifyTrackByRules } from './core/classifier/rules.js';
+import {
+  classifyTrackByRules,
+  isMedleyOrMixtapeCandidate,
+  isUnwantedSpamCandidate,
+} from './core/classifier/rules.js';
 import { classifyReviewBucket } from './core/review-triage.js';
 import { encryptJson } from './db/crypto.js';
 import {
@@ -1299,5 +1304,213 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
     const annotations = ctx.db.select().from(libraryTrackAnnotations).all();
     expect(annotations).toHaveLength(1);
     expect(annotations[0]?.starred).toBe(true);
+  });
+
+  it('blocks short CJK 1-char coincidence, multi-song live medleys, and trap/hip-hop beat spam without false positives', () => {
+    // 1. Short CJK single-char coincidence & weak overlap & asymmetric substring containment
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 's1', title: '空杯', artists: ['浅影阿'] }),
+        makeTrack({ platform: 'netease', trackId: 'c1', title: '莫贪杯', artists: ['浅影阿'] }),
+      ),
+    ).toBe(true);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 's2', title: '孔雀', artists: ['任然'] }),
+        makeTrack({ platform: 'netease', trackId: 'c2', title: '雀跃', artists: ['任然'] }),
+      ),
+    ).toBe(true);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 's3', title: '落花雨', artists: ['洛天依'] }),
+        makeTrack({ platform: 'netease', trackId: 'c3', title: '撑伞接落花', artists: ['洛天依'] }),
+      ),
+    ).toBe(true);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 's4', title: '追风赶月的人', artists: ['张杰'] }),
+        makeTrack({ platform: 'netease', trackId: 'c4', title: '追风', artists: ['颜人中'] }),
+      ),
+    ).toBe(true);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 's5', title: 'ANGEL (Explicit)', artists: ['Dima'] }),
+        makeTrack({
+          platform: 'spotify',
+          trackId: 'c5',
+          title: "The Cruel Angel's Thesis (Neon Genesis Evangelion)",
+          artists: ['Steve Aoki', 'Dimatik'],
+        }),
+      ),
+    ).toBe(true);
+
+    // False-positive checks: real matches must NOT be marked mutually exclusive
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok1', title: '17岁', artists: ['刘德华'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok1c', title: '十七歲', artists: ['劉德華'] }),
+      ),
+    ).toBe(false);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok2', title: '下完这场雨', artists: ['后弦'] }),
+        makeTrack({
+          platform: 'netease',
+          trackId: 'ok2c',
+          title: '下完这场雨（有歌第二季第二期）Live',
+          artists: ['后弦'],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      areTitlesMutuallyExclusive(
+        makeTrack({ platform: 'qqmusic', trackId: 'ok3', title: '孤单心事', artists: ['蓝又时'] }),
+        makeTrack({ platform: 'spotify', trackId: 'ok3c', title: '孤單心事', artists: ['Shadya Lan'] }),
+      ),
+    ).toBe(false);
+
+    // 2. Multi-song live medleys & mixtapes
+    const naYingSrc = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'ny-src',
+      title: '相见不如怀念',
+      artists: ['那英'],
+      durationMs: 301_000,
+    });
+    const naYingMedley = makeTrack({
+      platform: 'netease',
+      trackId: 'ny-medley',
+      title: '相见不如怀念 + 默 + 白天不懂夜的黑 + 征服 - Live',
+      artists: ['那英'],
+      durationMs: 471_000,
+      versionType: 'LIVE',
+    });
+    expect(isMedleyOrMixtapeCandidate(naYingSrc, naYingMedley)).toBe(true);
+    expect(isUnwantedSpamCandidate(naYingSrc, naYingMedley, 'LIVE')).toBe(true);
+
+    const ameiSrc = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'am-src',
+      title: '我最亲爱的',
+      artists: ['张惠妹'],
+      durationMs: 284_000,
+    });
+    const ameiMedley = makeTrack({
+      platform: 'netease',
+      trackId: 'am-medley',
+      title: '这样你还要爱我吗 + 我可以抱你吗 + 记得 + 听海 + 我最亲爱的 (live)',
+      artists: ['张惠妹'],
+      durationMs: 628_000,
+      versionType: 'LIVE',
+    });
+    expect(isMedleyOrMixtapeCandidate(ameiSrc, ameiMedley)).toBe(true);
+
+    // Legitimate song containing '+' in both source and candidate is NOT flagged
+    expect(
+      isMedleyOrMixtapeCandidate(
+        makeTrack({ platform: 'qqmusic', trackId: 'plus1', title: '1+1', artists: ['林俊杰'] }),
+        makeTrack({ platform: 'netease', trackId: 'plus2', title: '1+1', artists: ['林俊杰'] }),
+      ),
+    ).toBe(false);
+
+    // 3. Trap / hip-hop / type beat spam
+    const jaySrc = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'jay-src',
+      title: '不该 (with aMEI)',
+      artists: ['周杰伦', '张惠妹'],
+      durationMs: 291_000,
+    });
+    const trapBeatCand = makeTrack({
+      platform: 'netease',
+      trackId: 'jay-beat',
+      title: '周杰伦“不该”trap/hip-hop beat',
+      artists: ['WEICHENG-BEAT'],
+      durationMs: 151_000,
+      versionType: 'STUDIO',
+    });
+    expect(classifyTrackByRules(trapBeatCand).versionType).toBe('INSTRUMENTAL');
+    expect(isUnwantedSpamCandidate(jaySrc, trapBeatCand, 'STUDIO')).toBe(true);
+
+    // Legacy review items containing only medley / beat / 1-char-coincidence candidates route to unmatched bucket
+    expect(
+      classifyReviewBucket({
+        resolved: false,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0,
+        matchReason: null,
+        sourceTrack: naYingSrc,
+        candidates: [
+          {
+            track: naYingMedley,
+            score: 0.72,
+            versionType: 'LIVE',
+            classifierSource: 'RULE',
+            reason: 'legacy',
+          },
+        ],
+      }),
+    ).toBe('unmatched');
+    expect(
+      classifyReviewBucket({
+        resolved: false,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0,
+        matchReason: null,
+        sourceTrack: jaySrc,
+        candidates: [
+          {
+            track: trapBeatCand,
+            score: 0.62,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            reason: 'legacy',
+          },
+        ],
+      }),
+    ).toBe('unmatched');
+
+    // 4. NetEase trailing-dot CJK impersonators ("周杰伦.") and cover-variant tags ("翻自", "治愈版", "降调氛围版")
+    const jayPunctKnockoff = detectArtistKnockoffPair(['周杰伦'], ['周杰伦.', '街道办GDC']);
+    expect(jayPunctKnockoff.isKnockoff).toBe(true);
+    expect(jayPunctKnockoff.reason).toContain('标点仿冒');
+    expect(detectArtistKnockoffPair(['G.E.M.邓紫棋'], ['G.E.M.邓紫棋']).isKnockoff).toBe(false);
+
+    expect(
+      isUnwantedSpamCandidate(
+        makeTrack({ platform: 'qqmusic', trackId: 'lem1', title: 'Lemon', artists: ['米津玄師'] }),
+        makeTrack({
+          platform: 'netease',
+          trackId: 'lem2',
+          title: 'lemon（改大调）（翻自 米津玄師）',
+          artists: ['米津玄師'],
+        }),
+        'STUDIO',
+      ),
+    ).toBe(true);
+    expect(
+      isUnwantedSpamCandidate(
+        makeTrack({ platform: 'qqmusic', trackId: 'dx1', title: '稻香', artists: ['周杰伦'] }),
+        makeTrack({
+          platform: 'netease',
+          trackId: 'dx2',
+          title: '稻香(治愈版)',
+          artists: ['周杰伦.'],
+        }),
+        'STUDIO',
+      ),
+    ).toBe(true);
+    expect(
+      isUnwantedSpamCandidate(
+        makeTrack({ platform: 'qqmusic', trackId: 'gd1', title: '孤单心事', artists: ['蓝又时'] }),
+        makeTrack({
+          platform: 'netease',
+          trackId: 'gd2',
+          title: '孤单心事 (降调氛围版)',
+          artists: ['cici_'],
+        }),
+        'STUDIO',
+      ),
+    ).toBe(true);
   });
 });

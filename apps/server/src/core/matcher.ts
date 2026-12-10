@@ -517,23 +517,69 @@ export function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrac
 
 /**
  * Deterministic guardrail: returns true when two tracks are both in the same script
- * (both CJK or both non-CJK) yet have completely unrelated titles (e.g. "海藏" vs "璀璨冒险人").
- * Prevents LLM hallucinations and poisoned cross-rule ISRC collisions from conflating distinct songs.
+ * (both CJK or both non-CJK) yet have completely unrelated titles, e.g.:
+ * - 0% overlap ("海藏" vs "璀璨冒险人", "说谎" vs "全世界谁倾听你")
+ * - Short CJK single-char coincidence with 0 shared bigrams ("空杯" vs "莫贪杯", "孔雀" vs "雀跃")
+ * - Weak non-contained overlap ("落花雨" vs "撑伞接落花")
+ * - Asymmetric substring coincidence on music platforms ("追风赶月的人" vs "追风", "ANGEL" vs "The Cruel Angel's Thesis")
  */
 export function areTitlesMutuallyExclusive(
   source: CanonicalTrack,
   candidate: CanonicalTrack,
 ): boolean {
   const sim = titleSimilarity(source, candidate);
-  if (sim >= 0.3) return false;
+  if (sim >= 0.85) return false;
 
-  const srcClean = cleanTrackTitle(source.title);
-  const candClean = cleanTrackTitle(candidate.title);
+  const srcClean = normalizeComparable(cleanTrackTitle(source.title));
+  const candClean = normalizeComparable(cleanTrackTitle(candidate.title));
+  if (!srcClean || !candClean) return false;
+
   const srcHasCjk = hasCjkChars(srcClean);
   const candHasCjk = hasCjkChars(candClean);
+  const sameScript = (srcHasCjk && candHasCjk) || (!srcHasCjk && !candHasCjk);
+  if (!sameScript) return false;
 
-  if (srcHasCjk && candHasCjk) return true;
-  if (!srcHasCjk && !candHasCjk) return true;
+  if (sim < 0.3) return true;
+
+  const bothMusicPlatforms =
+    !isVideoPlatform(source.platform) && !isVideoPlatform(candidate.platform);
+  if (!bothMusicPlatforms) return false;
+
+  const compactA = srcClean.replace(/\s+/g, '');
+  const compactB = candClean.replace(/\s+/g, '');
+  const contained = compactA.includes(compactB) || compactB.includes(compactA);
+
+  if (srcHasCjk && candHasCjk) {
+    if (!contained && Math.min(compactA.length, compactB.length) >= 2) {
+      const setA = bigrams(compactA);
+      const setB = bigrams(compactB);
+      let bigramHits = 0;
+      for (const bg of setA) {
+        if (setB.has(bg)) bigramHits++;
+      }
+      if (bigramHits === 0) {
+        const charsA = new Set([...compactA]);
+        const charsB = new Set([...compactB]);
+        let charHits = 0;
+        for (const ch of charsA) {
+          if (charsB.has(ch)) charHits++;
+        }
+        if (charHits <= 1) return true;
+      }
+    }
+    if (!contained && sim < 0.42) {
+      return true;
+    }
+  }
+
+  if (contained && sim <= 0.76) {
+    const ratio =
+      Math.min(compactA.length, compactB.length) / Math.max(compactA.length, compactB.length);
+    if (ratio < 0.42) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -611,6 +657,27 @@ export function detectArtistKnockoffPair(
     }
     return [...set];
   };
+
+  const isCjkPunctImpersonator = (srcRaw: string, candRaw: string): boolean => {
+    const sTrim = srcRaw.trim();
+    const cTrim = candRaw.trim();
+    if (!/[\u4e00-\u9fff][.。·•_]+$/.test(cTrim)) return false;
+    if (/[.。·•_]+$/.test(sTrim)) return false;
+    return normalizeComparable(sTrim) === normalizeComparable(cTrim);
+  };
+
+  // Catch NetEase-style punctuation impersonators (e.g. "周杰伦." impersonating "周杰伦")
+  for (const sa of sourceArtists) {
+    for (const ca of candArtists) {
+      if (isCjkPunctImpersonator(sa, ca)) {
+        return {
+          isKnockoff: true,
+          kind: 'LOOKALIKE_CHAR',
+          reason: `疑似标点仿冒歌手(${sa.trim()} vs ${ca.trim()})`,
+        };
+      }
+    }
+  }
 
   // If ANY source artist matches ANY candidate artist exactly (including aliases & benign wrappers), NOT a knockoff!
   for (const sa of sourceArtists) {
@@ -954,7 +1021,12 @@ export function scoreCandidates(params: {
       durDiffSec !== null &&
       durDiffSec > 25;
     const titleMutuallyExclusive =
-      !isrcMatched && ((sTitle < 0.3 && sameScriptTitles) || crossScriptDurationMismatch);
+      !isrcMatched &&
+      (areTitlesMutuallyExclusive(
+        sourceTrack,
+        candIsVideo && cleanedVideoCand ? cleanedVideoCand : cand,
+      ) ||
+        crossScriptDurationMismatch);
 
     // Album & release year cross-verification bonus (helps cross-script titles & studio editions clear threshold).
     // Do NOT grant album/year bonus when the song title itself is a different track on the same album
