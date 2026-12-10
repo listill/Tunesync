@@ -559,7 +559,7 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
       `/playlists?filter[owners.id]=${encodeURIComponent(userId)}&countryCode=${encodeURIComponent(cc)}`;
     let pages = 0;
 
-    while (nextUrl && pages < 50) {
+    while (nextUrl && pages < 500) {
       pages++;
       const res: { status: number; data: JsonApiDocument<JsonApiResource[]> | null } =
         await this.apiRequest<JsonApiDocument<JsonApiResource[]>>(account, nextUrl);
@@ -618,7 +618,7 @@ export class TidalAdapter implements MusicPlatformAdapter<TidalCredentials> {
       `/playlists/${encodeURIComponent(id)}/relationships/items?countryCode=${encodeURIComponent(cc)}&include=items,items.artists,items.albums`;
     let pages = 0;
 
-    while (nextUrl && pages < 50) {
+    while (nextUrl && pages < 500) {
       pages++;
       const res: { status: number; data: JsonApiDocument<JsonApiResource[]> | null } =
         await this.apiRequest<JsonApiDocument<JsonApiResource[]>>(account, nextUrl);

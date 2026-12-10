@@ -1023,7 +1023,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     let page = 1;
     let hasMore = true;
 
-    while (hasMore && page <= 50) {
+    while (hasMore && page <= 250) {
       const data = await this.biliGet<{ has_more?: boolean; medias?: BiliFavMedia[] | null }>(
         account,
         `/x/v3/fav/resource/list?media_id=${encodeURIComponent(normId)}&pn=${page}&ps=20&platform=web`,

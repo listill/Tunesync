@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
 import { buildServer, type ServerBundle } from './app.js';
 import { AdapterRegistry } from './adapters/index.js';
-import { fetchWithRetry, type AccountContext, type MusicPlatformAdapter, type YouTubeMusicCredentials } from './adapters/base.js';
+import { fetchWithRetry, type AccountContext, type MusicPlatformAdapter, type QQMusicCredentials, type YouTubeMusicCredentials } from './adapters/base.js';
+import { QQMusicAdapter } from './adapters/qqmusic.js';
 import { getYouTubeOAuthPlaylistTracks } from './adapters/youtube-oauth.js';
 
 const bundles: ServerBundle[] = [];
@@ -41,6 +42,7 @@ async function createTestBundle(opts: {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   delete process.env.YOUTUBE_DATA_API_BASE;
   while (bundles.length > 0) {
     const b = bundles.pop()!;
@@ -290,5 +292,61 @@ describe('Async Job Polling & 504 Gateway Timeout Resilience', () => {
     expect(items[totalVideos - 1]?.track.durationMs).toBe(210_000);
     // All 3 video detail chunks should run concurrently (> 1 in flight at once)
     expect(maxConcurrentVideoBatches).toBeGreaterThan(1);
+  });
+
+  it('paginates QQ Music playlists beyond 1,000 tracks via song_begin and total_song_num', async () => {
+    const totalSongs = 2350;
+    const requestedBegins: number[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        req_0?: { param?: { song_begin?: number; song_num?: number } };
+      };
+      const begin = body.req_0?.param?.song_begin ?? 0;
+      const num = body.req_0?.param?.song_num ?? 1000;
+      requestedBegins.push(begin);
+
+      const end = Math.min(totalSongs, begin + num);
+      const songlist = [];
+      for (let i = begin; i < end; i++) {
+        songlist.push({
+          id: i + 1,
+          mid: `qqmid_${i}`,
+          name: `Song ${i}`,
+          singer: [{ name: `Singer ${i}` }],
+          album: { name: `Album ${i}` },
+          interval: 210,
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          req_0: {
+            code: 0,
+            data: {
+              total_song_num: totalSongs,
+              songlist,
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const adapter = new QQMusicAdapter();
+    const account: AccountContext<QQMusicCredentials> = {
+      id: 'qq-large-1',
+      platform: 'qqmusic',
+      displayName: 'Large QQ',
+      storefront: 'cn',
+      authMode: 'public_only',
+      credentials: { mode: 'public_only' },
+    };
+
+    const tracks = await adapter.getPlaylistTracks(account, '987654321');
+    expect(tracks).toHaveLength(totalSongs);
+    expect(tracks[0]?.trackId).toBe('qqmid_0');
+    expect(tracks[2349]?.trackId).toBe('qqmid_2349');
+    expect(requestedBegins).toEqual([0, 1000, 2000]);
   });
 });

@@ -779,7 +779,7 @@ async function fetchAppleMusicCatalogPlaylistWithAccount(
 
     let nextPath = pl?.relationships?.tracks?.next ?? null;
     let pages = 0;
-    while (nextPath && pages < 15) {
+    while (nextPath && pages < 100) {
       pages++;
       const nextUrl = nextPath.startsWith('http')
         ? nextPath
