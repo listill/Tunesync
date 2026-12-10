@@ -21,16 +21,32 @@ function readStoredTheme(): Theme {
   return 'light';
 }
 
-function applyThemeClass(theme: Theme): void {
+function applyThemeClass(theme: Theme, disableTransitions = false): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.classList.toggle('dark', theme === 'dark');
+  const root = document.documentElement;
+  const nextDark = theme === 'dark';
+  const changed = root.classList.contains('dark') !== nextDark;
+  if (!changed) return;
+
+  if (disableTransitions) {
+    root.classList.add('theme-switching');
+  }
+  root.classList.toggle('dark', nextDark);
+  if (disableTransitions) {
+    void window.getComputedStyle(root).opacity;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        root.classList.remove('theme-switching');
+      });
+    });
+  }
 }
 
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(readStoredTheme);
 
   const setTheme = useCallback((next: Theme) => {
-    applyThemeClass(next);
+    applyThemeClass(next, true);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
@@ -44,14 +60,14 @@ export function useTheme() {
   }, [theme, setTheme]);
 
   useEffect(() => {
-    applyThemeClass(theme);
+    applyThemeClass(theme, false);
   }, [theme]);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== THEME_STORAGE_KEY) return;
       const next: Theme = event.newValue === 'dark' ? 'dark' : 'light';
-      applyThemeClass(next);
+      applyThemeClass(next, true);
       setThemeState(next);
     };
     window.addEventListener('storage', onStorage);

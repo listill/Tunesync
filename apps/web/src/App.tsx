@@ -653,7 +653,7 @@ export function App() {
                     aria-current={active ? 'page' : undefined}
                     title={collapsed ? item.label : undefined}
                     className={cn(
-                      'w-full flex items-center rounded-lg text-[13px] font-medium transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                      'w-full flex items-center rounded-lg text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
                       collapsed
                         ? 'justify-center p-2 relative'
                         : 'justify-between gap-2.5 px-2.5 py-1.5',

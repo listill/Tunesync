@@ -214,7 +214,7 @@ export function StatCard({ label, value, meta, icon, onClick, className }: StatC
         onClick={onClick}
         className={cn(
           baseClass,
-          'cursor-pointer transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-slate-300 dark:hover:border-zinc-700 hover:shadow-sm active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+          'cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
           className,
         )}
       >
@@ -287,7 +287,7 @@ export function Button({
       aria-busy={loading || undefined}
       className={cn(
         'inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0',
-        'transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] disabled:active:scale-100',
+        'transition-transform duration-100 ease-out active:scale-[0.98] disabled:active:scale-100',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
         'disabled:opacity-50 disabled:cursor-not-allowed',
         BUTTON_VARIANT_CLASSES[variant],
@@ -309,7 +309,7 @@ export function Button({
 export type ControlSize = 'sm' | 'md' | 'lg';
 
 const CONTROL_BASE =
-  'w-full bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus-visible:border-blue-500 dark:focus-visible:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 rounded-lg text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed transition-[border-color,box-shadow,background-color] duration-150';
+  'w-full bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 hover:border-slate-300 dark:hover:border-zinc-600 focus-visible:border-blue-500 dark:focus-visible:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 rounded-lg text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed';
 
 const CONTROL_SIZE_CLASSES: Record<ControlSize, string> = {
   sm: 'h-8 px-2.5 text-xs',
@@ -649,7 +649,7 @@ export function Select({
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={() => !opt.disabled && commitValue(opt.value)}
                     className={cn(
-                      'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] text-left cursor-pointer transition-colors duration-100',
+                      'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] text-left cursor-pointer',
                       mono && 'font-mono text-xs',
                       opt.disabled && 'opacity-45 cursor-not-allowed',
                       highlighted &&
@@ -776,7 +776,7 @@ export function Switch({
     <span
       aria-hidden="true"
       className={cn(
-        'relative inline-flex shrink-0 items-center rounded-full transition-colors duration-200 ease-out',
+        'relative inline-flex shrink-0 items-center rounded-full',
         trackSize,
         checked
           ? 'bg-blue-600 dark:bg-blue-500 group-hover:bg-blue-700 dark:group-hover:bg-blue-400'
@@ -785,7 +785,7 @@ export function Switch({
     >
       <span
         className={cn(
-          'inline-block rounded-full bg-white shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.34,1.36,0.64,1)] group-active:scale-95',
+          'inline-block rounded-full bg-white shadow-xs transition-transform duration-180 ease-out',
           thumbSize,
           thumbTranslate,
         )}
@@ -942,7 +942,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98]',
+              'px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-transform duration-100 active:scale-[0.98]',
               active
                 ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-medium shadow-xs'
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100',

@@ -963,7 +963,7 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
               <div
                 key={video.trackId}
                 className={cn(
-                  'rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden flex flex-col transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md',
+                  'rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden flex flex-col',
                   isDead
                     ? 'border-rose-300/90 dark:border-rose-900/70'
                     : 'border-slate-200/90 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700',

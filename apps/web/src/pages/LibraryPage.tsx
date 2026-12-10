@@ -2189,7 +2189,7 @@ export function LibraryPage({
               <div
                 key={track.cacheKey}
                 className={cn(
-                  'group bg-white dark:bg-zinc-900 border rounded-xl shadow-xs overflow-hidden flex flex-col transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md',
+                  'group bg-white dark:bg-zinc-900 border rounded-xl shadow-xs overflow-hidden flex flex-col',
                   isSelected
                     ? 'border-blue-500 ring-1 ring-blue-500/30'
                     : isCurrentPlayer
@@ -2306,24 +2306,18 @@ export function LibraryPage({
                         : t('library.preview30s')
                     }
                     className={cn(
-                      'absolute bottom-2 right-2 size-8 rounded-full flex items-center justify-center shadow-lg transition-[opacity,transform,background-color] duration-200 ease-out active:scale-90 cursor-pointer',
+                      'absolute bottom-2 right-2 size-8 rounded-full flex items-center justify-center shadow-lg transition-[opacity,transform] duration-150 ease-out active:scale-90 cursor-pointer',
                       isTrackPlaying
                         ? 'bg-blue-600 text-white opacity-100 translate-y-0 scale-100'
-                        : 'bg-blue-600/95 hover:bg-blue-700 text-white opacity-95 sm:opacity-0 sm:translate-y-1.5 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 sm:focus-visible:opacity-100 sm:focus-visible:translate-y-0',
+                        : 'bg-blue-600/95 hover:bg-blue-700 text-white opacity-95 sm:opacity-0 sm:translate-y-1 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 sm:focus-visible:opacity-100 sm:focus-visible:translate-y-0',
                     )}
                   >
-                    {isTrackPlaying && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 rounded-full bg-blue-500/60 animate-ts-playing-ring"
-                      />
-                    )}
                     {isPreviewLoading ? (
-                      <Loader2 className="relative size-3.5 animate-spin" />
+                      <Loader2 className="size-3.5 animate-spin" />
                     ) : isTrackPlaying ? (
-                      <Pause className="relative size-3.5" />
+                      <Pause className="size-3.5" />
                     ) : (
-                      <Play className="relative size-3.5 translate-x-[1px]" />
+                      <Play className="size-3.5 translate-x-[1px]" />
                     )}
                   </button>
                 </div>
@@ -2973,28 +2967,20 @@ export function LibraryPage({
 
             {/* Play/Pause + Interactive Progress Bar */}
             <div className="flex items-center gap-3 flex-1 min-w-0">
-              <div className="relative shrink-0">
-                {isPlaying && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-full bg-blue-500/45 animate-ts-playing-ring"
-                  />
+              <Button
+                variant="primary"
+                size="sm"
+                iconOnly
+                onClick={togglePlayerPlayPause}
+                aria-label={isPlaying ? t('library.pause') : t('library.play')}
+                className="rounded-full"
+              >
+                {isPlaying ? (
+                  <Pause className="size-4" />
+                ) : (
+                  <Play className="size-4 translate-x-[1px]" />
                 )}
-                <Button
-                  variant="primary"
-                  size="sm"
-                  iconOnly
-                  onClick={togglePlayerPlayPause}
-                  aria-label={isPlaying ? t('library.pause') : t('library.play')}
-                  className="relative rounded-full"
-                >
-                  {isPlaying ? (
-                    <Pause className="size-4" />
-                  ) : (
-                    <Play className="size-4 translate-x-[1px]" />
-                  )}
-                </Button>
-              </div>
+              </Button>
 
               <div className="flex items-center gap-2.5 flex-1 min-w-0">
                 <span className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 tabular-nums w-9 text-right shrink-0">

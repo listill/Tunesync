@@ -102,7 +102,7 @@ export function LibraryArtistsGrid({
           key={item.artist}
           type="button"
           onClick={() => onSelectArtist(item.artist)}
-          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 p-3.5 flex flex-col gap-2.5 transition-[border-color,box-shadow,transform] duration-200 ease-out cursor-pointer"
+          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:shadow-xs p-3.5 flex flex-col gap-2.5 cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
             <GroupCover src={item.coverUrl} alt={item.artist} roundedFull />
@@ -205,7 +205,7 @@ export function LibraryAlbumsGrid({
           key={item.album}
           type="button"
           onClick={() => onSelectAlbum(item.album)}
-          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 p-3.5 flex flex-col gap-2.5 transition-[border-color,box-shadow,transform] duration-200 ease-out cursor-pointer"
+          className="text-left group rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-blue-400/80 dark:hover:border-blue-500/70 hover:shadow-xs p-3.5 flex flex-col gap-2.5 cursor-pointer"
         >
           <div className="flex items-start gap-3 min-w-0">
             <GroupCover src={item.coverUrl} alt={item.album} />
