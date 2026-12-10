@@ -794,15 +794,27 @@ export function scoreCandidates(params: {
           )
         : { isKnockoff: false };
 
+    // Detect completely different song titles in the same script (e.g. 说谎 vs 全世界谁倾听你,
+    // 枫 vs 布拉格广场, 偷故事的人 vs 掉了, 海藏 vs 大魚, Staring At You vs Love and War).
+    // Cross-script translations (e.g. 晴天 vs Sunny Day) are NOT flagged here.
+    const srcCleanTitle = cleanTrackTitle(sourceTrack.title);
+    const candCleanTitle = cleanTrackTitle(
+      candIsVideo && cleanedVideoCand ? cleanedVideoCand.title : cand.title,
+    );
+    const sameScriptTitles = hasCjkChars(srcCleanTitle) === hasCjkChars(candCleanTitle);
+    const titleMutuallyExclusive =
+      !isrcMatched && sTitle < 0.3 && sameScriptTitles;
+
     // Album & release year cross-verification bonus (helps cross-script titles & studio editions clear threshold).
-    // Do NOT grant album/year bonus to a non-preferred version when the user explicitly requested a cross-version switch
-    // (e.g. STUDIO -> PREFER_LIVE), otherwise the studio album name could override the requested Live recording.
+    // Do NOT grant album/year bonus when the song title itself is a different track on the same album
+    // (e.g. "Staring At You" vs "Love and War" on the same album) or on a non-preferred cross-version match.
     const sAlbum = albumSimilarity(sourceTrack, cand);
     const srcYear = parseReleaseYear(sourceTrack.releaseDate);
     const candYear = parseReleaseYear(cand.releaseDate);
     const yearClose = srcYear !== null && candYear !== null && Math.abs(srcYear - candYear) <= 1;
     const allowAlbumYearBonus =
-      !needsCrossVersion || desiredVersion === 'ANY' || cls.versionType === desiredVersion;
+      !titleMutuallyExclusive &&
+      (!needsCrossVersion || desiredVersion === 'ANY' || cls.versionType === desiredVersion);
     const metadataBonus = !allowAlbumYearBonus
       ? 0
       : !knockoffCheck.isKnockoff && sArtist >= 0.35 && sAlbum >= 0.85
@@ -814,10 +826,16 @@ export function scoreCandidates(params: {
     // If one side's artist is CJK and the other is Latin (e.g. 陈势安 vs Andrew Tan, 万芳 vs Wanfang)
     // while title matches strongly and LLM is enabled, soften the raw string artist penalty so the
     // candidate reaches the LLM reranker!
+    // However, if the CJK source artist ALREADY has a known English alias (e.g. 林宥嘉 -> Yoga Lin)
+    // and the Latin candidate still scores < 0.35 (e.g. "WilB da water"), it is a different artist, not an alias.
+    const sourceHasKnownEnglishAlias = sourceTrack.artists.some((a) =>
+      Boolean(getEnglishArtistAlias(a)),
+    );
     const crossScriptArtistSuspected =
       llmEnabled &&
       sTitle >= 0.72 &&
       sArtist < 0.35 &&
+      !sourceHasKnownEnglishAlias &&
       isCrossScriptArtistPair(sourceTrack.artists, cand.artists);
 
     // If same artist + matching duration but title is in a different script (e.g. 中文歌名 vs English translation like 晴天 vs Sunny Day),
@@ -827,7 +845,7 @@ export function scoreCandidates(params: {
       sArtist >= 0.8 &&
       sDur >= 0.85 &&
       sTitle < 0.4 &&
-      hasCjkChars(sourceTrack.title) !== hasCjkChars(cand.title);
+      !sameScriptTitles;
 
     const artistPenalty = !isrcMatched
       ? knockoffCheck.isKnockoff
@@ -840,14 +858,18 @@ export function scoreCandidates(params: {
       : 0;
 
     const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
+    const titlePenalty = titleMutuallyExclusive ? 0.35 : 0;
     const baseScore =
       0.35 * effectiveTitleScore +
       0.3 * sArtist +
       0.15 * sDur +
       0.2 * sVer +
       metadataBonus -
-      artistPenalty;
-    const rawTotal = baseScore + (videoEval?.delta ?? 0);
+      artistPenalty -
+      titlePenalty;
+    const rawTotal = titleMutuallyExclusive
+      ? Math.min(baseScore + (videoEval?.delta ?? 0), 0.32)
+      : baseScore + (videoEval?.delta ?? 0);
     const totalScore = Math.max(0, Math.min(1, rawTotal));
 
     const reasonParts: string[] = [];
@@ -855,6 +877,12 @@ export function scoreCandidates(params: {
       reasonParts.push('ISRC 精确命中');
     } else if (knockoffCheck.isKnockoff && knockoffCheck.reason) {
       reasonParts.push(knockoffCheck.reason);
+    } else if (titleMutuallyExclusive) {
+      reasonParts.push(
+        sArtist >= 0.7
+          ? `同歌手不同曲目（标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%）`
+          : `歌名不符（标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%）`,
+      );
     } else if (crossScriptTitleSuspected) {
       reasonParts.push(`疑似中英译名（歌手 ${(sArtist * 100).toFixed(0)}% / 时长吻合）`);
     } else if (crossScriptArtistSuspected) {
@@ -862,7 +890,7 @@ export function scoreCandidates(params: {
     } else {
       reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%`);
     }
-    if (sAlbum >= 0.85 && !knockoffCheck.isKnockoff) {
+    if (sAlbum >= 0.85 && !knockoffCheck.isKnockoff && !titleMutuallyExclusive) {
       reasonParts.push('专辑吻合');
     }
     reasonParts.push(`版本判定=${cls.versionType}(${cls.reason})`);

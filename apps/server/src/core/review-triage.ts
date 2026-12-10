@@ -24,16 +24,57 @@ import { chunkArray } from '../adapters/base.js';
 import { classifyTrackByRules, isUnwantedSpamCandidate } from './classifier/rules.js';
 import {
   areTitlesMutuallyExclusive,
+  artistSimilarity,
   buildArtistAliasLookup,
   evaluatePreSyncSanityGuard,
+  getEnglishArtistAlias,
+  isCrossScriptArtistPair,
 } from './matcher.js';
 import type { SyncService } from './sync-engine.js';
 
 /**
+ * Returns true when a candidate is deterministically unrelated to the source track:
+ * - Same-script mutually exclusive song title (e.g. same artist / same album different song:
+ *   "说谎" vs "全世界谁倾听你", "枫" vs "布拉格广场", "Staring At You" vs "Love and War"),
+ * - Unwanted karaoke/instrumental/cover spam, or
+ * - Completely unrelated artist (same script with <15% artist similarity, or CJK artist that
+ *   already has a known English alias like "林宥嘉 -> Yoga Lin" vs unrelated Latin "WilB da water").
+ */
+export function isObviouslyUnrelatedCandidate(
+  sourceTrack: CanonicalTrack,
+  cand: MatchCandidate,
+): boolean {
+  if (
+    sourceTrack.isrc &&
+    cand.track.isrc &&
+    sourceTrack.isrc.toUpperCase() === cand.track.isrc.toUpperCase()
+  ) {
+    return false;
+  }
+  if (areTitlesMutuallyExclusive(sourceTrack, cand.track)) {
+    return true;
+  }
+  if (isUnwantedSpamCandidate(sourceTrack, cand.track, cand.versionType)) {
+    return true;
+  }
+  if (!isVideoPlatform(cand.track.platform)) {
+    const artSim = artistSimilarity(sourceTrack.artists, cand.track.artists);
+    if (artSim < 0.15) {
+      const crossScript = isCrossScriptArtistPair(sourceTrack.artists, cand.track.artists);
+      const hasKnownEnAlias = sourceTrack.artists.some((a) => Boolean(getEnglishArtistAlias(a)));
+      if (!crossScript || hasKnownEnAlias) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Classifies a review queue row into one of 3 UX buckets:
  * - `resolved`: already handled (approved, ignored, or auto-archived)
- * - `unmatched`: 0 candidates, NOT_FOUND, or low-score AI-rejected (< 48%) items that belong
- *   in the Unmatched/Missing archive instead of nagging the human inbox
+ * - `unmatched`: 0 candidates, NOT_FOUND, low-score AI-rejected (< 48%), or items where EVERY
+ *   candidate is deterministically a different song / unrelated artist
  * - `actionable`: genuine borderline items with plausible candidates requiring a decision
  */
 export function classifyReviewBucket(params: {
@@ -42,6 +83,7 @@ export function classifyReviewBucket(params: {
   matchScore: number;
   matchReason: string | null;
   candidates: MatchCandidate[];
+  sourceTrack?: CanonicalTrack | null;
 }): ReviewBucket {
   if (params.resolved) return 'resolved';
   if (params.reason === 'NOT_FOUND') return 'unmatched';
@@ -51,6 +93,13 @@ export function classifyReviewBucket(params: {
   const effectiveScore = Math.max(params.matchScore || 0, topCandScore);
   const aiRejected = Boolean(params.matchReason && params.matchReason.includes('AI 认为候选均不匹配'));
   if (params.reason === 'LOW_CONFIDENCE' && (effectiveScore < 0.48 || (aiRejected && params.matchScore < 0.48))) {
+    return 'unmatched';
+  }
+  if (
+    params.reason === 'LOW_CONFIDENCE' &&
+    params.sourceTrack &&
+    params.candidates.every((c) => isObviouslyUnrelatedCandidate(params.sourceTrack!, c))
+  ) {
     return 'unmatched';
   }
   return 'actionable';
@@ -338,6 +387,7 @@ export async function runReviewAiTriage(
       matchScore: mapping.matchScore,
       matchReason: mapping.matchReason,
       candidates,
+      sourceTrack,
     });
     if (input.bucket === 'actionable' && bucket !== 'actionable') continue;
     if (input.bucket === 'unmatched' && bucket !== 'unmatched') continue;
@@ -408,8 +458,18 @@ export async function runReviewAiTriage(
       (e) => !e.blockReason && !e.spam && !e.exclusive,
     );
 
-    // All candidates failed knockoff / spam / mutually-exclusive guard -> archive as unmatched!
-    if (!topValid && validCandidateEntries.every((e) => e.spam || e.exclusive || Boolean(e.blockReason?.includes('山寨')) || Boolean(e.blockReason?.includes('拉黑')))) {
+    // All candidates failed knockoff / spam / mutually-exclusive / unrelated-artist guard -> archive as unmatched!
+    if (
+      !topValid &&
+      validCandidateEntries.every(
+        (e) =>
+          e.spam ||
+          e.exclusive ||
+          isObviouslyUnrelatedCandidate(sourceTrack, e.cand) ||
+          Boolean(e.blockReason?.includes('山寨')) ||
+          Boolean(e.blockReason?.includes('拉黑')),
+      )
+    ) {
       decisions.push({
         reviewId: row.id,
         ruleName,

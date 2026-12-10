@@ -318,6 +318,14 @@ export function localizeMatchReason(
     .replace(/疑似同音山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected homophone knockoff artist ($1)')
     .replace(/疑似增减字山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected extra/missing-char knockoff artist ($1)')
     .replace(/疑似形近\/差一字翻唱歌手\(([^)]+)\)/g, 'Suspected lookalike cover artist ($1)')
+    .replace(
+      /同歌手不同曲目[（(]标题\s*(\d+)%\s*\/\s*歌手\s*(\d+)%[）)]/g,
+      'Different song by same artist (Title $1% / Artist $2%)',
+    )
+    .replace(
+      /歌名不符[（(]标题\s*(\d+)%\s*\/\s*歌手\s*(\d+)%[）)]/g,
+      'Title mismatch (Title $1% / Artist $2%)',
+    )
     .replace(/专辑吻合/g, 'Album match')
     .replace(/发行年一致/g, 'Release year match')
     .replace(/按版本优先级顺位命中\s*([A-Z_]+)（/g, 'Matched via ranked version fallback $1 (')

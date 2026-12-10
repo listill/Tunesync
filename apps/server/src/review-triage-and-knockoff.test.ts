@@ -316,6 +316,75 @@ describe('Anti-Knockoff Artist Guard & Full-Metadata Matching', () => {
     });
     expect(resStrict.status).toBe('NEEDS_REVIEW');
   });
+
+  it('caps same-artist/same-album different songs and unrelated artists to NOT_FOUND and routes legacy rows to unmatched bucket', async () => {
+    const cases: Array<{ src: CanonicalTrack; cands: CanonicalTrack[] }> = [
+      {
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-sh', title: '说谎', artists: ['林宥嘉'], album: '感官/世界', durationMs: 264_000 }),
+        cands: [
+          makeTrack({ platform: 'netease', trackId: 'ne-1', title: '全世界谁倾听你', artists: ['林宥嘉'], album: '全世界谁倾听你', durationMs: 259_000 }),
+          makeTrack({ platform: 'netease', trackId: 'ne-2', title: '说谎', artists: ['WilB da water'], album: '说谎', durationMs: 253_000 }),
+        ],
+      },
+      {
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-f', title: '枫', artists: ['周杰伦'], album: '十一月的萧邦', durationMs: 275_000 }),
+        cands: [
+          makeTrack({ platform: 'netease', trackId: 'ne-3', title: '布拉格广场', artists: ['蔡依林', '周杰伦'], album: '看我72变', durationMs: 295_000 }),
+        ],
+      },
+      {
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-t', title: '偷故事的人', artists: ['张惠妹'], album: '偷故事的人', durationMs: 258_000 }),
+        cands: [
+          makeTrack({ platform: 'netease', trackId: 'ne-4', title: '掉了', artists: ['张惠妹'], durationMs: 238_000 }),
+        ],
+      },
+      {
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-h', title: '海藏', artists: ['周深'], album: '海藏', durationMs: 296_000 }),
+        cands: [
+          makeTrack({ platform: 'spotify', trackId: 'sp-1', title: '大魚 - 唱片版', artists: ['周深'], album: '深的深', durationMs: 318_000 }),
+        ],
+      },
+      {
+        src: makeTrack({ platform: 'qqmusic', trackId: 'qq-say', title: 'Staring At You', artists: ['Diane Birch'], album: 'Speak A Little Louder (Deluxe)', durationMs: 323_000 }),
+        cands: [
+          makeTrack({ platform: 'spotify', trackId: 'sp-2', title: 'Love and War', artists: ['Diane Birch'], album: 'Speak A Little Louder', durationMs: 238_000 }),
+          makeTrack({ platform: 'spotify', trackId: 'sp-3', title: 'staring at you', artists: ['5gjm999'], album: 'people love raw', durationMs: 220_000 }),
+        ],
+      },
+    ];
+
+    for (const c of cases) {
+      const scored = scoreCandidates({
+        rawCandidates: c.cands,
+        sourceTrack: c.src,
+        desiredVersion: 'STUDIO',
+        effectivePriorities: ['STUDIO', 'LIVE'],
+        needsCrossVersion: false,
+        usedIsrcExactHit: false,
+        dynamicAliases: [],
+        llmEnabled: true,
+      });
+      for (const s of scored) {
+        expect(s.score).toBeLessThan(0.45);
+      }
+      // Even a legacy 60% review row with these candidates must now classify into `unmatched`!
+      const bucket = classifyReviewBucket({
+        resolved: false,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0.6,
+        matchReason: '匹配置信度中等 (60%)',
+        candidates: c.cands.map((t) => ({
+          track: t,
+          score: 0.6,
+          versionType: 'STUDIO',
+          classifierSource: 'RULE',
+          reason: 'legacy',
+        })),
+        sourceTrack: c.src,
+      });
+      expect(bucket).toBe('unmatched');
+    }
+  });
 });
 
 describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Triage E2E', () => {
@@ -762,15 +831,16 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
       createdAtOffset: 500,
     });
 
-    // Check /api/reviews/list bucketing + pagination (pageSize=10 clamped min, check total & counts)
+    // Check /api/reviews/list bucketing + pagination:
+    // rev-knockoff (王菲 vs 王菲菲 knockoff-only) is automatically routed to `unmatched`!
     const listActionableRes = await app.inject({
       method: 'GET',
       url: '/api/reviews/list?bucket=actionable&page=1&pageSize=10&sort=score_desc',
     });
     expect(listActionableRes.statusCode).toBe(200);
     const listActionable = listActionableRes.json() as ReviewListResponseDto;
-    expect(listActionable.counts).toEqual({ actionable: 4, unmatched: 1, resolved: 0 });
-    expect(listActionable.items).toHaveLength(4);
+    expect(listActionable.counts).toEqual({ actionable: 3, unmatched: 2, resolved: 0 });
+    expect(listActionable.items).toHaveLength(3);
     expect(listActionable.items[0]?.id).toBe('rev-high-auto');
 
     // Test score_asc sort
@@ -779,7 +849,7 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
       url: '/api/reviews/list?bucket=actionable&page=1&pageSize=10&sort=score_asc',
     });
     const listAsc = listAscRes.json() as ReviewListResponseDto;
-    expect(listAsc.items[0]?.id).toBe('rev-knockoff');
+    expect(listAsc.items[0]?.id).toBe('rev-borderline-ai');
 
     // Test block_artist on rev-knockoff: removes the blocked knockoff candidate and moves item to unmatched archive
     const blockRes = await app.inject({

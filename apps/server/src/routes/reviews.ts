@@ -143,6 +143,7 @@ export function registerReviewRoutes(
         matchScore: mapping.matchScore,
         matchReason: mapping.matchReason,
         candidates,
+        sourceTrack,
       });
 
       result.push({
@@ -230,6 +231,19 @@ export function registerReviewRoutes(
       effectiveScore: number;
     }
 
+    // Load source tracks for unresolved LOW_CONFIDENCE rows so classifyReviewBucket can filter out
+    // same-artist/same-album wrong-song candidates directly into the unmatched archive.
+    const lowConfSourceKeys: string[] = [];
+    for (const row of allReviews) {
+      if (row.resolved || row.reason !== 'LOW_CONFIDENCE') continue;
+      const m = mappingMap.get(row.mappingId);
+      if (!m) continue;
+      if (ruleIdFilter && m.ruleId !== ruleIdFilter) continue;
+      lowConfSourceKeys.push(m.sourceTrackKey);
+    }
+    const lowConfSourceCache =
+      lowConfSourceKeys.length > 0 ? loadTrackCacheByKeys(ctx, lowConfSourceKeys) : null;
+
     const counts = { actionable: 0, unmatched: 0, resolved: 0 };
     const bucketRows: EnrichedRow[] = [];
 
@@ -239,12 +253,17 @@ export function registerReviewRoutes(
       if (ruleIdFilter && mapping.ruleId !== ruleIdFilter) continue;
 
       const candidates = safeParseCandidates(row.candidatesJson);
+      const sourceTrackForBucket =
+        !row.resolved && row.reason === 'LOW_CONFIDENCE' && lowConfSourceCache
+          ? rowToCanonical(lowConfSourceCache.get(mapping.sourceTrackKey))
+          : null;
       const bucket = classifyReviewBucket({
         resolved: row.resolved,
         reason: row.reason,
         matchScore: mapping.matchScore,
         matchReason: mapping.matchReason,
         candidates,
+        sourceTrack: sourceTrackForBucket,
       });
       counts[bucket] += 1;
 
