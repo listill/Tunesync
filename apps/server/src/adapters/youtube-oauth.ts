@@ -285,6 +285,36 @@ interface DataApiThumbnailSet {
   default?: { url?: string };
 }
 
+const YOUTUBE_CATEGORY_LABELS: Record<string, string> = {
+  '1': 'Film & Animation',
+  '2': 'Autos & Vehicles',
+  '10': 'Music',
+  '15': 'Pets & Animals',
+  '17': 'Sports',
+  '19': 'Travel & Events',
+  '20': 'Gaming',
+  '22': 'People & Blogs',
+  '23': 'Comedy',
+  '24': 'Entertainment',
+  '25': 'News & Politics',
+  '26': 'Howto & Style',
+  '27': 'Education',
+  '28': 'Science & Technology',
+};
+
+function parseYouTubeTopicCategories(urls?: string[]): string[] {
+  if (!Array.isArray(urls) || urls.length === 0) return [];
+  const out: string[] = [];
+  for (const raw of urls) {
+    if (typeof raw !== 'string') continue;
+    const slug = raw.split('/wiki/')[1]?.trim();
+    if (!slug) continue;
+    const label = decodeURIComponent(slug).replace(/_/g, ' ').trim();
+    if (label && !out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
 function pickDataApiThumbnail(thumbs?: DataApiThumbnailSet): string | undefined {
   return (
     thumbs?.high?.url ??
@@ -426,6 +456,7 @@ export async function getYouTubeOAuthPlaylistTracks(
       videoHasHd?: boolean;
       videoViewCount?: number;
       videoTags?: string[];
+      videoZone?: string;
       channelTitle?: string;
       channelId?: string;
       coverUrl?: string;
@@ -449,20 +480,22 @@ export async function getYouTubeOAuthPlaylistTracks(
           snippet?: {
             channelTitle?: string;
             channelId?: string;
+            categoryId?: string;
             tags?: string[];
             thumbnails?: DataApiThumbnailSet;
             liveBroadcastContent?: string;
           };
           contentDetails?: { duration?: string; definition?: string };
           statistics?: { viewCount?: string };
+          topicDetails?: { topicCategories?: string[] };
         }>;
       }>(account, 'videos', {
         query: {
-          part: 'contentDetails,statistics,snippet',
+          part: 'contentDetails,statistics,snippet,topicDetails',
           id: chunkIds.join(','),
           maxResults: '50',
           fields:
-            'items(id,snippet(channelTitle,channelId,tags,thumbnails(high/url,medium/url,default/url),liveBroadcastContent),contentDetails(duration,definition),statistics/viewCount)',
+            'items(id,snippet(channelTitle,channelId,categoryId,tags,thumbnails(high/url,medium/url,default/url),liveBroadcastContent),contentDetails(duration,definition),statistics/viewCount,topicDetails/topicCategories)',
         },
       })
         .then((vData) => {
@@ -471,13 +504,19 @@ export async function getYouTubeOAuthPlaylistTracks(
             const views = v.statistics?.viewCount
               ? Number.parseInt(v.statistics.viewCount, 10)
               : undefined;
+            const topicLabels = parseYouTubeTopicCategories(v.topicDetails?.topicCategories);
+            const rawTags = Array.isArray(v.snippet?.tags) ? v.snippet.tags.slice(0, 12) : [];
+            const mergedTags = Array.from(new Set([...topicLabels, ...rawTags])).slice(0, 16);
+            const catId = v.snippet?.categoryId?.trim();
+            const videoZone = catId ? (YOUTUBE_CATEGORY_LABELS[catId] ?? `category:${catId}`) : undefined;
             videoMetaMap.set(v.id, {
               durationMs: parseIso8601DurationMs(v.contentDetails?.duration),
               videoHasHd: v.contentDetails?.definition
                 ? v.contentDetails.definition.toLowerCase() === 'hd'
                 : undefined,
               videoViewCount: Number.isFinite(views) ? views : undefined,
-              videoTags: Array.isArray(v.snippet?.tags) ? v.snippet.tags.slice(0, 12) : undefined,
+              videoTags: mergedTags.length > 0 ? mergedTags : undefined,
+              videoZone,
               channelTitle: v.snippet?.channelTitle?.trim() || undefined,
               channelId: v.snippet?.channelId?.trim() || undefined,
               coverUrl: pickDataApiThumbnail(v.snippet?.thumbnails),
@@ -613,6 +652,7 @@ export async function getYouTubeOAuthPlaylistTracks(
       videoHasHd: meta?.videoHasHd,
       videoViewCount: meta?.videoViewCount,
       videoTags: meta?.videoTags,
+      videoZone: meta?.videoZone,
     };
 
     return { track, playlistItemId: item.id };

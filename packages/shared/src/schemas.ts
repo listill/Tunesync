@@ -224,6 +224,7 @@ export const CanonicalTrackSchema = z.object({
   videoViewCount: z.number().int().nonnegative().optional(),
   videoTags: z.array(z.string()).optional(),
   videoZone: z.string().optional(),
+  videoMusicAttribution: z.string().optional(),
 });
 export type CanonicalTrack = z.infer<typeof CanonicalTrackSchema>;
 

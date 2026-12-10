@@ -12,7 +12,7 @@ import type {
   SyncRunDto,
 } from '@tunesync/shared';
 import { buildServer, type ServerBundle } from './app.js';
-import { AdapterRegistry } from './adapters/index.js';
+import { AdapterRegistry, extractYouTubeNextMusicMetadata } from './adapters/index.js';
 import type { MusicPlatformAdapter, YouTubeCredentials, YouTubeMusicCredentials } from './adapters/base.js';
 import { classifyTrackMusicByRules } from './core/music-purifier.js';
 
@@ -118,6 +118,215 @@ describe('AI Music Content Classifier & Purifier', () => {
       durationMs: 240_000,
     });
     expect(ambiguousVid.verdict).toBe('UNCERTAIN');
+  });
+
+  it('prevents ama/EP false positives on real songs and uses YouTube Music Attribution card, category/zone, and Topic tags', async () => {
+    // 1. Regression for real-world false positives ("yama", "Drama", "Mama", music variety "EP12")
+    const yamaMv = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_yama',
+      title: 'yama - 春を告げる (Official Video)',
+      artists: ['yama'],
+      channelName: 'yama',
+      durationMs: 197_000,
+    });
+    expect(yamaMv.verdict).toBe('MUSIC');
+    expect(yamaMv.category).toBe('mv');
+
+    const varietyStage = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_wetv',
+      title: '【无损纯享】#门尼 #银河快递 丝滑合唱《#种种可是》节奏吟唱+乐队演奏真的太神了 | #有歌2024 EP12 #hitsong2024 | WeTV综艺音乐',
+      artists: ['WeTV综艺音乐频道 WeTV Variety Music'],
+      channelName: 'WeTV综艺音乐频道 WeTV Variety Music',
+      durationMs: 237_000,
+    });
+    expect(varietyStage.verdict).toBe('MUSIC');
+
+    const dramaOstTopic = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_alin',
+      title: 'Tian Ruo You Qing (Theme song of TV Drama "Princess Weiyoung")',
+      artists: ['A-Lin - Topic'],
+      channelName: 'A-Lin - Topic',
+      durationMs: 258_000,
+    });
+    expect(dramaOstTopic.verdict).toBe('MUSIC');
+    expect(dramaOstTopic.category).toBe('soundtrack');
+
+    const mamaTopic = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_ronghao',
+      title: 'Mama & Papa',
+      artists: ['Ronghao Li - Topic'],
+      channelName: 'Ronghao Li - Topic',
+      durationMs: 285_000,
+    });
+    expect(mamaTopic.verdict).toBe('MUSIC');
+
+    // Genuine standalone AMA / long EP podcast without music signals is still NON_MUSIC
+    const genuineAma = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_ama',
+      title: 'Creator AMA Q&A answering subscriber questions',
+      artists: ['Some Vlogger'],
+      durationMs: 1200_000,
+    });
+    expect(genuineAma.verdict).toBe('NON_MUSIC');
+    expect(genuineAma.category).toBe('podcast');
+
+    // 2. YouTube bottom "音乐 · 1 首歌曲" attribution card parser (ignores "提及的人员" carousel)
+    const mockNextPayload = {
+      engagementPanels: [
+        {
+          engagementPanelSectionListRenderer: {
+            content: {
+              structuredDescriptionContentRenderer: {
+                items: [
+                  {
+                    horizontalCardListRenderer: {
+                      header: {
+                        richListHeaderRenderer: {
+                          title: { simpleText: '提及的人员' },
+                          subtitle: { simpleText: '1 人' },
+                        },
+                      },
+                      cards: [
+                        {
+                          videoAttributeViewModel: {
+                            title: '门尼',
+                            imageStyle: 'VIDEO_ATTRIBUTE_IMAGE_STYLE_CIRCLE',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  {
+                    horizontalCardListRenderer: {
+                      header: {
+                        richListHeaderRenderer: {
+                          title: { simpleText: '音乐' },
+                          subtitle: { simpleText: '1 首歌曲' },
+                        },
+                      },
+                      cards: [
+                        {
+                          videoAttributeViewModel: {
+                            title: '种种可是 (Anyway)',
+                            subtitle: '门尼',
+                            secondarySubtitle: '种种可是 (Anyway)',
+                            imageStyle: 'VIDEO_ATTRIBUTE_IMAGE_STYLE_SQUARE',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    };
+    const extracted = extractYouTubeNextMusicMetadata(mockNextPayload);
+    expect(extracted?.musicAttribution).toBe('种种可是 (Anyway) - 门尼');
+    expect(extracted?.videoZone).toBe('Music');
+
+    const attributedSong = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_attr_1',
+      title: '某个剪辑标题完全没写歌名',
+      artists: ['路人频道'],
+      durationMs: 237_000,
+      videoMusicAttribution: extracted?.musicAttribution,
+      videoZone: extracted?.videoZone,
+    });
+    expect(attributedSong.verdict).toBe('MUSIC');
+    expect(attributedSong.reason).toContain('种种可是 (Anyway) - 门尼');
+
+    // Hard non-music title (reaction/tutorial) still overrides music attribution card
+    const reactionWithMusicCard = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_react_card',
+      title: 'Reaction to 门尼《种种可是》初听反应',
+      artists: ['React Channel'],
+      durationMs: 420_000,
+      videoMusicAttribution: '种种可是 (Anyway) - 门尼',
+    });
+    expect(reactionWithMusicCard.verdict).toBe('NON_MUSIC');
+
+    // 3. YouTube Category=Music / Topic tags & Bilibili sub-zones
+    const ytCategoryMusic = classifyTrackMusicByRules({
+      platform: 'youtube',
+      trackId: 'yt_cat10',
+      title: '夜色温柔',
+      artists: ['独立厂牌'],
+      durationMs: 210_000,
+      videoZone: 'Music',
+      videoTags: ['Pop music', 'Music of Asia'],
+    });
+    expect(ytCategoryMusic.verdict).toBe('MUSIC');
+
+    const biliReviewZone = classifyTrackMusicByRules({
+      platform: 'bilibili',
+      trackId: 'BV1review1',
+      title: '为什么这首歌这么耐听',
+      artists: ['音乐UP'],
+      durationMs: 480_000,
+      videoZone: '乐评盘点',
+    });
+    expect(biliReviewZone.verdict).toBe('NON_MUSIC');
+    expect(biliReviewZone.category).toBe('commentary');
+
+    // 4. End-to-end InnerTube /next enrichment during /api/music-purifier/scan for an ambiguous 11-char YT ID
+    const prevYtBase = process.env.YOUTUBE_API_BASE;
+    const mockNextServer = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(mockNextPayload));
+    });
+    const ytMockBase = await listenHttpServer(mockNextServer);
+    process.env.YOUTUBE_API_BASE = ytMockBase;
+    try {
+      const mockYtAdapter: MusicPlatformAdapter<YouTubeCredentials> = {
+        platform: 'youtube',
+        checkAuthHealth: async () => ({ status: 'ACTIVE', message: 'ok' }),
+        listUserPlaylists: async () => [{ id: 'PL1', name: 'Mixed', trackCount: 1, editable: true }],
+        getPlaylistFingerprint: async () => 'fp',
+        getPlaylistTracks: async () => [
+          {
+            platform: 'youtube',
+            trackId: 'AbCdEf12345', // valid 11-char YouTube ID, ambiguous title
+            title: '夜晚的灯火',
+            artists: ['普通频道'],
+            channelName: '普通频道',
+            durationMs: 237_000,
+          },
+        ],
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [],
+        addTracks: async () => {},
+      };
+      const bundle = await createTestBundle(new AdapterRegistry({ youtube: mockYtAdapter as never }));
+      const accRes = await bundle.app.inject({
+        method: 'POST',
+        url: '/api/accounts/youtube/connect',
+        payload: { displayName: 'YT', mode: 'public_only' },
+      });
+      const acc = accRes.json<{ id: string }>();
+      const scanRes = await bundle.app.inject({
+        method: 'POST',
+        url: '/api/music-purifier/scan',
+        payload: { accountId: acc.id, playlistId: 'PL1', useAi: false },
+      });
+      expect(scanRes.statusCode).toBe(200);
+      const data = scanRes.json<MusicPurifyScanResponseDto>();
+      expect(data.musicCount).toBe(1);
+      expect(data.items[0]?.classification.verdict).toBe('MUSIC');
+      expect(data.items[0]?.classification.reason).toContain('种种可是 (Anyway) - 门尼');
+    } finally {
+      if (prevYtBase === undefined) delete process.env.YOUTUBE_API_BASE;
+      else process.env.YOUTUBE_API_BASE = prevYtBase;
+    }
   });
 
   it('runs hybrid Rule + AI batch scan, preserves MANUAL overrides, skips non-music in sync, and extracts standalone music playlist', async () => {

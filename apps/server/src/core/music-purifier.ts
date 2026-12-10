@@ -25,6 +25,7 @@ import { chunkArray } from '../adapters/base.js';
 import type { SyncService } from './sync-engine.js';
 import type { PlaylistTransferService } from './playlist-transfer.js';
 import { cleanVideoTrackForMusicSync, isOfficialMusicChannel } from './video-matcher.js';
+import { inspectYouTubeVideoMusicMetadata } from '../adapters/youtube.js';
 
 export class MusicPurifierError extends Error {
   constructor(
@@ -70,13 +71,13 @@ const NON_MUSIC_PATTERNS: Array<{
     confidence: 0.9,
   },
   {
-    re: /(?:教程|教学|手把手|零基础|怎么弹|怎么唱|声乐课|吉他课|钢琴课|编曲课|混音教程|上手体验|避坑|干货|tutorial|how\s+to\s+play|lesson|guitar\s+lesson|piano\s+lesson|vocal\s+coach|walkthrough|coding|programming|装机|代码教程)/i,
+    re: /(?:教程|教学|手把手|零基础|怎么弹|怎么唱|声乐课|吉他课|钢琴课|编曲课|混音教程|上手体验|避坑|干货|(?<![a-z])tutorial(?![a-z])|how\s+to\s+play|guitar\s+lesson|piano\s+lesson|vocal\s+coach|(?<![a-z])walkthrough(?![a-z])|(?<![a-z])coding(?![a-z])|(?<![a-z])programming(?![a-z])|装机|代码教程)/i,
     category: 'tutorial',
     reason: '标题含教学/教程/攻略类关键词',
     confidence: 0.9,
   },
   {
-    re: /(?:播客|podcast|interview|专访|访谈|对谈|圆桌|聊天室|有声书|听书|audiobook|ep\.?\s*\d{1,3}|episode\s*#?\d+|q&a|ama\b|直播回放|直播录像|直播切片|完整回放)/i,
+    re: /(?:播客|(?<![a-z])podcast(?![a-z])|(?<![a-z])interview(?![a-z])|专访|访谈|对谈|圆桌|聊天室|有声书|听书|(?<![a-z])audiobook(?![a-z])|(?<![a-z])q&a(?![a-z])|(?<![a-z])ama(?![a-z])|直播回放|直播录像|直播切片|完整回放)/i,
     category: 'podcast',
     reason: '标题含播客/访谈/直播回放类关键词',
     confidence: 0.88,
@@ -88,24 +89,27 @@ const NON_MUSIC_PATTERNS: Array<{
     confidence: 0.9,
   },
   {
-    re: /(?:游戏实况|gameplay|playthrough|let'?s\s+play|通关攻略|速通|speedrun|集锦|五杀|高能操作|原神攻略|英雄联盟解说|王者荣耀教学|minecraft\s+survival)/i,
+    re: /(?:游戏实况|(?<![a-z])gameplay(?![a-z])|(?<![a-z])playthrough(?![a-z])|let'?s\s+play|通关攻略|速通|(?<![a-z])speedrun(?![a-z])|集锦|五杀|高能操作|原神攻略|英雄联盟解说|王者荣耀教学|minecraft\s+survival)/i,
     category: 'gaming',
     reason: '标题含游戏实况/攻略类关键词',
     confidence: 0.9,
   },
   {
-    re: /(?:鬼畜|整活|恶搞|沙雕|段子|相声|评书|脱口秀|小品|stand-?up\s+comedy|prank|meme\s+compilation|搞笑合集|名场面合集)/i,
+    re: /(?:鬼畜|整活|恶搞|沙雕|段子|相声|评书|脱口秀|小品|stand-?up\s+comedy|(?<![a-z])prank(?![a-z])|meme\s+compilation|搞笑合集|名场面合集)/i,
     category: 'comedy',
     reason: '标题含鬼畜/搞笑/相声脱口秀类关键词',
     confidence: 0.88,
   },
   {
-    re: /(?:助眠白噪音|白噪音|white\s+noise|rain\s+sounds|asmr|学习陪伴|study\s+with\s+me|pomodoro|番茄钟)/i,
+    re: /(?:助眠白噪音|白噪音|white\s+noise|rain\s+sounds|(?<![a-z])asmr(?![a-z])|学习陪伴|study\s+with\s+me|(?<![a-z])pomodoro(?![a-z])|番茄钟)/i,
     category: 'other',
     reason: '标题含白噪音/ASMR/学习陪伴类非歌曲内容',
     confidence: 0.86,
   },
 ];
+
+const MUSIC_CHANNEL_RE =
+  /(?:综艺音乐|variety\s*music|音乐频道|music\s*channel|音乐官方|music\s*official|唱片|records\b|entertainment\s*music|hitsong)/i;
 
 const STRONG_MUSIC_TITLE_PATTERNS: Array<{
   re: RegExp;
@@ -120,39 +124,53 @@ const STRONG_MUSIC_TITLE_PATTERNS: Array<{
     confidence: 0.94,
   },
   {
-    re: /(?:official\s+audio|official\s+lyric\s+video|lyric\s+video|visualizer|官方音频|官方歌词版|纯享版|录音室版|hi-?res|flac|无损音质)/i,
+    re: /(?:official\s+audio|official\s+lyric\s+video|lyric\s+video|visualizer|官方音频|官方歌词版|无损纯享|纯享版|纯享|录音室版|hi-?res|flac|无损音质)/i,
     category: 'song',
     reason: '包含官方音频/纯享/无损音乐标识',
     confidence: 0.93,
   },
   {
-    re: /(?:the\s+first\s+take|tiny\s+desk\s+concert|colors\s+show|live\s+at|live\s+session|unplugged|演唱会现场|音乐节现场|现场版|live版|声生不息|我是歌手|歌手\d{4}|蒙面唱将|跨年晚会.*现场)/i,
+    re: /(?:the\s+first\s+take|tiny\s+desk\s+concert|colors\s+show|live\s+at|live\s+session|unplugged|演唱会现场|音乐节现场|现场版|live版|声生不息|我是歌手|歌手\d{4}|有歌\d{4}|天赐的声音|我们的歌|时光音乐会|乐队的夏天|中国新说唱|蒙面唱将|跨年晚会.*现场|乐队演奏|丝滑合唱|神仙合唱)/i,
     category: 'live',
     reason: '包含官方 Live / 演唱会 / 音综现场标识',
     confidence: 0.92,
   },
   {
-    re: /(?:翻唱|\bcover\b|acoustic\s+cover|piano\s+cover|guitar\s+cover|弹唱版|指弹|钢琴版|小提琴版|大提琴版|编曲演奏)/i,
+    re: /(?:翻唱|(?<![a-z])cover(?![a-z])|acoustic\s+cover|piano\s+cover|guitar\s+cover|弹唱版|指弹|钢琴版|小提琴版|大提琴版|编曲演奏)/i,
     category: 'cover',
     reason: '包含翻唱或乐器演奏标识',
     confidence: 0.88,
   },
   {
-    re: /(?:\bost\b|original\s+soundtrack|主题曲|片尾曲|插曲|片头曲|推广曲|印象曲|\bbgm\b|交响乐|symphony|concerto)/i,
+    re: /(?:(?<![a-z])ost(?![a-z])|original\s+soundtrack|theme\s+song|opening\s+theme|ending\s+theme|insert\s+song|主题曲|片尾曲|插曲|片头曲|推广曲|印象曲|(?<![a-z])bgm(?![a-z])|交响乐|symphony|concerto)/i,
     category: 'soundtrack',
     reason: '包含影视/游戏原声或器乐作品标识',
-    confidence: 0.88,
+    confidence: 0.9,
   },
 ];
 
 const LONG_MUSIC_ALLOW_RE =
   /(?:concert|演唱会|音乐会|full\s+album|整张专辑|专辑全辑|歌单|合集|串烧|medley|mix|dj\s+set|live\s+set|交响|symphony|ost|soundtrack|bgm|playlist|歌曲精选|金曲)/i;
 
+const MUSIC_ZONE_RE =
+  /^(?:music|音乐|原创音乐|翻唱|演奏|mv|音乐现场|现场|音乐综合|vocaloid·utau|电音|音乐粉丝饭拍)$/i;
+
+const NON_MUSIC_ZONE_MAP: Array<{ re: RegExp; category: MusicContentCategory }> = [
+  { re: /^(?:乐评盘点|影视杂谈|影视剪辑)$/i, category: 'commentary' },
+  { re: /^(?:音乐教学|知识|科学科普|社科·法律·心理|校园学习|野生技能协会|education|howto & style)$/i, category: 'tutorial' },
+  { re: /^(?:游戏|单机游戏|网络游戏|手机游戏|电子竞技|gaming)$/i, category: 'gaming' },
+  { re: /^(?:鬼畜|鬼畜调教|搞笑|comedy)$/i, category: 'comedy' },
+  { re: /^(?:生活|日常|美食|美食制作|美食侦探|出行|时尚|美妆护肤|汽车|autos & vehicles|travel & events|pets & animals)$/i, category: 'vlog' },
+  { re: /^(?:科技|数码|软件应用|计算机技术|science & technology|news & politics|资讯|体育|sports)$/i, category: 'other' },
+];
+
 const MUSIC_TAG_RE =
-  /(?:^|\b)(?:music|song|official\s+music\s+video|mv|live|pop|rock|jazz|hip-?hop|r&b|classical|acoustic|cover|ost|音乐|歌曲|翻唱|演奏|现场|原创音乐|音乐现场|华语音乐|流行音乐)(?:\b|$)/i;
+  /(?:^|(?<![a-z]))(?:music|pop\s+music|rock\s+music|hip\s*hop\s+music|electronic\s+music|classical\s+music|independent\s+music|vocal\s+music|soul\s+music|country\s+music|rhythm\s+and\s+blues|music\s+of\s+asia|soundtrack|song|hitsong\d*|official\s+music\s+video|mv|live|pop|rock|jazz|hip-?hop|r&b|classical|acoustic|cover|ost|音乐|歌曲|纯享|合唱|翻唱|演奏|现场|原创音乐|音乐现场|华语音乐|流行音乐|综艺音乐)(?:$|(?![a-z]))/i;
 
 const NON_MUSIC_TAG_RE =
-  /(?:podcast|vlog|tutorial|review|unboxing|gameplay|comedy|news|commentary|tech|数码|测评|开箱|教程|游戏|鬼畜|影视解说|科普|美食|日常|播客|访谈)/i;
+  /(?:(?<![a-z])podcast(?![a-z])|(?<![a-z])vlog(?![a-z])|(?<![a-z])tutorial(?![a-z])|(?<![a-z])review(?![a-z])|(?<![a-z])unboxing(?![a-z])|(?<![a-z])gameplay(?![a-z])|video\s+game\s+culture|lifestyle|(?<![a-z])comedy(?![a-z])|(?<![a-z])news(?![a-z])|(?<![a-z])commentary(?![a-z])|(?<![a-z])technology(?![a-z])|(?<![a-z])tech(?![a-z])|(?<![a-z])politics(?![a-z])|数码|测评|开箱|教程|游戏|鬼畜|影视解说|科普|美食|日常|播客|访谈)/i;
+
+const EPISODE_NUMBER_RE = /(?<![a-z])(?:ep\.?\s*\d{1,3}|episode\s*#?\d+)(?![a-z])/i;
 
 export interface RuleMusicClassification {
   verdict: MusicContentVerdict;
@@ -163,13 +181,16 @@ export interface RuleMusicClassification {
 
 /**
  * Fast, deterministic zero-token heuristic classifier for music vs non-music media.
+ * Combines channel authority, YouTube bottom Music Attribution card, video category/zone,
+ * tags/Topic Graph, title signals, and duration into multi-signal classification.
  * Clear-cut items are classified immediately; ambiguous YouTube / YT Music / Bilibili
- * items return `UNCERTAIN` so the batch AI classifier can inspect them accurately.
+ * items return `UNCERTAIN` so InnerTube metadata enrichment + batch AI can inspect them.
  */
 export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClassification {
   const title = (track.title || '').trim();
   const artistsText = (track.artists ?? []).join(' ').trim();
   const channel = (track.channelName || artistsText).trim();
+  const zone = (track.videoZone || '').trim();
   const tags = track.videoTags ?? [];
   const tagsJoined = tags.join(' ');
   const combinedText = `${title} ${track.subtitle ?? ''} ${track.album ?? ''}`.trim();
@@ -177,29 +198,18 @@ export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClass
   const isMixedPlatform =
     isVideoPlatform(track.platform) || track.platform === 'youtube_music';
 
-  // 1. Check strong non-music patterns first (beats accidental song titles inside tutorials/reactions)
-  for (const rule of NON_MUSIC_PATTERNS) {
-    if (rule.re.test(combinedText)) {
-      return {
-        verdict: 'NON_MUSIC',
-        confidence: rule.confidence,
-        category: rule.category,
-        reason: rule.reason,
-      };
-    }
-  }
-
-  // 2. Auto-generated YouTube "- Topic" channels & VEVO / official music channels
+  // 1. Auto-generated YouTube "- Topic" channels & VEVO (highest authority official music tracks;
+  //    never falsely flagged by substrings like "Drama" or "Mama" inside song titles!)
   if (/-\s*topic$/i.test(channel) || /\bvevo\b/i.test(channel)) {
     return {
       verdict: 'MUSIC',
       confidence: 0.97,
-      category: 'song',
+      category: /theme\s+song|ost|主题曲|插曲|片尾曲/i.test(combinedText) ? 'soundtrack' : 'song',
       reason: '官方音乐主题频道 (Topic / VEVO)',
     };
   }
 
-  // 3. Pure audio streaming platforms (Spotify, Apple Music, QQ, NetEase, Tidal, Deezer, Qobuz, local)
+  // 2. Pure audio streaming platforms (Spotify, Apple Music, QQ, NetEase, Tidal, Deezer, Qobuz, local)
   if (!isMixedPlatform) {
     if (track.isrc) {
       return {
@@ -225,19 +235,71 @@ export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClass
     };
   }
 
-  // 4. Official music record labels / curated music channels (Sony Music, Rock Records, THE FIRST TAKE, etc.)
-  if (track.isOfficialChannel || isOfficialMusicChannel(channel)) {
+  // 3. Hard non-music title patterns (beats accidental song mentions inside reactions/tutorials/vlogs)
+  for (const rule of NON_MUSIC_PATTERNS) {
+    if (rule.re.test(combinedText)) {
+      return {
+        verdict: 'NON_MUSIC',
+        confidence: rule.confidence,
+        category: rule.category,
+        reason: rule.reason,
+      };
+    }
+  }
+
+  // 4. Explicit non-music Bilibili sub-zones inside Music (e.g. 乐评盘点, 音乐教学)
+  if (zone && /^(?:乐评盘点|音乐教学)$/i.test(zone)) {
+    return {
+      verdict: 'NON_MUSIC',
+      confidence: 0.9,
+      category: zone === '音乐教学' ? 'tutorial' : 'commentary',
+      reason: `视频分区为非纯听类 (${zone})`,
+    };
+  }
+
+  // 5. YouTube bottom "Music in this video / 音乐" Content ID attribution card
+  if (
+    track.videoMusicAttribution &&
+    (!durationSec ||
+      (durationSec >= 35 && durationSec <= 900) ||
+      LONG_MUSIC_ALLOW_RE.test(combinedText))
+  ) {
+    const inferredCat: MusicContentCategory = /mv|official\s+video/i.test(title)
+      ? 'mv'
+      : /live|现场|演唱|合唱|有歌|歌手|声生不息|first\s+take/i.test(title)
+        ? 'live'
+        : /theme\s+song|ost|主题曲|插曲|片尾曲/i.test(title)
+          ? 'soundtrack'
+          : 'song';
+    return {
+      verdict: 'MUSIC',
+      confidence: 0.95,
+      category: inferredCat,
+      reason: `视频底部含官方音乐版权信息 (${track.videoMusicAttribution})`,
+    };
+  }
+
+  // 6. Official music record labels / curated music channels / variety music channels
+  if (
+    track.isOfficialChannel ||
+    isOfficialMusicChannel(channel) ||
+    MUSIC_CHANNEL_RE.test(channel)
+  ) {
     if (!NON_MUSIC_TAG_RE.test(tagsJoined)) {
       return {
         verdict: 'MUSIC',
         confidence: 0.93,
-        category: /mv|video/i.test(title) ? 'mv' : /live|现场|first take/i.test(title) ? 'live' : 'song',
+        category: /mv|official\s+video/i.test(title)
+          ? 'mv'
+          : /live|现场|first\s+take|合唱|演唱|有歌|歌手|声生不息/i.test(title)
+            ? 'live'
+            : 'song',
         reason: `官方唱片/音乐频道发布 (${channel || 'Official'})`,
       };
     }
   }
 
-  // 5. Explicit music markers in title
+  // 7. Explicit music markers in title
   for (const rule of STRONG_MUSIC_TITLE_PATTERNS) {
     if (rule.re.test(combinedText)) {
       return {
@@ -249,7 +311,7 @@ export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClass
     }
   }
 
-  // 6. Duration outliers on video / YT Music platforms
+  // 8. Duration outliers on video / YT Music platforms
   if (durationSec !== undefined && durationSec > 0 && durationSec < 35) {
     return {
       verdict: 'NON_MUSIC',
@@ -267,7 +329,46 @@ export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClass
     };
   }
 
-  // 7. YouTube Music standard songs often have an album field & standard song duration (1.5-8 min)
+  // 9. Video category / zone signals (YouTube categoryId=10 "Music" or Bilibili music/non-music zones)
+  const hasMusicTag = tags.some((t) => MUSIC_TAG_RE.test(t));
+  const hasNonMusicTag = tags.some((t) => NON_MUSIC_TAG_RE.test(t));
+
+  if (zone) {
+    if (
+      MUSIC_ZONE_RE.test(zone) &&
+      !hasNonMusicTag &&
+      (!durationSec || (durationSec >= 45 && durationSec <= 780) || LONG_MUSIC_ALLOW_RE.test(combinedText))
+    ) {
+      const zoneCat: MusicContentCategory = /^mv$/i.test(zone)
+        ? 'mv'
+        : /现场/i.test(zone)
+          ? 'live'
+          : /翻唱/i.test(zone)
+            ? 'cover'
+            : /演奏/i.test(zone)
+              ? 'instrumental'
+              : 'song';
+      return {
+        verdict: 'MUSIC',
+        confidence: 0.89,
+        category: zoneCat,
+        reason: `视频分区为音乐类 (${zone}) 且时长符合曲目特征`,
+      };
+    }
+
+    for (const nonMusicZone of NON_MUSIC_ZONE_MAP) {
+      if (nonMusicZone.re.test(zone) && !hasMusicTag) {
+        return {
+          verdict: 'NON_MUSIC',
+          confidence: 0.85,
+          category: nonMusicZone.category,
+          reason: `视频分区为非音乐类 (${zone})`,
+        };
+      }
+    }
+  }
+
+  // 10. YouTube Music standard songs often have an album field & standard song duration (1.5-10 min)
   if (
     track.platform === 'youtube_music' &&
     track.album &&
@@ -282,29 +383,41 @@ export function classifyTrackMusicByRules(track: CanonicalTrack): RuleMusicClass
     };
   }
 
-  // 8. Video tag signals (when YouTube / Bilibili tags are available)
+  // 11. Video tags & YouTube Topic Graph signals
   if (tags.length > 0) {
-    const hasMusicTag = tags.some((t) => MUSIC_TAG_RE.test(t));
-    const hasNonMusicTag = tags.some((t) => NON_MUSIC_TAG_RE.test(t));
     if (hasNonMusicTag && !hasMusicTag) {
       return {
         verdict: 'NON_MUSIC',
         confidence: 0.82,
         category: 'other',
-        reason: '视频标签指向非音乐分区',
+        reason: '视频标签/主题指向非音乐内容',
       };
     }
-    if (hasMusicTag && !hasNonMusicTag && (!durationSec || (durationSec >= 60 && durationSec <= 720))) {
+    if (
+      hasMusicTag &&
+      !hasNonMusicTag &&
+      (!durationSec || (durationSec >= 55 && durationSec <= 720))
+    ) {
       return {
         verdict: 'MUSIC',
-        confidence: 0.84,
+        confidence: 0.86,
         category: 'song',
-        reason: '视频标签指向音乐内容且时长符合歌曲区间',
+        reason: '视频标签/主题指向音乐内容且时长符合歌曲区间',
       };
     }
   }
 
-  // 9. Ambiguous video/YT Music item -> leave UNCERTAIN for AI batch classifier or manual review
+  // 12. Long episode-numbered videos without music signals (e.g. "EP12" > 15 min)
+  if (EPISODE_NUMBER_RE.test(combinedText) && durationSec && durationSec >= 900) {
+    return {
+      verdict: 'NON_MUSIC',
+      confidence: 0.82,
+      category: 'podcast',
+      reason: '含期数编号 (EP) 且时长较长，疑似播客或非音乐节目',
+    };
+  }
+
+  // 13. Ambiguous video/YT Music item -> leave UNCERTAIN for InnerTube Music Card check + AI batch classifier
   return {
     verdict: 'UNCERTAIN',
     confidence: 0.5,
@@ -393,7 +506,9 @@ export async function classifyTracksMusicWithLlm(
         channelOrArtists: t.channelName || t.artists.join(', '),
         ...(t.album ? { album: t.album } : {}),
         ...(t.durationMs ? { durationSec: Math.round(t.durationMs / 1000) } : {}),
-        ...(t.videoTags && t.videoTags.length > 0 ? { tags: t.videoTags.slice(0, 6) } : {}),
+        ...(t.videoZone ? { categoryOrZone: t.videoZone } : {}),
+        ...(t.videoMusicAttribution ? { musicAttributionCard: t.videoMusicAttribution } : {}),
+        ...(t.videoTags && t.videoTags.length > 0 ? { tags: t.videoTags.slice(0, 8) } : {}),
       })),
     };
 
@@ -578,6 +693,7 @@ export async function classifyTracksMusicContent(
 
   const cachedMap = loadCachedClassifications(ctx, [...uniqueTracks.keys()]);
   const resultMap = new Map<string, MusicContentClassificationDto>();
+  const needsEnrich: CanonicalTrack[] = [];
   const needsAi: CanonicalTrack[] = [];
   let cachedCount = 0;
 
@@ -598,11 +714,16 @@ export async function classifyTracksMusicContent(
       continue;
     }
 
-    // Reuse cached high-confidence RULE classification when not upgrading via AI
+    // Re-evaluate zero-cost heuristic rules so rule improvements automatically heal stale RULE rows
+    const ruleRes = classifyTrackMusicByRules(track);
+
     if (
       cached &&
       cached.source === 'RULE' &&
       !forceReclassify &&
+      cached.verdict === ruleRes.verdict &&
+      cached.category === ruleRes.category &&
+      cached.reason === ruleRes.reason &&
       (cached.verdict !== 'UNCERTAIN' || !useAi)
     ) {
       resultMap.set(key, cached);
@@ -610,7 +731,6 @@ export async function classifyTracksMusicContent(
       continue;
     }
 
-    const ruleRes = classifyTrackMusicByRules(track);
     const ruleDto: MusicContentClassificationDto = {
       trackKey: key,
       platform: track.platform,
@@ -625,6 +745,17 @@ export async function classifyTracksMusicContent(
     resultMap.set(key, ruleDto);
 
     const isMixed = isVideoPlatform(track.platform) || track.platform === 'youtube_music';
+    const isYtLike = track.platform === 'youtube' || track.platform === 'youtube_music';
+    if (
+      ruleRes.verdict === 'UNCERTAIN' &&
+      isYtLike &&
+      !track.videoMusicAttribution &&
+      /^[A-Za-z0-9_-]{11}$/.test(track.trackId)
+    ) {
+      needsEnrich.push(track);
+      continue;
+    }
+
     const shouldAskAi =
       useAi &&
       (ruleRes.verdict === 'UNCERTAIN' ||
@@ -634,6 +765,67 @@ export async function classifyTracksMusicContent(
       needsAi.push(track);
     } else {
       upsertClassification(ctx, ruleDto);
+    }
+  }
+
+  // Multi-signal enrichment for ambiguous YouTube / YT Music videos:
+  // Inspect YouTube's bottom "Music in this video / 音乐" Content ID attribution card & hashtags (0 API quota!)
+  if (needsEnrich.length > 0) {
+    const toProbe = needsEnrich.slice(0, 35);
+    const overflow = needsEnrich.slice(35);
+    const PROBE_CONCURRENCY = 5;
+
+    for (const chunk of chunkArray(toProbe, PROBE_CONCURRENCY)) {
+      await Promise.all(
+        chunk.map(async (track) => {
+          const key = makeMusicTrackKey(track.platform, track.trackId);
+          const meta = await inspectYouTubeVideoMusicMetadata(track.trackId);
+          const enriched: CanonicalTrack = meta
+            ? {
+                ...track,
+                ...(meta.musicAttribution ? { videoMusicAttribution: meta.musicAttribution } : {}),
+                ...(meta.videoZone && !track.videoZone ? { videoZone: meta.videoZone } : {}),
+                ...(meta.tags && meta.tags.length > 0
+                  ? {
+                      videoTags: Array.from(new Set([...(track.videoTags ?? []), ...meta.tags])).slice(
+                        0,
+                        16,
+                      ),
+                    }
+                  : {}),
+              }
+            : track;
+
+          const reRule = classifyTrackMusicByRules(enriched);
+          const reDto: MusicContentClassificationDto = {
+            trackKey: key,
+            platform: enriched.platform,
+            trackId: enriched.trackId,
+            verdict: reRule.verdict,
+            confidence: reRule.confidence,
+            category: reRule.category,
+            reason: reRule.reason,
+            source: 'RULE',
+            updatedAt: Date.now(),
+          };
+          resultMap.set(key, reDto);
+
+          if (reRule.verdict === 'UNCERTAIN' && useAi) {
+            needsAi.push(enriched);
+          } else {
+            upsertClassification(ctx, reDto);
+          }
+        }),
+      );
+    }
+
+    for (const track of overflow) {
+      if (useAi) {
+        needsAi.push(track);
+      } else {
+        const dto = resultMap.get(makeMusicTrackKey(track.platform, track.trackId));
+        if (dto) upsertClassification(ctx, dto);
+      }
     }
   }
 

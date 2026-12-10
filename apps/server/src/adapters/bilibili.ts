@@ -272,6 +272,9 @@ interface BiliFavMedia {
   page?: number;
   duration?: number;
   attr?: number; // 9 means invalid/deleted video
+  cnt_info?: {
+    play?: number;
+  };
   upper?: {
     mid?: number;
     name?: string;
@@ -286,6 +289,11 @@ interface BiliToViewItem {
   videos?: number;
   duration?: number;
   state?: number;
+  tid?: number;
+  tname?: string;
+  stat?: {
+    view?: number;
+  };
   owner?: {
     mid?: number;
     name?: string;
@@ -1013,6 +1021,8 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
           channelId: item.owner?.mid ? String(item.owner.mid) : undefined,
           isOfficialChannel: isOfficialMusicChannel(channelName),
           videoPartsCount: item.videos,
+          videoZone: item.tname?.trim() || undefined,
+          videoViewCount: typeof item.stat?.view === 'number' ? item.stat.view : undefined,
           availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
           unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
           unavailableDetail: isDead ? 'Bilibili 视频已失效或已删除' : undefined,
@@ -1051,6 +1061,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
           channelId: m.upper?.mid ? String(m.upper.mid) : undefined,
           isOfficialChannel: isOfficialMusicChannel(channelName),
           videoPartsCount: m.page,
+          videoViewCount: typeof m.cnt_info?.play === 'number' ? m.cnt_info.play : undefined,
           availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
           unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
           unavailableDetail: isDead ? 'Bilibili 收藏夹中该视频已失效 (attr=9)' : undefined,
