@@ -591,31 +591,41 @@ export function findMissingDuetArtists(
 ): string[] {
   if (sourceTrack.artists.length < 2) return [];
 
-  // Deduplicate source artists that refer to the same person via aliases (e.g. ["周杰伦", "Jay Chou"])
-  const distinctSource: string[] = [];
-  for (const raw of sourceTrack.artists) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const isDup = distinctSource.some(
-      (existing) => artistSimilarity([existing], [trimmed], dynamicAliases, customAliasLookup) >= 0.85,
-    );
-    if (!isDup) distinctSource.push(trimmed);
-  }
+  const dedupeArtists = (rawList: string[], extra: string[] = []): string[] => {
+    const out: string[] = [];
+    for (const raw of rawList) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const isDup = out.some(
+        (existing) => artistSimilarity([existing], [trimmed], extra, customAliasLookup) >= 0.85,
+      );
+      if (!isDup) out.push(trimmed);
+    }
+    return out;
+  };
+
+  // Deduplicate source & target artists that refer to the same person via aliases (e.g. ["周杰伦", "Jay Chou"])
+  const distinctSource = dedupeArtists(sourceTrack.artists, dynamicAliases);
   if (distinctSource.length < 2) return [];
-  if (targetTrack.artists.length >= distinctSource.length) {
-    // Still verify every distinct source artist is represented
-    const missing = distinctSource.filter((sa) => {
-      if (artistSimilarity([sa], targetTrack.artists, dynamicAliases, customAliasLookup) >= 0.7) {
-        return false;
-      }
-      const normTitle = normalizeComparable(targetTrack.title);
-      const inTitle = getArtistAliases(sa, dynamicAliases).some((al) => {
-        const na = normalizeComparable(al);
-        return na.length >= 2 && normTitle.includes(na);
-      });
-      return !inTitle;
-    });
-    return missing;
+
+  const distinctTarget = dedupeArtists(targetTrack.artists);
+
+  // If target preserves at least as many distinct artists as source (e.g. "黄铃凯 / 吴青峰" -> "铃凯 / 吴青峰"
+  // where a partner uses a stage name or alternate script), it is NOT a duet-to-solo downgrade.
+  if (distinctTarget.length >= distinctSource.length) {
+    return [];
+  }
+
+  // Large ensemble / all-star chorus tracks (4+ artists, e.g. variety show theme songs) are often truncated
+  // to the first 5-10 credited artists on Spotify/Apple Music. If >= 3 distinct source artists are still
+  // credited on the target, treat it as platform credit truncation rather than a missing duet partner.
+  if (distinctSource.length >= 4 && distinctTarget.length >= 3) {
+    const matchedCount = distinctTarget.filter(
+      (ta) => artistSimilarity([ta], distinctSource, dynamicAliases, customAliasLookup) >= 0.7,
+    ).length;
+    if (matchedCount >= 3) {
+      return [];
+    }
   }
 
   const normTitle = normalizeComparable(targetTrack.title);

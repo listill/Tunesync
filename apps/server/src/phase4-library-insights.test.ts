@@ -2650,5 +2650,48 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
     expect(duetDowngradeGroups[0]!.category).toBe('MAPPING_MISMATCH');
     expect(duetDowngradeGroups[0]!.summary).toContain('合唱阵容缺失');
     expect(duetDowngradeGroups[0]!.summary).toContain('蔡依林');
+
+    // False-positive checks for duet mismatch:
+    // - Large all-star chorus truncated by Spotify (e.g. 15+ source artists -> 10 matching target artists) is NOT a mismatch
+    // - Same-count duet where a partner uses a stage name ("黄铃凯 / 吴青峰" -> "铃凯 / 吴青峰") is NOT a mismatch
+    const nonMismatchDuetGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'sp:ensemble-1',
+        platform: 'spotify',
+        trackId: 'ensemble-1',
+        title: '时间的答案 - 《披荆斩棘第四季》主题曲',
+        artists: ['李克勤', '林依轮', '梁龙', '王铮亮', '严屹宽', 'EXILE-AKIRA', 'MIYAVI', '袁成杰', '徐海乔', '沈震轩'],
+        durationMs: 257_000,
+        versionType: 'LIVE',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-ensemble-1',
+          title: '时间的答案',
+          artists: ['李克勤', '林依轮', '梁龙', '王铮亮', '严屹宽', 'EXILE-AKIRA', '雅MIYAVI', '袁成杰', '徐海乔', '沈震轩', '李泽锋', '向佐', '胡夏', '早安', '石凯'],
+          durationMs: 257_000,
+          versionType: 'LIVE',
+        },
+      },
+      {
+        key: 'sp:duet-stage-1',
+        platform: 'spotify',
+        trackId: 'duet-stage-1',
+        title: '一个人 - Live',
+        artists: ['铃凯', '吴青峰'],
+        durationMs: 218_000,
+        versionType: 'LIVE',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-duet-stage-1',
+          title: '一个人 (Live)',
+          artists: ['黄铃凯', '吴青峰'],
+          durationMs: 218_000,
+          versionType: 'LIVE',
+        },
+      },
+    ]);
+    expect(nonMismatchDuetGroups).toHaveLength(0);
   });
 });
