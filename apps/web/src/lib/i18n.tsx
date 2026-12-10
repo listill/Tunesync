@@ -314,6 +314,10 @@ export function localizeMatchReason(
       /防偏差拦截[：:]\s*歌手不一致[（(]源曲[：:]\s*(.+?)[，,]\s*候选[：:]\s*(.+?)[）)][，,]\s*已转入待审核/g,
       'Mismatch guard blocked auto-sync: artist mismatch (source: $1, candidate: $2); moved to review',
     )
+    .replace(
+      /防偏差拦截[：:]\s*歌名明显不符[（(]源曲[：:]\s*(.+?)[，,]\s*候选[：:]\s*(.+?)[）)][，,]\s*已转入待审核/g,
+      'Mismatch guard blocked auto-sync: mutually exclusive titles (source: $1, candidate: $2); moved to review',
+    )
     .replace(/合唱缺主唱\(([^)]+)\)/g, 'Duet missing lead artist ($1)')
     .replace(
       /防偏差拦截[：:]\s*时长与源曲偏差过大[（(]相差\s*(\d+)\s*秒[）)][，,]\s*已转入待审核/g,

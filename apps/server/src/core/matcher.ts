@@ -1079,12 +1079,30 @@ export function scoreCandidates(params: {
 
     // If same artist + matching duration but title is in a different script (e.g. 中文歌名 vs English translation like 晴天 vs Sunny Day),
     // keep it competitive so it enters Top-5 and gets accurately judged by the local/cloud LLM!
+    // Never fire when BOTH raw titles already carry meaningful Latin words (e.g. "Superstar" vs "9420(英文版Love u so much)",
+    // "断了/Broken" vs "All Tied Up In You", "不可阻挡 (Burn It All Down)" vs "FIRESTARTER") and still have <25% similarity.
+    const extractMeaningfulLatin = (raw: string): string =>
+      raw
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(
+          /\b(?:live|feat|ft|remix|dj|ost|ver|version|explicit|clean|edit|mix|acoustic|unplugged|remaster|remastered|single|album|instrumental|karaoke|studio|from|the)\b/gi,
+          ' ',
+        )
+        .match(/[a-z]{3,}/g)
+        ?.join(' ') ?? '';
+    const srcLatin = extractMeaningfulLatin(sourceTrack.title);
+    const candLatin = extractMeaningfulLatin(cand.title);
+    const bothHaveDisjointLatinTitles =
+      Boolean(srcLatin && candLatin) && stringSimilarity(srcLatin, candLatin) < 0.25;
+
     const crossScriptTitleSuspected =
       llmEnabled &&
       sArtist >= 0.8 &&
       sDur >= 0.85 &&
       sTitle < 0.4 &&
-      !sameScriptTitles;
+      !sameScriptTitles &&
+      !bothHaveDisjointLatinTitles;
 
     const artistPenalty = !isrcMatched
       ? knockoffCheck.isKnockoff
@@ -1113,9 +1131,13 @@ export function scoreCandidates(params: {
       artistPenalty -
       titlePenalty -
       duetPenalty;
+    // IMPORTANT: Cap crossScriptTitleSuspected at 0.68 (< highConfidenceThreshold 0.72 and < LLM skip threshold 0.85)
+    // so suspected cross-script translations ALWAYS go through LLM verification and NEVER silently auto-sync on duration coincidence!
     const rawTotal = titleMutuallyExclusive
       ? Math.min(baseScore + (videoEval?.delta ?? 0), 0.32)
-      : baseScore + (videoEval?.delta ?? 0);
+      : crossScriptTitleSuspected
+        ? Math.min(baseScore + (videoEval?.delta ?? 0), 0.68)
+        : baseScore + (videoEval?.delta ?? 0);
     const totalScore = Math.max(0, Math.min(1, rawTotal));
 
     const reasonParts: string[] = [];
@@ -1297,15 +1319,21 @@ export function evaluatePreSyncSanityGuard(params: {
     return `防偏差拦截：${knockoff.reason ?? '疑似同音/增减字山寨翻唱歌手'}，已转入待审核`;
   }
 
-  // 1) Artist mismatch guardrail (blocks wrong-artist covers & LLM hallucinations while allowing cross-script stage names)
+  // 1) Artist mismatch guardrail (blocks wrong-artist covers & LLM hallucinations while allowing cross-script stage names;
+  // threshold 0.55 prevents shared-surname alias collisions like "Yan Wen Chen" vs "Eason Chan" [0.375] from bypassing the gate)
   if (
     sourceTrack.artists.length > 0 &&
     cleanedTarget.artists.length > 0 &&
-    artSim < 0.35 &&
+    artSim < 0.55 &&
     !videoArtistInTitle &&
     !crossScriptSameRecording
   ) {
     return `防偏差拦截：歌手不一致（源曲：${sourceTrack.artists.join(' / ')}，候选：${targetTrack.artists.join(' / ')}），已转入待审核`;
+  }
+
+  // 1.2) Mutually exclusive song title guardrail (second line of defense against LLM hallucinations like 黑街 -> 黑洞)
+  if (!targetIsVideo && areTitlesMutuallyExclusive(sourceTrack, cleanedTarget)) {
+    return `防偏差拦截：歌名明显不符（源曲：${sourceTrack.title}，候选：${targetTrack.title}），已转入待审核`;
   }
 
   // 1.5) Multi-artist duet/collaboration downgrade guard (e.g. 蔡依林 / 五月天 "玫瑰少年 (Live)" -> solo 五月天 Studio):

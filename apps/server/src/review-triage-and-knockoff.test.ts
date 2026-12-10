@@ -1572,5 +1572,89 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
       llmEnabled: false,
     });
     expect(scoredIsrcInst).toHaveLength(0);
+
+    // 6. crossScriptTitleSuspected must NEVER silently auto-sync disjoint songs (e.g. Superstar vs 9420(英文版Love u so much))
+    // and must cap genuine cross-script guesses <= 0.68 so they always reach LLM verification.
+    const superstarScored = scoreCandidates({
+      sourceTrack: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'ss-1',
+        title: 'Superstar',
+        artists: ['七元'],
+        durationMs: 213_000,
+      }),
+      rawCandidates: [
+        makeTrack({
+          platform: 'netease',
+          trackId: 'ne-9420',
+          title: '9420(英文版Love u so much)',
+          artists: ['七元'],
+          durationMs: 215_000,
+        }),
+      ],
+      desiredVersion: 'STUDIO',
+      needsCrossVersion: false,
+      usedIsrcExactHit: false,
+      dynamicAliases: [],
+      llmEnabled: true,
+    });
+    expect(superstarScored[0]!.score).toBeLessThan(0.7);
+    expect(superstarScored[0]!.reason).not.toContain('疑似中英译名');
+
+    const yamaScored = scoreCandidates({
+      sourceTrack: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'yama-1',
+        title: '春を告げる (宣告春天)',
+        artists: ['yama'],
+        durationMs: 196_000,
+      }),
+      rawCandidates: [
+        makeTrack({
+          platform: 'spotify',
+          trackId: 'sp-yama-1',
+          title: 'Haru wo Tsugeru',
+          artists: ['yama'],
+          durationMs: 196_000,
+        }),
+      ],
+      desiredVersion: 'STUDIO',
+      needsCrossVersion: false,
+      usedIsrcExactHit: false,
+      dynamicAliases: [],
+      llmEnabled: true,
+    });
+    expect(yamaScored[0]!.score).toBeLessThanOrEqual(0.68);
+    expect(yamaScored[0]!.reason).toContain('疑似中英译名');
+
+    // 7. Shared-surname alias collision ("Yan Wen Chen" vs "Eason Chan") & 1-char CJK title hallucination ("黑街" vs "黑洞")
+    // must be blocked by evaluatePreSyncSanityGuard even if LLM outputs 0.95 confidence.
+    const heijieGuard = evaluatePreSyncSanityGuard({
+      sourceTrack: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'hj-1',
+        title: '黑街',
+        artists: ['陈雅雯'],
+        durationMs: 244_000,
+      }),
+      sourceVersion: 'STUDIO',
+      candidate: {
+        track: makeTrack({
+          platform: 'spotify',
+          trackId: 'hd-1',
+          title: '黑洞',
+          artists: ['陳奕迅'],
+          durationMs: 221_933,
+        }),
+        score: 0.95,
+        versionType: 'STUDIO',
+        classifierSource: 'LLM',
+        reason: 'AI 精选',
+      },
+      isrcMatched: false,
+      dynamicAliases: ['Yan Wen Chen'],
+      targetIsVideo: false,
+    });
+    expect(heijieGuard).toBeTruthy();
   });
 });
