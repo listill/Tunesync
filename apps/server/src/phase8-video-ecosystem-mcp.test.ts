@@ -14,6 +14,7 @@ import {
   parseCreatorFeedPlaylistId,
 } from './core/video-creator-feed.js';
 import {
+  extractBilibiliSpaceCollectionRef,
   inferParentArtistAndAlbum,
   isLikelyNonMusicChapter,
   parseChaptersFromDescription,
@@ -103,6 +104,77 @@ describe('Phase 8: Video Music Ecosystem Deepening & 46-Tool MCP Parity', () => 
                   },
                 ],
               },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (url.pathname === '/x/polymer/web-space/seasons_series_list') {
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              items_lists: {
+                seasons_list: [
+                  {
+                    meta: {
+                      season_id: 9001,
+                      mid: 3690981392124599,
+                      name: '华语金曲无损合集',
+                      cover: '//i0.hdslb.com/bfs/archive/col1.jpg',
+                      total: 2,
+                    },
+                    archives: [
+                      { aid: 3001, bvid: 'BV1colTrack01', title: '林俊杰 - 江南', duration: 267 },
+                      { aid: 3002, bvid: 'BV1colTrack02', title: '陈奕迅 - 富士山下', duration: 259 },
+                    ],
+                  },
+                ],
+                series_list: [
+                  {
+                    meta: {
+                      series_id: 9002,
+                      mid: 3690981392124599,
+                      name: '现场 Live 精选',
+                      total: 1,
+                    },
+                    archives: [
+                      { aid: 3003, bvid: 'BV1colTrack03', title: '五月天 - 倔强 (Live)', duration: 290 },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+        );
+        return;
+      }
+
+      if (url.pathname === '/x/polymer/web-space/seasons_archives_list') {
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              meta: { name: '华语金曲无损合集', cover: '//i0.hdslb.com/bfs/archive/col1.jpg', total: 2 },
+              archives: [
+                { aid: 3001, bvid: 'BV1colTrack01', title: '林俊杰 - 江南', duration: 267, pic: '//i0.hdslb.com/bfs/archive/jj.jpg' },
+                { aid: 3002, bvid: 'BV1colTrack02', title: '陈奕迅 - 富士山下', duration: 259, pic: '//i0.hdslb.com/bfs/archive/eason.jpg' },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+
+      if (url.pathname === '/x/series/archives') {
+        res.end(
+          JSON.stringify({
+            code: 0,
+            data: {
+              archives: [
+                { aid: 3003, bvid: 'BV1colTrack03', title: '五月天 - 倔强 (Live)', duration: 290, pic: '//i0.hdslb.com/bfs/archive/mayday.jpg' },
+              ],
             },
           }),
         );
@@ -323,6 +395,45 @@ describe('Phase 8: Video Music Ecosystem Deepening & 46-Tool MCP Parity', () => 
       likelyNonMusic: false,
     });
     expect(ytRes.entries[3]?.likelyNonMusic).toBe(true);
+  });
+
+  it('parses Bilibili UP space collections and series (/lists) and allows switching collections', async () => {
+    expect(
+      extractBilibiliSpaceCollectionRef('https://space.bilibili.com/3690981392124599/lists'),
+    ).toEqual({ mid: '3690981392124599' });
+    expect(
+      extractBilibiliSpaceCollectionRef(
+        'https://space.bilibili.com/3690981392124599/lists/9001?type=season',
+      ),
+    ).toEqual({ mid: '3690981392124599', collectionId: '9001', collectionType: 'season' });
+    expect(
+      extractBilibiliSpaceCollectionRef(
+        'https://space.bilibili.com/3690981392124599/channel/seriesdetail?sid=9002',
+      ),
+    ).toEqual({ mid: '3690981392124599', collectionId: '9002', collectionType: 'series' });
+
+    const overviewRes = await parseVideoChapters(
+      'https://space.bilibili.com/3690981392124599/lists',
+    );
+    expect(overviewRes.mode).toBe('collection');
+    expect(overviewRes.collections).toHaveLength(2);
+    expect(overviewRes.activeCollectionId).toBe('9001');
+    expect(overviewRes.entries).toHaveLength(2);
+    expect(overviewRes.entries[0]).toMatchObject({
+      videoId: 'BV1colTrack01',
+      title: '江南',
+      artists: ['林俊杰'],
+      durationMs: 267_000,
+    });
+
+    const switchedRes = await parseVideoChapters(
+      'https://space.bilibili.com/3690981392124599/lists',
+      { mode: 'collection', collectionId: '9002', collectionType: 'series' },
+    );
+    expect(switchedRes.activeCollectionId).toBe('9002');
+    expect(switchedRes.activeCollectionType).toBe('series');
+    expect(switchedRes.entries).toHaveLength(1);
+    expect(switchedRes.entries[0]?.videoId).toBe('BV1colTrack03');
   });
 
   it('supports Creator Feed REST APIs + all 46 MCP tools with read-only enforcement', async () => {

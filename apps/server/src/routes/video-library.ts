@@ -919,7 +919,7 @@ export function registerVideoLibraryRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || '视频链接参数无效' });
     }
-    const { url, accountId, mode } = parsed.data;
+    const { url, accountId, mode, collectionId, collectionType } = parsed.data;
     try {
       let bilibiliAccount: AccountContext<BilibiliCredentials> | undefined;
       if (accountId) {
@@ -948,7 +948,7 @@ export function registerVideoLibraryRoutes(
           }
         }
       }
-      return await parseVideoChapters(url, { mode, bilibiliAccount });
+      return await parseVideoChapters(url, { mode, collectionId, collectionType, bilibiliAccount });
     } catch (err) {
       return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
     }

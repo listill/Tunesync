@@ -41,6 +41,7 @@ import {
 
 interface EditableChapterEntry {
   index: number;
+  videoId?: string;
   selected: boolean;
   title: string;
   artist: string;
@@ -131,18 +132,29 @@ export function VideoChaptersExtractorPanel({
   }, [targetAccountId]);
 
   const runParse = useCallback(
-    async (rawUrl: string, mode: 'auto' | 'multi_part' | 'chapters' = 'auto') => {
+    async (
+      rawUrl: string,
+      mode: 'auto' | 'multi_part' | 'chapters' | 'collection' = 'auto',
+      collectionId?: string,
+      collectionType?: 'season' | 'series',
+    ) => {
       const trimmed = rawUrl.trim();
       if (!trimmed) return;
       setParsing(true);
       setMatchResult(null);
       setEmbedTarget(null);
       try {
-        const res = await api.parseVideoChapters({ url: trimmed, mode });
+        const res = await api.parseVideoChapters({
+          url: trimmed,
+          mode,
+          collectionId,
+          collectionType,
+        });
         setResult(res);
         setEntries(
           res.entries.map((e) => ({
             index: e.index,
+            videoId: e.videoId,
             selected: !e.likelyNonMusic,
             title: e.title,
             artist: e.artists.join(' / '),
@@ -371,7 +383,7 @@ export function VideoChaptersExtractorPanel({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  {result.availableModes.length > 1 && (
+                  {result.availableModes.length > 1 && result.mode !== 'collection' && (
                     <SegmentedControl<'multi_part' | 'chapters'>
                       value={result.mode}
                       onChange={(nextMode) => void runParse(result.videoUrl, nextMode)}
@@ -399,6 +411,51 @@ export function VideoChaptersExtractorPanel({
                   </Button>
                 </div>
               </div>
+
+              {/* Bilibili UP Space Collections Switcher (/lists) */}
+              {result.collections && result.collections.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                    {t('videoLibrary.chaptersCollectionsLabel', {
+                      count: result.collections.length,
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {result.collections.map((col) => {
+                      const active =
+                        result.activeCollectionId === col.id &&
+                        (!result.activeCollectionType || result.activeCollectionType === col.type);
+                      return (
+                        <button
+                          key={`${col.type}:${col.id}`}
+                          type="button"
+                          disabled={parsing}
+                          onClick={() => {
+                            if (active) return;
+                            void runParse(
+                              urlInput.trim() || result.videoUrl,
+                              'collection',
+                              col.id,
+                              col.type,
+                            );
+                          }}
+                          className={cn(
+                            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border cursor-pointer disabled:opacity-50',
+                            active
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-400 dark:border-blue-600 text-blue-700 dark:text-blue-300 font-medium'
+                              : 'bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700',
+                          )}
+                        >
+                          <span className="truncate max-w-[240px]">{col.name}</span>
+                          <span className="font-mono text-[10.5px] opacity-70 tabular-nums">
+                            {col.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {result.warnings.length > 0 && (
                 <div className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-lg px-3 py-2">
@@ -479,7 +536,9 @@ export function VideoChaptersExtractorPanel({
                         <span className="w-12 text-[11px] font-mono tabular-nums text-slate-400 dark:text-zinc-500">
                           {entry.partNumber
                             ? `P${entry.partNumber}`
-                            : formatTimestampShort(entry.startMs)}
+                            : entry.startMs !== undefined
+                              ? formatTimestampShort(entry.startMs)
+                              : `#${idx + 1}`}
                         </span>
                       </div>
 
@@ -529,7 +588,7 @@ export function VideoChaptersExtractorPanel({
                           onClick={() =>
                             setEmbedTarget({
                               platform: result.platform,
-                              videoId: result.videoId,
+                              videoId: entry.videoId || result.videoId,
                               title: entry.title || result.videoTitle,
                               creatorName: result.channelName,
                               externalUrl: entry.externalUrl,
@@ -540,7 +599,9 @@ export function VideoChaptersExtractorPanel({
                                   : undefined,
                               badgeText: entry.partNumber
                                 ? `P${entry.partNumber}`
-                                : formatTimestampShort(entry.startMs),
+                                : entry.startMs !== undefined
+                                  ? formatTimestampShort(entry.startMs)
+                                  : `#${idx + 1}`,
                             })
                           }
                         >

@@ -989,6 +989,7 @@ export interface VideoCreatorSubscriptionDto {
 
 export interface VideoChapterTrackDto {
   index: number;
+  videoId?: string;
   rawTitle: string;
   title: string;
   artists: string[];
@@ -1000,6 +1001,14 @@ export interface VideoChapterTrackDto {
   externalUrl?: string;
 }
 
+export interface VideoCollectionSummaryDto {
+  id: string;
+  type: 'season' | 'series';
+  name: string;
+  count: number;
+  coverUrl?: string;
+}
+
 export interface VideoChaptersParseResultDto {
   platform: 'bilibili' | 'youtube';
   videoId: string;
@@ -1009,8 +1018,11 @@ export interface VideoChaptersParseResultDto {
   channelId?: string;
   coverUrl?: string;
   totalDurationMs?: number;
-  mode: 'multi_part' | 'chapters';
-  availableModes: Array<'multi_part' | 'chapters'>;
+  mode: 'multi_part' | 'chapters' | 'collection';
+  availableModes: Array<'multi_part' | 'chapters' | 'collection'>;
+  collections?: VideoCollectionSummaryDto[];
+  activeCollectionId?: string;
+  activeCollectionType?: 'season' | 'series';
   inferredArtist?: string;
   inferredAlbum?: string;
   entries: VideoChapterTrackDto[];

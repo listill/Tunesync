@@ -1397,13 +1397,15 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
   server.registerTool(
     'parse_video_chapters',
     {
-      title: 'Extract Multi-Part Album or Concert Chapters Tracklist',
+      title: 'Extract Multi-Part Album, Bilibili Collection, or Concert Chapters Tracklist',
       description:
-        'Parse a Bilibili multi-P album video or YouTube concert/album chapter timestamps into a clean tracklist ready for matching and playlist import.',
+        'Parse a Bilibili multi-P album video, Bilibili UP space collection/series (/lists), or YouTube concert/album chapter timestamps into a clean tracklist ready for matching and playlist import.',
       inputSchema: {
         url: z.string().min(1).max(500),
         accountId: z.string().min(1).optional(),
-        mode: z.enum(['auto', 'multi_part', 'chapters']).optional().default('auto'),
+        mode: z.enum(['auto', 'multi_part', 'chapters', 'collection']).optional().default('auto'),
+        collectionId: z.string().min(1).max(64).optional(),
+        collectionType: z.enum(['season', 'series']).optional(),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },

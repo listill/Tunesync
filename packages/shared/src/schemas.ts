@@ -1246,6 +1246,8 @@ export type VideoCreatorSubscriptionCreateInput = z.infer<
 export const VideoChaptersParseSchema = z.object({
   url: z.string().trim().min(1).max(500),
   accountId: z.string().trim().min(1).optional(),
-  mode: z.enum(['auto', 'multi_part', 'chapters']).optional().default('auto'),
+  mode: z.enum(['auto', 'multi_part', 'chapters', 'collection']).optional().default('auto'),
+  collectionId: z.string().trim().min(1).max(64).optional(),
+  collectionType: z.enum(['season', 'series']).optional(),
 });
 export type VideoChaptersParseInput = z.infer<typeof VideoChaptersParseSchema>;

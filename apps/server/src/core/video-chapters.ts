@@ -1,4 +1,8 @@
-import type { VideoChaptersParseResultDto, VideoChapterTrackDto } from '@tunesync/shared';
+import type {
+  VideoChaptersParseResultDto,
+  VideoChapterTrackDto,
+  VideoCollectionSummaryDto,
+} from '@tunesync/shared';
 import { fetchWithRetry, type AccountContext, type BilibiliCredentials } from '../adapters/base.js';
 import { cleanVideoTrackForMusicSync } from './video-matcher.js';
 
@@ -13,6 +17,61 @@ function getBilibiliApiBase(): string {
 
 function getYouTubeApiBase(): string {
   return (process.env.YOUTUBE_API_BASE || 'https://www.youtube.com/youtubei/v1').replace(/\/+$/, '');
+}
+
+export interface BilibiliSpaceCollectionRef {
+  mid: string;
+  collectionId?: string;
+  collectionType?: 'season' | 'series';
+}
+
+export function extractBilibiliSpaceCollectionRef(raw: string): BilibiliSpaceCollectionRef | null {
+  const s = raw.trim();
+  if (!/space\.bilibili\.com/i.test(s)) return null;
+
+  // https://space.bilibili.com/{mid}/lists/{id}?type=season|series
+  const listDetail = /space\.bilibili\.com\/(\d{1,16})\/lists\/(\d{1,16})(?:\?([^\s#]*))?/i.exec(s);
+  if (listDetail?.[1] && listDetail[2]) {
+    const qs = new URLSearchParams(listDetail[3] ?? '');
+    const rawType = (qs.get('type') ?? '').toLowerCase();
+    return {
+      mid: listDetail[1],
+      collectionId: listDetail[2],
+      collectionType: rawType === 'series' ? 'series' : 'season',
+    };
+  }
+
+  // https://space.bilibili.com/{mid}/channel/collectiondetail?sid={id}
+  const collDetail = /space\.bilibili\.com\/(\d{1,16})\/channel\/collectiondetail\?([^\s#]*)/i.exec(s);
+  if (collDetail?.[1]) {
+    const qs = new URLSearchParams(collDetail[2] ?? '');
+    const sid = qs.get('sid')?.trim();
+    return {
+      mid: collDetail[1],
+      collectionId: sid || undefined,
+      collectionType: 'season',
+    };
+  }
+
+  // https://space.bilibili.com/{mid}/channel/seriesdetail?sid={id}
+  const seriesDetail = /space\.bilibili\.com\/(\d{1,16})\/channel\/seriesdetail\?([^\s#]*)/i.exec(s);
+  if (seriesDetail?.[1]) {
+    const qs = new URLSearchParams(seriesDetail[2] ?? '');
+    const sid = qs.get('sid')?.trim();
+    return {
+      mid: seriesDetail[1],
+      collectionId: sid || undefined,
+      collectionType: 'series',
+    };
+  }
+
+  // https://space.bilibili.com/{mid}/lists  or  /channel/series
+  const listsOverview = /space\.bilibili\.com\/(\d{1,16})\/(?:lists|channel\/series)(?:[/?#]|$)/i.exec(s);
+  if (listsOverview?.[1]) {
+    return { mid: listsOverview[1] };
+  }
+
+  return null;
 }
 
 export function extractBilibiliVideoRef(raw: string): { bvid?: string; aid?: number } | null {
@@ -271,6 +330,7 @@ function normalizeChapterTrack(
 
   return {
     index,
+    videoId,
     rawTitle: rawTitle.trim(),
     title: cleaned.title || stripped,
     artists,
@@ -280,6 +340,232 @@ function normalizeChapterTrack(
     durationMs: context.durationMs,
     likelyNonMusic,
     externalUrl,
+  };
+}
+
+interface BiliCollectionArchive {
+  aid?: number;
+  bvid?: string;
+  title?: string;
+  duration?: number;
+  pic?: string;
+}
+
+interface BiliSeasonItem {
+  meta?: {
+    season_id?: number;
+    mid?: number;
+    name?: string;
+    cover?: string;
+    total?: number;
+  };
+  archives?: BiliCollectionArchive[];
+}
+
+interface BiliSeriesItem {
+  meta?: {
+    series_id?: number;
+    mid?: number;
+    name?: string;
+    total?: number;
+  };
+  archives?: BiliCollectionArchive[];
+}
+
+async function parseBilibiliSpaceCollection(
+  ref: BilibiliSpaceCollectionRef,
+  options: {
+    collectionId?: string;
+    collectionType?: 'season' | 'series';
+    bilibiliAccount?: AccountContext<BilibiliCredentials>;
+  } = {},
+): Promise<VideoChaptersParseResultDto> {
+  const headers: Record<string, string> = {
+    'User-Agent': BILIBILI_UA,
+    Referer: `https://space.bilibili.com/${ref.mid}/lists`,
+    Accept: 'application/json',
+  };
+  if (options.bilibiliAccount?.credentials.cookie?.trim()) {
+    headers.Cookie = options.bilibiliAccount.credentials.cookie.trim();
+  }
+
+  // 1) Fetch UP card (non-fatal) + list of all seasons & series
+  const [cardRes, listsRes] = await Promise.all([
+    fetchWithRetry(
+      `${getBilibiliApiBase()}/x/web-interface/card?mid=${encodeURIComponent(ref.mid)}`,
+      { headers },
+      { timeoutMs: 8_000, retries: 1 },
+    ).catch(() => null),
+    fetchWithRetry(
+      `${getBilibiliApiBase()}/x/polymer/web-space/seasons_series_list?mid=${encodeURIComponent(ref.mid)}&page_num=1&page_size=20`,
+      { headers },
+      { timeoutMs: 12_000, retries: 1 },
+    ),
+  ]);
+
+  let channelName: string | undefined;
+  if (cardRes && cardRes.ok) {
+    try {
+      const cardJson = (await cardRes.json()) as {
+        code?: number;
+        data?: { card?: { name?: string } };
+      };
+      channelName = cardJson.data?.card?.name?.trim() || undefined;
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const collections: VideoCollectionSummaryDto[] = [];
+  const previewArchivesMap = new Map<string, BiliCollectionArchive[]>();
+
+  if (listsRes.ok) {
+    const listEnvelope = (await listsRes.json()) as {
+      code?: number;
+      data?: {
+        items_lists?: {
+          seasons_list?: BiliSeasonItem[];
+          series_list?: BiliSeriesItem[];
+        };
+      };
+    };
+    const itemsLists = listEnvelope.data?.items_lists;
+    for (const s of itemsLists?.seasons_list ?? []) {
+      const id = s.meta?.season_id ? String(s.meta.season_id) : '';
+      if (!id) continue;
+      collections.push({
+        id,
+        type: 'season',
+        name: s.meta?.name?.trim() || `Season ${id}`,
+        count: typeof s.meta?.total === 'number' ? s.meta.total : (s.archives?.length ?? 0),
+        coverUrl: normalizeBiliPic(s.meta?.cover || s.archives?.[0]?.pic),
+      });
+      if (Array.isArray(s.archives)) {
+        previewArchivesMap.set(`season:${id}`, s.archives);
+      }
+    }
+    for (const sr of itemsLists?.series_list ?? []) {
+      const id = sr.meta?.series_id ? String(sr.meta.series_id) : '';
+      if (!id) continue;
+      collections.push({
+        id,
+        type: 'series',
+        name: sr.meta?.name?.trim() || `Series ${id}`,
+        count: typeof sr.meta?.total === 'number' ? sr.meta.total : (sr.archives?.length ?? 0),
+        coverUrl: normalizeBiliPic(sr.archives?.[0]?.pic),
+      });
+      if (Array.isArray(sr.archives)) {
+        previewArchivesMap.set(`series:${id}`, sr.archives);
+      }
+    }
+  }
+
+  const targetCollectionId = options.collectionId || ref.collectionId || collections[0]?.id;
+  const matchedSummary = collections.find(
+    (c) =>
+      c.id === targetCollectionId &&
+      (!options.collectionType || c.type === options.collectionType),
+  );
+  const targetType: 'season' | 'series' =
+    options.collectionType || ref.collectionType || matchedSummary?.type || 'season';
+
+  if (!targetCollectionId) {
+    throw new Error('该 Bilibili UP 主空间下暂无公开的视频合集或系列列表');
+  }
+
+  // 2) Paginate full archive list for the selected collection (up to 300 videos)
+  const archives: BiliCollectionArchive[] = [];
+  const seenBvids = new Set<string>();
+  let collectionTitle = matchedSummary?.name || `Collection ${targetCollectionId}`;
+  let collectionCover = matchedSummary?.coverUrl;
+
+  for (let page = 1; page <= 10; page++) {
+    const endpoint =
+      targetType === 'series'
+        ? `${getBilibiliApiBase()}/x/series/archives?mid=${encodeURIComponent(ref.mid)}&series_id=${encodeURIComponent(targetCollectionId)}&only_normal=true&sort=asc&pn=${page}&ps=30`
+        : `${getBilibiliApiBase()}/x/polymer/web-space/seasons_archives_list?mid=${encodeURIComponent(ref.mid)}&season_id=${encodeURIComponent(targetCollectionId)}&sort_reverse=false&page_num=${page}&page_size=30`;
+
+    const res = await fetchWithRetry(endpoint, { headers }, { timeoutMs: 12_000, retries: 1 }).catch(
+      () => null,
+    );
+    if (!res || !res.ok) break;
+    const json = (await res.json()) as {
+      code?: number;
+      data?: {
+        meta?: { name?: string; cover?: string; total?: number };
+        page?: { total?: number; size?: number; num?: number; page_size?: number };
+        archives?: BiliCollectionArchive[];
+      };
+    };
+    if (json.code !== 0 || !json.data) break;
+    if (page === 1 && json.data.meta?.name?.trim()) {
+      collectionTitle = json.data.meta.name.trim();
+    }
+    if (page === 1 && json.data.meta?.cover) {
+      collectionCover = normalizeBiliPic(json.data.meta.cover);
+    }
+
+    const batch = Array.isArray(json.data.archives) ? json.data.archives : [];
+    if (batch.length === 0) break;
+    for (const item of batch) {
+      const key = item.bvid?.trim() || (item.aid ? `av${item.aid}` : '');
+      if (!key || seenBvids.has(key)) continue;
+      seenBvids.add(key);
+      archives.push(item);
+    }
+    if (batch.length < 30) break;
+  }
+
+  // Fallback to inline preview archives returned by seasons_series_list if detail fetch failed
+  if (archives.length === 0) {
+    const fallback = previewArchivesMap.get(`${targetType}:${targetCollectionId}`) ?? [];
+    for (const item of fallback) {
+      archives.push(item);
+    }
+  }
+
+  if (archives.length === 0) {
+    throw new Error(`未能从合集「${collectionTitle}」中获取到视频列表`);
+  }
+
+  const { inferredArtist, inferredAlbum } = inferParentArtistAndAlbum(collectionTitle, channelName);
+  let totalDurationMs = 0;
+  const entries: VideoChapterTrackDto[] = archives.map((item, idx) => {
+    const vid = item.bvid?.trim() || `av${item.aid ?? idx + 1}`;
+    const durMs =
+      typeof item.duration === 'number' && item.duration > 0
+        ? Math.round(item.duration * 1000)
+        : undefined;
+    if (durMs) totalDurationMs += durMs;
+    return normalizeChapterTrack(item.title?.trim() || vid, idx, 'bilibili', vid, {
+      inferredArtist,
+      inferredAlbum: inferredAlbum || collectionTitle,
+      channelName,
+      durationMs: durMs,
+    });
+  });
+
+  const firstVideoId = entries[0]?.videoId || `collection-${targetCollectionId}`;
+  const collectionUrl = `https://space.bilibili.com/${ref.mid}/lists/${targetCollectionId}?type=${targetType}`;
+
+  return {
+    platform: 'bilibili',
+    videoId: firstVideoId,
+    videoUrl: collectionUrl,
+    videoTitle: collectionTitle,
+    channelName,
+    channelId: ref.mid,
+    coverUrl: collectionCover || normalizeBiliPic(archives[0]?.pic),
+    totalDurationMs: totalDurationMs > 0 ? totalDurationMs : undefined,
+    mode: 'collection',
+    availableModes: ['collection'],
+    collections: collections.length > 0 ? collections : undefined,
+    activeCollectionId: targetCollectionId,
+    activeCollectionType: targetType,
+    inferredArtist,
+    inferredAlbum: inferredAlbum || collectionTitle,
+    entries,
+    warnings: [],
   };
 }
 
@@ -642,20 +928,35 @@ async function parseYouTubeVideoChapters(rawUrl: string): Promise<VideoChaptersP
 export async function parseVideoChapters(
   url: string,
   options: {
-    mode?: 'auto' | 'multi_part' | 'chapters';
+    mode?: 'auto' | 'multi_part' | 'chapters' | 'collection';
+    collectionId?: string;
+    collectionType?: 'season' | 'series';
     bilibiliAccount?: AccountContext<BilibiliCredentials>;
   } = {},
 ): Promise<VideoChaptersParseResultDto> {
   const trimmed = url.trim();
   const mode = options.mode ?? 'auto';
 
+  // 1) Bilibili UP Space Collections & Series (/lists, /lists/:id, collectiondetail, seriesdetail)
+  const spaceCollectionRef = extractBilibiliSpaceCollectionRef(trimmed);
+  if (spaceCollectionRef) {
+    return parseBilibiliSpaceCollection(spaceCollectionRef, {
+      collectionId: options.collectionId,
+      collectionType: options.collectionType,
+      bilibiliAccount: options.bilibiliAccount,
+    });
+  }
+
+  // 2) Bilibili single video Multi-P or description timestamps
   if (
     /bilibili\.com|b23\.tv/i.test(trimmed) ||
     extractBilibiliVideoRef(trimmed) !== null
   ) {
-    return parseBilibiliVideoChapters(trimmed, mode, options.bilibiliAccount);
+    const biliMode = mode === 'collection' ? 'auto' : mode;
+    return parseBilibiliVideoChapters(trimmed, biliMode, options.bilibiliAccount);
   }
 
+  // 3) YouTube video Chapters / description timestamps
   if (
     /youtube\.com|youtu\.be/i.test(trimmed) ||
     extractYouTubeVideoId(trimmed) !== null
@@ -663,5 +964,7 @@ export async function parseVideoChapters(
     return parseYouTubeVideoChapters(trimmed);
   }
 
-  throw new Error('仅支持 Bilibili（BV/av/视频链接）或 YouTube 视频链接的分 P 与章节拆解');
+  throw new Error(
+    '仅支持 Bilibili（视频 BV/av 链接、UP 主合集 /lists 链接）或 YouTube 视频链接的分 P、合集与章节拆解',
+  );
 }
