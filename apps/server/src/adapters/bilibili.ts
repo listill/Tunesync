@@ -353,6 +353,8 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
   private searchRequestCount = 0;
   private readonly lastWriteAt = new Map<string, number>();
   private readonly writeBurstCount = new Map<string, number>();
+  private readonly inflightPlaylistReads = new Map<string, Promise<CanonicalTrack[]>>();
+  private readonly toviewCache = new Map<string, { tracks: CanonicalTrack[]; fetchedAt: number }>();
 
   getChannelCooldownRemainingSec(accountId: string, channel: 'search' | 'write'): number {
     const map = channel === 'write' ? this.writeCooldownUntil : this.searchCooldownUntil;
@@ -850,22 +852,102 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     throw new AdapterError('无法获取 Bilibili 用户 UID，请提供登录 Cookie 或填写 UID', 400, false);
   }
 
+  private mapToViewItems(list: BiliToViewItem[]): CanonicalTrack[] {
+    return list.map((item) => {
+      const bvid = item.bvid?.trim() || `av${item.aid}`;
+      if (item.aid && item.bvid) this.bvidToAidCache.set(item.bvid, item.aid);
+      const channelName = item.owner?.name?.trim() || 'Bilibili UP';
+      const isDead =
+        (typeof item.state === 'number' && item.state < 0) ||
+        item.title === '已失效视频' ||
+        item.title === '已删除视频';
+      return {
+        platform: 'bilibili',
+        trackId: bvid,
+        title: stripHtmlTags(item.title || bvid),
+        artists: [channelName],
+        durationMs: parseDurationTextToMs(item.duration),
+        coverUrl: normalizeBilibiliCoverUrl(item.pic),
+        externalUrl: `https://www.bilibili.com/video/${bvid}`,
+        channelName,
+        channelId: item.owner?.mid ? String(item.owner.mid) : undefined,
+        isOfficialChannel: isOfficialMusicChannel(channelName),
+        videoPartsCount: item.videos,
+        videoZone: item.tname?.trim() || undefined,
+        videoViewCount: typeof item.stat?.view === 'number' ? item.stat.view : undefined,
+        availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
+        unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
+        unavailableDetail: isDead ? 'Bilibili 视频已失效或已删除' : undefined,
+      };
+    });
+  }
+
+  private mapFavMedias(medias: BiliFavMedia[]): CanonicalTrack[] {
+    return medias.map((m) => {
+      const bvid = m.bvid?.trim() || `av${m.id}`;
+      if (m.id && m.bvid) this.bvidToAidCache.set(m.bvid, m.id);
+      const channelName = m.upper?.name?.trim() || 'Bilibili UP';
+      const isDead =
+        m.attr === 9 ||
+        m.title === '已失效视频' ||
+        m.title === '已删除视频';
+      return {
+        platform: 'bilibili',
+        trackId: bvid,
+        title: stripHtmlTags(m.title || bvid),
+        artists: [channelName],
+        durationMs: parseDurationTextToMs(m.duration),
+        coverUrl: normalizeBilibiliCoverUrl(m.cover),
+        externalUrl: `https://www.bilibili.com/video/${bvid}`,
+        channelName,
+        channelId: m.upper?.mid ? String(m.upper.mid) : undefined,
+        isOfficialChannel: isOfficialMusicChannel(channelName),
+        videoPartsCount: m.page,
+        videoViewCount: typeof m.cnt_info?.play === 'number' ? m.cnt_info.play : undefined,
+        availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
+        unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
+        unavailableDetail: isDead ? 'Bilibili 收藏夹中该视频已失效 (attr=9)' : undefined,
+      };
+    });
+  }
+
   async listUserPlaylists(account: AccountContext<BilibiliCredentials>): Promise<PlaylistSummary[]> {
     const playlists: PlaylistSummary[] = [];
+    const hasCookie = account.credentials.mode === 'cookie' && Boolean(account.credentials.cookie?.trim());
 
-    // 1) Built-in Watch Later (稍后再看) when logged in
-    if (account.credentials.mode === 'cookie' && account.credentials.cookie?.trim()) {
-      let toviewCount: number | undefined;
-      try {
-        const tv = await this.biliGet<{ count?: number }>(
+    // Fetch Watch Later (toview) and created favorite folders in parallel to cut latency in half.
+    // Also warm the 30s toviewCache so opening Watch Later right after listing folders is instant.
+    const toviewPromise = hasCookie
+      ? this.biliGet<{ count?: number; list?: BiliToViewItem[] }>(
           account,
           '/x/v2/history/toview/web',
           false,
-        );
-        toviewCount = typeof tv?.count === 'number' ? tv.count : undefined;
-      } catch {
-        // Keep virtual playlist available even if count probe fails
-      }
+        )
+          .then((tv) => {
+            if (Array.isArray(tv?.list)) {
+              this.toviewCache.set(account.id, {
+                tracks: this.mapToViewItems(tv.list),
+                fetchedAt: Date.now(),
+              });
+            }
+            return typeof tv?.count === 'number' ? tv.count : undefined;
+          })
+          .catch(() => undefined)
+      : Promise.resolve(undefined);
+
+    const foldersPromise = (async () => {
+      const uid = await this.resolveUid(account);
+      const data = await this.biliGet<{ count?: number; list?: BiliFavFolder[] }>(
+        account,
+        `/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(uid)}`,
+        false,
+      );
+      return Array.isArray(data?.list) ? data.list : [];
+    })();
+
+    const [toviewCount, folders] = await Promise.all([toviewPromise, foldersPromise]);
+
+    if (hasCookie) {
       playlists.push({
         id: BILIBILI_TOVIEW_PLAYLIST_ID,
         name: '稍后再看 (Watch Later)',
@@ -876,14 +958,6 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       });
     }
 
-    // 2) User created favorite folders
-    const uid = await this.resolveUid(account);
-    const data = await this.biliGet<{ count?: number; list?: BiliFavFolder[] }>(
-      account,
-      `/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(uid)}`,
-      false,
-    );
-    const folders = Array.isArray(data?.list) ? data.list : [];
     for (const f of folders) {
       playlists.push({
         id: String(f.id),
@@ -993,85 +1067,115 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
     }
 
     const normId = extractBilibiliPlaylistId(playlistId);
-
-    if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
-      const data = await this.biliGet<{ list?: BiliToViewItem[] }>(
-        account,
-        '/x/v2/history/toview/web',
-        false,
-      );
-      const list = Array.isArray(data?.list) ? data.list : [];
-      return list.map((item) => {
-        const bvid = item.bvid?.trim() || `av${item.aid}`;
-        if (item.aid && item.bvid) this.bvidToAidCache.set(item.bvid, item.aid);
-        const channelName = item.owner?.name?.trim() || 'Bilibili UP';
-        const isDead =
-          (typeof item.state === 'number' && item.state < 0) ||
-          item.title === '已失效视频' ||
-          item.title === '已删除视频';
-        return {
-          platform: 'bilibili',
-          trackId: bvid,
-          title: stripHtmlTags(item.title || bvid),
-          artists: [channelName],
-          durationMs: parseDurationTextToMs(item.duration),
-          coverUrl: normalizeBilibiliCoverUrl(item.pic),
-          externalUrl: `https://www.bilibili.com/video/${bvid}`,
-          channelName,
-          channelId: item.owner?.mid ? String(item.owner.mid) : undefined,
-          isOfficialChannel: isOfficialMusicChannel(channelName),
-          videoPartsCount: item.videos,
-          videoZone: item.tname?.trim() || undefined,
-          videoViewCount: typeof item.stat?.view === 'number' ? item.stat.view : undefined,
-          availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
-          unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
-          unavailableDetail: isDead ? 'Bilibili 视频已失效或已删除' : undefined,
-        };
-      });
+    const inflightKey = `${account.id}:${normId}`;
+    const existing = this.inflightPlaylistReads.get(inflightKey);
+    if (existing) {
+      return existing;
     }
 
-    const tracks: CanonicalTrack[] = [];
-    let page = 1;
-    let hasMore = true;
-
-    while (hasMore && page <= 250) {
-      const data = await this.biliGet<{ has_more?: boolean; medias?: BiliFavMedia[] | null }>(
-        account,
-        `/x/v3/fav/resource/list?media_id=${encodeURIComponent(normId)}&pn=${page}&ps=20&platform=web`,
-        false,
-      );
-      const medias = Array.isArray(data?.medias) ? data.medias : [];
-      for (const m of medias) {
-        const bvid = m.bvid?.trim() || `av${m.id}`;
-        if (m.id && m.bvid) this.bvidToAidCache.set(m.bvid, m.id);
-        const channelName = m.upper?.name?.trim() || 'Bilibili UP';
-        const isDead =
-          m.attr === 9 ||
-          m.title === '已失效视频' ||
-          m.title === '已删除视频';
-        tracks.push({
-          platform: 'bilibili',
-          trackId: bvid,
-          title: stripHtmlTags(m.title || bvid),
-          artists: [channelName],
-          durationMs: parseDurationTextToMs(m.duration),
-          coverUrl: normalizeBilibiliCoverUrl(m.cover),
-          externalUrl: `https://www.bilibili.com/video/${bvid}`,
-          channelName,
-          channelId: m.upper?.mid ? String(m.upper.mid) : undefined,
-          isOfficialChannel: isOfficialMusicChannel(channelName),
-          videoPartsCount: m.page,
-          videoViewCount: typeof m.cnt_info?.play === 'number' ? m.cnt_info.play : undefined,
-          availability: isDead ? 'UNAVAILABLE' : 'AVAILABLE',
-          unavailableReason: isDead ? 'DELETED_OR_PRIVATE' : undefined,
-          unavailableDetail: isDead ? 'Bilibili 收藏夹中该视频已失效 (attr=9)' : undefined,
-        });
+    const work = (async (): Promise<CanonicalTrack[]> => {
+      if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
+        const cachedTv = this.toviewCache.get(account.id);
+        if (cachedTv && Date.now() - cachedTv.fetchedAt < 30_000) {
+          return cachedTv.tracks;
+        }
+        const data = await this.biliGet<{ list?: BiliToViewItem[] }>(
+          account,
+          '/x/v2/history/toview/web',
+          false,
+        );
+        const tracks = this.mapToViewItems(Array.isArray(data?.list) ? data.list : []);
+        this.toviewCache.set(account.id, { tracks, fetchedAt: Date.now() });
+        return tracks;
       }
-      hasMore = Boolean(data?.has_more && medias.length > 0);
-      page += 1;
-    }
 
-    return tracks;
+      type FavPageResp = {
+        info?: { media_count?: number };
+        has_more?: boolean;
+        medias?: BiliFavMedia[] | null;
+      };
+
+      const fetchFavPage = (pageNum: number) =>
+        this.biliGet<FavPageResp>(
+          account,
+          `/x/v3/fav/resource/list?media_id=${encodeURIComponent(normId)}&pn=${pageNum}&ps=20&platform=web`,
+          false,
+        );
+
+      // Fetch Page 1 first to discover exact total media_count & has_more
+      const firstPage = await fetchFavPage(1);
+      const firstMedias = Array.isArray(firstPage?.medias) ? firstPage.medias : [];
+      const page1Tracks = this.mapFavMedias(firstMedias);
+      if (!firstPage?.has_more || firstMedias.length === 0) {
+        return page1Tracks;
+      }
+
+      const declaredTotal =
+        typeof firstPage.info?.media_count === 'number' && firstPage.info.media_count > 0
+          ? firstPage.info.media_count
+          : 0;
+
+      // Fast path: when Bilibili returns info.media_count, fetch remaining pages concurrently (6 workers)
+      // so 500-1,000 video folders load ~5-6x faster while preserving exact folder order!
+      if (declaredTotal > firstMedias.length) {
+        const pageSize = Math.max(firstMedias.length, 20);
+        const totalPages = Math.min(250, Math.ceil(declaredTotal / pageSize));
+        const pageResults = new Map<number, CanonicalTrack[]>([[1, page1Tracks]]);
+        const pendingPages: number[] = [];
+        for (let p = 2; p <= totalPages; p++) pendingPages.push(p);
+
+        const CONCURRENCY = 6;
+        let stopEarly = false;
+        let cursor = 0;
+
+        const worker = async () => {
+          while (!stopEarly && cursor < pendingPages.length) {
+            const pageNum = pendingPages[cursor++]!;
+            const resp = await fetchFavPage(pageNum);
+            const medias = Array.isArray(resp?.medias) ? resp.medias : [];
+            if (medias.length === 0) {
+              if (!resp?.has_more) {
+                stopEarly = true;
+              }
+              continue;
+            }
+            pageResults.set(pageNum, this.mapFavMedias(medias));
+          }
+        };
+
+        await Promise.all(
+          Array.from({ length: Math.min(CONCURRENCY, pendingPages.length) }, () => worker()),
+        );
+
+        const merged: CanonicalTrack[] = [];
+        for (let p = 1; p <= totalPages; p++) {
+          const chunk = pageResults.get(p);
+          if (chunk) merged.push(...chunk);
+        }
+        return merged;
+      }
+
+      // Fallback when info.media_count is absent: sequential pagination
+      const tracks: CanonicalTrack[] = [...page1Tracks];
+      let page = 2;
+      let hasMore = true;
+      while (hasMore && page <= 250) {
+        const data = await fetchFavPage(page);
+        const medias = Array.isArray(data?.medias) ? data.medias : [];
+        tracks.push(...this.mapFavMedias(medias));
+        hasMore = Boolean(data?.has_more && medias.length > 0);
+        page += 1;
+      }
+
+      return tracks;
+    })();
+
+    this.inflightPlaylistReads.set(inflightKey, work);
+    try {
+      return await work;
+    } finally {
+      this.inflightPlaylistReads.delete(inflightKey);
+    }
   }
 
   async searchByIsrc(): Promise<Map<string, CanonicalTrack[]>> {
@@ -1464,6 +1568,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
           isBv ? { bvid: trimmedId } : { aid: await this.resolveAid(account, trimmedId) },
           { referer: videoReferer },
         );
+        this.toviewCache.delete(account.id);
       } else {
         const aid = await this.resolveAid(account, trimmedId);
         await this.biliPostForm(
@@ -1498,6 +1603,7 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
         : 'https://www.bilibili.com/';
       if (normId === BILIBILI_TOVIEW_PLAYLIST_ID) {
         await this.biliPostForm(account, '/x/v2/history/toview/del', { aid }, { referer: videoReferer });
+        this.toviewCache.delete(account.id);
       } else {
         await this.biliPostForm(
           account,

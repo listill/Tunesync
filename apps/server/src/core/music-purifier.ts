@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import {
   isVideoPlatform,
   MusicContentCategorySchema,
@@ -19,7 +19,7 @@ import {
   type MusicPurifyScanResponseDto,
   type Platform,
 } from '@tunesync/shared';
-import { mediaMusicClassifications, type DbContext } from '../db/index.js';
+import { mediaMusicClassifications, videoPlaylistCache, type DbContext } from '../db/index.js';
 import type { AdapterRegistry } from '../adapters/index.js';
 import { chunkArray } from '../adapters/base.js';
 import type { SyncService } from './sync-engine.js';
@@ -925,7 +925,54 @@ export async function scanPlaylistForMusicPurification(
   }
 
   const adapter = adapters.get(accountCtx.platform);
-  const allTracks = await adapter.getPlaylistTracks(accountCtx, input.playlistId);
+  const videoCacheKey = isVideoPlatform(accountCtx.platform)
+    ? `${accountCtx.id}:${input.playlistId}`
+    : null;
+  const VIDEO_CACHE_REUSE_TTL_MS = 5 * 60 * 1000;
+
+  let allTracks: CanonicalTrack[] | null = null;
+  if (videoCacheKey && !input.forceReclassify) {
+    const cachedRow = ctx.db
+      .select()
+      .from(videoPlaylistCache)
+      .where(eq(videoPlaylistCache.cacheKey, videoCacheKey))
+      .get();
+    if (cachedRow && Date.now() - cachedRow.fetchedAt < VIDEO_CACHE_REUSE_TTL_MS) {
+      try {
+        const parsed = JSON.parse(cachedRow.videosJson) as CanonicalTrack[];
+        if (Array.isArray(parsed)) {
+          allTracks = parsed;
+        }
+      } catch {
+        // ignore corrupted cache
+      }
+    }
+  }
+
+  if (!allTracks) {
+    allTracks = await adapter.getPlaylistTracks(accountCtx, input.playlistId);
+    if (videoCacheKey) {
+      try {
+        ctx.db
+          .insert(videoPlaylistCache)
+          .values({
+            cacheKey: videoCacheKey,
+            videosJson: JSON.stringify(allTracks),
+            fetchedAt: Date.now(),
+          })
+          .onConflictDoUpdate({
+            target: videoPlaylistCache.cacheKey,
+            set: {
+              videosJson: JSON.stringify(allTracks),
+              fetchedAt: Date.now(),
+            },
+          })
+          .run();
+      } catch {
+        // Non-fatal cache write error
+      }
+    }
+  }
   const tracks =
     input.maxItems && allTracks.length > input.maxItems
       ? allTracks.slice(0, input.maxItems)
