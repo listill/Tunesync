@@ -37,7 +37,7 @@ export function AboutVersionSection({
     }
   };
 
-  const currentVersion = versionStatus?.currentVersion ?? '1.0.0-beta.3';
+  const currentVersion = versionStatus?.currentVersion ?? '1.0.0-beta.4';
   const repoUrl = versionStatus?.repoUrl ?? 'https://github.com/listill/Tunesync';
   const releaseUrl = versionStatus?.releaseUrl ?? `${repoUrl}/releases`;
   const lastCheckedText = versionStatus?.checkedAt

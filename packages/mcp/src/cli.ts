@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   if (args.help) {
     process.stderr.write(
       [
-        'Tunesync MCP stdio bridge (v1.0.0-beta.3)',
+        'Tunesync MCP stdio bridge (v1.0.0-beta.4)',
         '',
         'Usage:',
         '  tunesync-mcp --url http://127.0.0.1:3000 --token ts_mcp_...',

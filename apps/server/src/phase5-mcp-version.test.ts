@@ -68,7 +68,7 @@ afterEach(async () => {
 
 describe('Phase 5.1: SemVer X.Y.Z Version & Update Checker', () => {
   it('follows SemVer 2.0.0 precedence including beta prereleases', () => {
-    expect(getAppVersion()).toBe('1.0.0-beta.3');
+    expect(getAppVersion()).toBe('1.0.0-beta.4');
     expect(compareSemver('1.0.0-beta.1', '1.0.0-beta.2')).toBe(-1);
     expect(compareSemver('1.0.0-beta.2', '1.0.0-rc.1')).toBe(-1);
     expect(compareSemver('1.0.0-beta.2', '1.0.0')).toBe(-1);
@@ -85,17 +85,17 @@ describe('Phase 5.1: SemVer X.Y.Z Version & Update Checker', () => {
       res.end(
         JSON.stringify([
           {
-            tag_name: 'v1.0.0-beta.4',
-            name: 'Tunesync v1.0.0-beta.4',
-            html_url: 'https://github.com/listill/Tunesync/releases/tag/v1.0.0-beta.4',
+            tag_name: 'v1.0.0-beta.5',
+            name: 'Tunesync v1.0.0-beta.5',
+            html_url: 'https://github.com/listill/Tunesync/releases/tag/v1.0.0-beta.5',
             draft: false,
             prerelease: true,
             published_at: '2026-12-11T00:00:00Z',
           },
           {
-            tag_name: 'v1.0.0-beta.3',
-            name: 'Tunesync v1.0.0-beta.3',
-            html_url: 'https://github.com/listill/Tunesync/releases/tag/v1.0.0-beta.3',
+            tag_name: 'v1.0.0-beta.4',
+            name: 'Tunesync v1.0.0-beta.4',
+            html_url: 'https://github.com/listill/Tunesync/releases/tag/v1.0.0-beta.4',
             draft: false,
             prerelease: true,
             published_at: '2026-12-10T00:00:00Z',
@@ -110,7 +110,7 @@ describe('Phase 5.1: SemVer X.Y.Z Version & Update Checker', () => {
     // /api/health reports SemVer version dynamically
     const healthRes = await bundle.app.inject({ method: 'GET', url: '/api/health' });
     expect(healthRes.statusCode).toBe(200);
-    expect(healthRes.json<{ version: string }>().version).toBe('1.0.0-beta.3');
+    expect(healthRes.json<{ version: string }>().version).toBe('1.0.0-beta.4');
 
     // /api/system/version is accessible without session cookie even when lock screen is enabled
     const verRes = await bundle.app.inject({
@@ -119,8 +119,8 @@ describe('Phase 5.1: SemVer X.Y.Z Version & Update Checker', () => {
     });
     expect(verRes.statusCode).toBe(200);
     const body = verRes.json<SystemVersionStatusDto>();
-    expect(body.currentVersion).toBe('1.0.0-beta.3');
-    expect(body.latestVersion).toBe('1.0.0-beta.4');
+    expect(body.currentVersion).toBe('1.0.0-beta.4');
+    expect(body.latestVersion).toBe('1.0.0-beta.5');
     expect(body.hasUpdate).toBe(true);
     expect(body.isPrerelease).toBe(true);
     expect(body.license).toBe('AGPL-3.0');
@@ -230,7 +230,7 @@ describe('Phase 5.2 & 5.3: Streamable HTTP MCP Server & Stdio Bridge', () => {
       expect(statusCall.isError).not.toBe(true);
       const statusText = (statusCall.content as Array<{ text?: string }>)[0]?.text ?? '{}';
       const statusJson = JSON.parse(statusText) as { version: { currentVersion: string }; mcpReadOnly: boolean };
-      expect(statusJson.version.currentVersion).toBe('1.0.0-beta.3');
+      expect(statusJson.version.currentVersion).toBe('1.0.0-beta.4');
       expect(statusJson.mcpReadOnly).toBe(false);
 
       // Call add_account (public_only QQ Music account) and verify zero credential leakage on list_accounts
