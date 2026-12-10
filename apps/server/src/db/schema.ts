@@ -188,3 +188,38 @@ export const smartPlaylistRules = sqliteTable('smart_playlist_rules', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const localMusicFolders = sqliteTable('local_music_folders', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  folderPath: text('folder_path').notNull(),
+  trackCount: integer('track_count').notNull().default(0),
+  losslessCount: integer('lossless_count').notNull().default(0),
+  totalSizeBytes: integer('total_size_bytes').notNull().default(0),
+  lastScannedAt: integer('last_scanned_at'),
+  lastScanDurationMs: integer('last_scan_duration_ms'),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const localMusicTracks = sqliteTable('local_music_tracks', {
+  id: text('id').primaryKey(),
+  folderId: text('folder_id')
+    .notNull()
+    .references(() => localMusicFolders.id, { onDelete: 'cascade' }),
+  relativePath: text('relative_path').notNull(),
+  fileName: text('file_name').notNull(),
+  format: text('format').notNull(),
+  lossless: integer('lossless', { mode: 'boolean' }).notNull().default(false),
+  fileSizeBytes: integer('file_size_bytes').notNull().default(0),
+  modifiedAtMs: integer('modified_at_ms').notNull().default(0),
+  title: text('title').notNull(),
+  artistsJson: text('artists_json').notNull(),
+  album: text('album'),
+  year: text('year'),
+  durationMs: integer('duration_ms'),
+  isrc: text('isrc'),
+  sampleRateHz: integer('sample_rate_hz'),
+  bitDepth: integer('bit_depth'),
+  bitrateKbps: integer('bitrate_kbps'),
+  updatedAt: integer('updated_at').notNull(),
+});

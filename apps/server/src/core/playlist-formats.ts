@@ -8,6 +8,7 @@ import type {
 export interface ParsedPlaylistResult {
   playlistName: string;
   tracks: ParsedTransferTrack[];
+  availablePlaylists?: Array<{ name: string; trackCount: number }>;
   warnings: string[];
 }
 
@@ -270,11 +271,19 @@ function parseRfc4180Rows(content: string, delimiter: string): string[][] {
   return rows.filter((r) => r.some((cell) => cell.trim().length > 0));
 }
 
-export function detectFormat(content: string, fileName?: string): 'm3u8' | 'csv' | 'txt' {
+export function detectFormat(content: string, fileName?: string): 'm3u8' | 'csv' | 'txt' | 'xml' {
   const cleaned = stripBom(content);
   const trimmed = cleaned.trim();
   const ext = fileName?.trim().toLowerCase().match(/\.([^.]+)$/)?.[1] ?? '';
 
+  if (
+    ext === 'xml' ||
+    ext === 'plist' ||
+    /^<\?xml\b/i.test(trimmed) ||
+    /<plist\b/i.test(trimmed.slice(0, 600))
+  ) {
+    return 'xml';
+  }
   if (trimmed.startsWith('#EXTM3U') || /^#EXTINF:/im.test(trimmed)) {
     return 'm3u8';
   }
@@ -589,27 +598,365 @@ export function parsePlainText(
   };
 }
 
+type PlistValue =
+  | string
+  | number
+  | boolean
+  | null
+  | PlistValue[]
+  | { [key: string]: PlistValue };
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&');
+}
+
+function escapeXmlText(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/**
+ * Lightweight, zero-dependency recursive Apple Plist XML parser for Apple Music / iTunes Library.xml.
+ */
+function parseApplePlistXml(xml: string): PlistValue {
+  const cleaned = stripBom(xml)
+    .replace(/<\?xml[\s\S]*?\?>/gi, '')
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+
+  const plistOpen = cleaned.match(/<plist\b[^>]*>/i);
+  let pos = plistOpen ? (plistOpen.index ?? 0) + plistOpen[0].length : 0;
+  const len = cleaned.length;
+
+  const skipWs = () => {
+    while (pos < len && /\s/.test(cleaned[pos]!)) pos += 1;
+  };
+
+  const readTag = (): { name: string; closing: boolean; selfClosing: boolean } | null => {
+    skipWs();
+    if (pos >= len || cleaned[pos] !== '<') return null;
+    const end = cleaned.indexOf('>', pos);
+    if (end < 0) return null;
+    const inside = cleaned.slice(pos + 1, end).trim();
+    pos = end + 1;
+    if (inside.startsWith('/')) {
+      return { name: inside.slice(1).trim().toLowerCase(), closing: true, selfClosing: false };
+    }
+    const selfClosing = inside.endsWith('/');
+    const tagBody = selfClosing ? inside.slice(0, -1).trim() : inside;
+    const name = (tagBody.split(/\s+/)[0] ?? '').toLowerCase();
+    return { name, closing: false, selfClosing };
+  };
+
+  const readTextUntilClosing = (tagName: string): string => {
+    const closeTag = `</${tagName}>`;
+    const idx = cleaned.indexOf(closeTag, pos);
+    if (idx < 0) {
+      const rest = cleaned.slice(pos);
+      pos = len;
+      return decodeXmlEntities(rest);
+    }
+    const text = cleaned.slice(pos, idx);
+    pos = idx + closeTag.length;
+    return decodeXmlEntities(text);
+  };
+
+  const parseValue = (): PlistValue => {
+    const tag = readTag();
+    if (!tag || tag.closing) return null;
+    if (tag.name === 'true') return true;
+    if (tag.name === 'false') return false;
+    if (tag.name === 'string' || tag.name === 'date' || tag.name === 'data') {
+      return tag.selfClosing ? '' : readTextUntilClosing(tag.name);
+    }
+    if (tag.name === 'integer' || tag.name === 'real') {
+      if (tag.selfClosing) return 0;
+      const raw = readTextUntilClosing(tag.name).trim();
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : raw;
+    }
+    if (tag.name === 'dict') {
+      if (tag.selfClosing) return {};
+      const obj: Record<string, PlistValue> = {};
+      while (pos < len) {
+        skipWs();
+        if (cleaned.startsWith('</dict>', pos)) {
+          pos += '</dict>'.length;
+          break;
+        }
+        const keyTag = readTag();
+        if (!keyTag || keyTag.closing) break;
+        if (keyTag.name !== 'key') continue;
+        const key = keyTag.selfClosing ? '' : readTextUntilClosing('key');
+        obj[key] = parseValue();
+      }
+      return obj;
+    }
+    if (tag.name === 'array') {
+      if (tag.selfClosing) return [];
+      const arr: PlistValue[] = [];
+      while (pos < len) {
+        skipWs();
+        if (cleaned.startsWith('</array>', pos)) {
+          pos += '</array>'.length;
+          break;
+        }
+        const before = pos;
+        const val = parseValue();
+        if (pos === before) break;
+        arr.push(val);
+      }
+      return arr;
+    }
+    return null;
+  };
+
+  return parseValue();
+}
+
+const ALL_XML_TRACKS_SENTINEL = '__ALL_LIBRARY_TRACKS__';
+
+export function parseAppleMusicXml(
+  content: string,
+  xmlPlaylistName?: string,
+): ParsedPlaylistResult {
+  const warnings: string[] = [];
+  const root = parseApplePlistXml(content);
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    warnings.push('无法解析 Apple Music / iTunes XML Plist 结构，请确认导出的是标准 .xml 文件');
+    return { playlistName: 'Apple Music XML', tracks: [], warnings };
+  }
+
+  const rootDict = root as Record<string, PlistValue>;
+  const tracksDict =
+    rootDict.Tracks && typeof rootDict.Tracks === 'object' && !Array.isArray(rootDict.Tracks)
+      ? (rootDict.Tracks as Record<string, PlistValue>)
+      : {};
+
+  const trackById = new Map<string, ParsedTransferTrack>();
+  const allTrackIds: string[] = [];
+
+  for (const [keyId, rawVal] of Object.entries(tracksDict)) {
+    if (!rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
+    const item = rawVal as Record<string, PlistValue>;
+    const title = typeof item.Name === 'string' ? item.Name.trim() : '';
+    if (!title) continue;
+    const artistRaw =
+      typeof item.Artist === 'string' && item.Artist.trim()
+        ? item.Artist
+        : typeof item['Album Artist'] === 'string'
+          ? item['Album Artist']
+          : '';
+    const album = typeof item.Album === 'string' && item.Album.trim() ? item.Album.trim() : undefined;
+    const totalTime =
+      typeof item['Total Time'] === 'number' && Number.isFinite(item['Total Time']) && item['Total Time'] > 0
+        ? Math.round(item['Total Time'])
+        : undefined;
+    const comments = typeof item.Comments === 'string' ? item.Comments : '';
+    const isrcMatch = comments.match(/\b([A-Z]{2}[A-Z0-9]{3}\d{7})\b/i);
+    const trackId =
+      typeof item['Track ID'] === 'number' || typeof item['Track ID'] === 'string'
+        ? String(item['Track ID'])
+        : keyId;
+
+    allTrackIds.push(trackId);
+    trackById.set(trackId, {
+      index: allTrackIds.length - 1,
+      title,
+      artists: splitArtistNames(artistRaw),
+      ...(album ? { album } : {}),
+      ...(totalTime ? { durationMs: totalTime } : {}),
+      ...(isrcMatch?.[1] ? { isrc: isrcMatch[1].toUpperCase() } : {}),
+      sourcePlatform: 'apple_music',
+      sourceTrackId: trackId,
+    });
+  }
+
+  // Extract playlists from XML if present
+  const rawPlaylists = Array.isArray(rootDict.Playlists) ? rootDict.Playlists : [];
+  const parsedPlaylists: Array<{
+    name: string;
+    isSystem: boolean;
+    trackIds: string[];
+  }> = [];
+
+  for (const plVal of rawPlaylists) {
+    if (!plVal || typeof plVal !== 'object' || Array.isArray(plVal)) continue;
+    const pl = plVal as Record<string, PlistValue>;
+    const name = typeof pl.Name === 'string' ? pl.Name.trim() : '';
+    if (!name) continue;
+    const itemsArr = Array.isArray(pl['Playlist Items']) ? pl['Playlist Items'] : [];
+    const tids: string[] = [];
+    for (const entry of itemsArr) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const tid = (entry as Record<string, PlistValue>)['Track ID'];
+      if (tid !== undefined && tid !== null) {
+        const key = String(tid);
+        if (trackById.has(key)) tids.push(key);
+      }
+    }
+    if (tids.length === 0) continue;
+    const isSystem = Boolean(pl.Master) || pl['Distinguished Kind'] !== undefined;
+    parsedPlaylists.push({ name, isSystem, trackIds: tids });
+  }
+
+  const userPlaylists = parsedPlaylists.filter((p) => !p.isSystem);
+  const selectable = userPlaylists.length > 0 ? userPlaylists : parsedPlaylists;
+
+  const availablePlaylists: Array<{ name: string; trackCount: number }> = selectable.map((p) => ({
+    name: p.name,
+    trackCount: p.trackIds.length,
+  }));
+  if (allTrackIds.length > 0 && availablePlaylists.length > 1) {
+    availablePlaylists.push({
+      name: ALL_XML_TRACKS_SENTINEL,
+      trackCount: allTrackIds.length,
+    });
+  }
+
+  let chosenName = 'Apple Music Library XML';
+  let chosenTrackIds: string[] = allTrackIds;
+
+  if (xmlPlaylistName && xmlPlaylistName !== ALL_XML_TRACKS_SENTINEL) {
+    const found = parsedPlaylists.find((p) => p.name === xmlPlaylistName);
+    if (found) {
+      chosenName = found.name;
+      chosenTrackIds = found.trackIds;
+    }
+  } else if (!xmlPlaylistName && selectable.length > 0) {
+    chosenName = selectable[0]!.name;
+    chosenTrackIds = selectable[0]!.trackIds;
+  }
+
+  const tracks: ParsedTransferTrack[] = chosenTrackIds
+    .map((id, idx) => {
+      const t = trackById.get(id);
+      return t ? { ...t, index: idx } : null;
+    })
+    .filter((t): t is ParsedTransferTrack => t !== null);
+
+  if (selectable.length > 1) {
+    warnings.push(
+      `检测到 Apple Music XML 中包含 ${selectable.length} 个歌单，当前已加载「${chosenName}」（${tracks.length} 首），可在上方切换其他歌单`,
+    );
+  }
+
+  return {
+    playlistName: chosenName,
+    tracks,
+    ...(availablePlaylists.length > 0 ? { availablePlaylists } : {}),
+    warnings,
+  };
+}
+
+export function serializeToAppleMusicXml(
+  tracks: ParsedTransferTrack[],
+  playlistName = 'Tunesync Export',
+): string {
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const lines: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '\t<key>Major Version</key><integer>1</integer>',
+    '\t<key>Minor Version</key><integer>1</integer>',
+    `\t<key>Date</key><date>${nowIso}</date>`,
+    '\t<key>Application Version</key><string>Tunesync</string>',
+    '\t<key>Tracks</key>',
+    '\t<dict>',
+  ];
+
+  tracks.forEach((track, idx) => {
+    const id = idx + 1;
+    lines.push(`\t\t<key>${id}</key>`);
+    lines.push('\t\t<dict>');
+    lines.push(`\t\t\t<key>Track ID</key><integer>${id}</integer>`);
+    lines.push(`\t\t\t<key>Name</key><string>${escapeXmlText(track.title)}</string>`);
+    if (track.artists.length > 0) {
+      lines.push(
+        `\t\t\t<key>Artist</key><string>${escapeXmlText(track.artists.join(', '))}</string>`,
+      );
+    }
+    if (track.album?.trim()) {
+      lines.push(`\t\t\t<key>Album</key><string>${escapeXmlText(track.album.trim())}</string>`);
+    }
+    if (typeof track.durationMs === 'number' && track.durationMs > 0) {
+      lines.push(`\t\t\t<key>Total Time</key><integer>${Math.round(track.durationMs)}</integer>`);
+    }
+    if (track.isrc?.trim()) {
+      lines.push(
+        `\t\t\t<key>Comments</key><string>${escapeXmlText(`ISRC:${track.isrc.trim()}`)}</string>`,
+      );
+    }
+    lines.push('\t\t\t<key>Kind</key><string>MPEG audio file</string>');
+    lines.push('\t\t</dict>');
+  });
+
+  lines.push('\t</dict>');
+  lines.push('\t<key>Playlists</key>');
+  lines.push('\t<array>');
+  lines.push('\t\t<dict>');
+  lines.push(`\t\t\t<key>Name</key><string>${escapeXmlText(playlistName.trim() || 'Tunesync Export')}</string>`);
+  lines.push('\t\t\t<key>Playlist ID</key><integer>1000</integer>');
+  lines.push('\t\t\t<key>All Items</key><true/>');
+  lines.push('\t\t\t<key>Playlist Items</key>');
+  lines.push('\t\t\t<array>');
+  tracks.forEach((_track, idx) => {
+    lines.push('\t\t\t\t<dict>');
+    lines.push(`\t\t\t\t\t<key>Track ID</key><integer>${idx + 1}</integer>`);
+    lines.push('\t\t\t\t</dict>');
+  });
+  lines.push('\t\t\t</array>');
+  lines.push('\t\t</dict>');
+  lines.push('\t</array>');
+  lines.push('</dict>');
+  lines.push('</plist>');
+  return `${lines.join('\n')}\n`;
+}
+
 export function parsePlaylistContent(params: {
   content: string;
   fileName?: string;
   format?: TransferFileFormat;
   textOrder?: TransferTextOrder;
-}): ParsedPlaylistResult & { detectedFormat: 'm3u8' | 'csv' | 'txt' } {
+  xmlPlaylistName?: string;
+}): ParsedPlaylistResult & { detectedFormat: 'm3u8' | 'csv' | 'txt' | 'xml' } {
   const detectedFormat =
     params.format && params.format !== 'auto'
       ? params.format
       : detectFormat(params.content, params.fileName);
 
   const result =
-    detectedFormat === 'm3u8'
-      ? parseM3u8(params.content, params.textOrder ?? 'artist_title')
-      : detectedFormat === 'csv'
-        ? parseCsv(params.content)
-        : parsePlainText(params.content, params.textOrder ?? 'title_artist');
+    detectedFormat === 'xml'
+      ? parseAppleMusicXml(params.content, params.xmlPlaylistName)
+      : detectedFormat === 'm3u8'
+        ? parseM3u8(params.content, params.textOrder ?? 'artist_title')
+        : detectedFormat === 'csv'
+          ? parseCsv(params.content)
+          : parsePlainText(params.content, params.textOrder ?? 'title_artist');
 
   const nameFromFile = derivePlaylistNameFromFileName(params.fileName);
   const playlistName =
-    detectedFormat === 'm3u8' && result.playlistName !== '导入的 M3U8 歌单'
+    (detectedFormat === 'xml' && result.playlistName !== 'Apple Music Library XML') ||
+    (detectedFormat === 'm3u8' && result.playlistName !== '导入的 M3U8 歌单')
       ? result.playlistName
       : nameFromFile || result.playlistName;
 

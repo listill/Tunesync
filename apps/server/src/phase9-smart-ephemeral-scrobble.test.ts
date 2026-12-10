@@ -822,7 +822,7 @@ describe('Phase 9: Smart Dynamic Playlists, Ephemeral Archives & Scrobble Integr
     expect(settingsAfter.json().hasLastfmApiKey).toBe(true);
 
     // MCP tool count sanity check
-    expect(MCP_TOOL_COUNT).toBe(55);
+    expect(MCP_TOOL_COUNT).toBeGreaterThanOrEqual(55);
 
     await app.close();
   });

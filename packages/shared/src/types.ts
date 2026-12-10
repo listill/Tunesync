@@ -406,6 +406,7 @@ export interface TransferParseResultDto {
   playlistName: string;
   resolvedUrl?: string;
   tracks: ParsedTransferTrack[];
+  availablePlaylists?: Array<{ name: string; trackCount: number }>;
   warnings: string[];
 }
 
@@ -1224,4 +1225,92 @@ export interface ScrobbleSyncPlaylistResultDto {
   notFoundCount: number;
   items: ScrobbleSyncTrackItemDto[];
   message: string;
+}
+
+// =============================================================================
+// Phase 10: Local Music Folder Direct Scanner & Compliant Interop
+// =============================================================================
+
+export interface LocalMusicFolderDto {
+  id: string;
+  name: string;
+  folderPath: string;
+  trackCount: number;
+  losslessCount: number;
+  totalSizeBytes: number;
+  lastScannedAt: number | null;
+  lastScanDurationMs: number | null;
+  createdAt: number;
+}
+
+export interface LocalMusicTrackDto {
+  id: string;
+  folderId: string;
+  relativePath: string;
+  absolutePath: string;
+  fileName: string;
+  format: string;
+  lossless: boolean;
+  fileSizeBytes: number;
+  title: string;
+  artists: string[];
+  album: string | null;
+  year: string | null;
+  durationMs: number | null;
+  isrc: string | null;
+  sampleRateHz: number | null;
+  bitDepth: number | null;
+  bitrateKbps: number | null;
+  modifiedAtMs: number;
+}
+
+export interface LocalMusicFolderTracksResponseDto {
+  folder: LocalMusicFolderDto;
+  total: number;
+  page: number;
+  pageSize: number;
+  tracks: LocalMusicTrackDto[];
+}
+
+export interface LocalMusicScanResultDto {
+  folder: LocalMusicFolderDto;
+  scannedFiles: number;
+  addedOrUpdated: number;
+  skippedUnchanged: number;
+  removedMissing: number;
+  durationMs: number;
+  warnings: string[];
+}
+
+export interface LocalFolderMatchItemDto {
+  index: number;
+  sourceTrack: CanonicalTrack;
+  matched: boolean;
+  matchScore: number;
+  matchReason: string;
+  localTrack: LocalMusicTrackDto | null;
+  purchaseLinks?: {
+    bandcamp: string;
+    qobuzStore: string;
+    discogs: string;
+  };
+}
+
+export interface MatchPlaylistToLocalFolderResultDto {
+  folderId: string;
+  folderName: string;
+  folderPath: string;
+  sourceAccountId: string;
+  sourcePlatform: Platform;
+  sourcePlaylistId: string;
+  sourcePlaylistName: string;
+  totalTracks: number;
+  matchedCount: number;
+  missingCount: number;
+  matchRate: number;
+  items: LocalFolderMatchItemDto[];
+  m3u8Content: string;
+  m3u8FileName: string;
+  wishlistMarkdown: string;
+  wishlistCsv: string;
 }

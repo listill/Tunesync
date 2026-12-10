@@ -197,6 +197,42 @@ CREATE TABLE IF NOT EXISTS smart_playlist_rules (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS local_music_folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  folder_path TEXT NOT NULL,
+  track_count INTEGER NOT NULL DEFAULT 0,
+  lossless_count INTEGER NOT NULL DEFAULT 0,
+  total_size_bytes INTEGER NOT NULL DEFAULT 0,
+  last_scanned_at INTEGER,
+  last_scan_duration_ms INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_music_tracks (
+  id TEXT PRIMARY KEY,
+  folder_id TEXT NOT NULL REFERENCES local_music_folders(id) ON DELETE CASCADE,
+  relative_path TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  format TEXT NOT NULL,
+  lossless INTEGER NOT NULL DEFAULT 0,
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  modified_at_ms INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  artists_json TEXT NOT NULL,
+  album TEXT,
+  year TEXT,
+  duration_ms INTEGER,
+  isrc TEXT,
+  sample_rate_hz INTEGER,
+  bit_depth INTEGER,
+  bitrate_kbps INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_local_music_tracks_folder_relpath
+  ON local_music_tracks(folder_id, relative_path);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

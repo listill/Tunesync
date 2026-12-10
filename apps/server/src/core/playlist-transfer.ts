@@ -40,6 +40,7 @@ import { areTitlesMutuallyExclusive, artistSimilarity, titleSimilarity } from '.
 import { cleanVideoTrackForMusicSync, evaluateVideoCandidate } from './video-matcher.js';
 import {
   parsePlaylistContent,
+  serializeToAppleMusicXml,
   serializeToCsv,
   serializeToM3u8,
   serializeToPlainText,
@@ -207,6 +208,7 @@ export class PlaylistTransferService {
       fileName: req.fileName,
       format: req.format,
       textOrder: req.textOrder,
+      xmlPlaylistName: req.xmlPlaylistName,
     });
 
     if (parsed.tracks.length === 0) {
@@ -219,9 +221,10 @@ export class PlaylistTransferService {
     return {
       sourceType: 'file',
       detectedFormat: parsed.detectedFormat,
-      detectedPlatform: null,
+      detectedPlatform: parsed.detectedFormat === 'xml' ? 'apple_music' : null,
       playlistName: parsed.playlistName,
       tracks: parsed.tracks,
+      ...(parsed.availablePlaylists ? { availablePlaylists: parsed.availablePlaylists } : {}),
       warnings: parsed.warnings,
     };
   }
@@ -939,6 +942,10 @@ export class PlaylistTransferService {
       content = serializeToM3u8(tracks, playlistName);
       mimeType = 'audio/x-mpegurl; charset=utf-8';
       ext = 'm3u8';
+    } else if (req.format === 'xml') {
+      content = serializeToAppleMusicXml(tracks, playlistName);
+      mimeType = 'application/xml; charset=utf-8';
+      ext = 'xml';
     } else if (req.format === 'csv') {
       content = serializeToCsv(tracks);
       mimeType = 'text/csv; charset=utf-8';

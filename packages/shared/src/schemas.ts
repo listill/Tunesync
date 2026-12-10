@@ -921,10 +921,10 @@ export const DeadTrackBatchStatusSchema = z.object({
 });
 export type DeadTrackBatchStatusRequest = z.infer<typeof DeadTrackBatchStatusSchema>;
 
-export const TransferFileFormatSchema = z.enum(['auto', 'm3u8', 'csv', 'txt']);
+export const TransferFileFormatSchema = z.enum(['auto', 'm3u8', 'csv', 'txt', 'xml']);
 export type TransferFileFormat = z.infer<typeof TransferFileFormatSchema>;
 
-export const TransferExportFormatSchema = z.enum(['m3u8', 'csv', 'txt']);
+export const TransferExportFormatSchema = z.enum(['m3u8', 'csv', 'txt', 'xml']);
 export type TransferExportFormat = z.infer<typeof TransferExportFormatSchema>;
 
 export const TransferTextOrderSchema = z.enum(['title_artist', 'artist_title']);
@@ -949,6 +949,7 @@ export const TransferParseFileSchema = z.object({
   fileName: z.string().max(260).optional(),
   format: TransferFileFormatSchema.optional().default('auto'),
   textOrder: TransferTextOrderSchema.optional(),
+  xmlPlaylistName: z.string().max(200).optional(),
 });
 export type TransferParseFileRequest = z.infer<typeof TransferParseFileSchema>;
 
@@ -1425,3 +1426,30 @@ export const ScrobbleSyncPlaylistSchema = z.object({
   dryRun: z.boolean().optional(),
 });
 export type ScrobbleSyncPlaylistInput = z.infer<typeof ScrobbleSyncPlaylistSchema>;
+
+// =============================================================================
+// Phase 10: Local Music Folder Direct Scanner & Compliant Interop
+// =============================================================================
+
+export const CreateLocalMusicFolderSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  folderPath: z.string().trim().min(1).max(1000),
+  scanImmediately: z.boolean().optional(),
+});
+export type CreateLocalMusicFolderInput = z.infer<typeof CreateLocalMusicFolderSchema>;
+
+export const LocalMusicFolderTracksQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  losslessOnly: QueryBoolSchema,
+  page: z.coerce.number().int().min(1).optional().default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).optional().default(50),
+});
+export type LocalMusicFolderTracksQuery = z.infer<typeof LocalMusicFolderTracksQuerySchema>;
+
+export const MatchPlaylistToLocalFolderSchema = z.object({
+  accountId: z.string().trim().min(1),
+  playlistId: z.string().trim().min(1),
+  playlistName: z.string().trim().max(200).optional(),
+  pathMode: z.enum(['absolute', 'relative']).optional(),
+});
+export type MatchPlaylistToLocalFolderInput = z.infer<typeof MatchPlaylistToLocalFolderSchema>;

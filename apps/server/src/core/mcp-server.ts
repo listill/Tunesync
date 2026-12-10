@@ -20,7 +20,7 @@ import {
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
 
-export const MCP_TOOL_COUNT = 55;
+export const MCP_TOOL_COUNT = 58;
 
 export interface McpRuntimeDeps {
   app: FastifyInstance;
@@ -1036,24 +1036,29 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
     {
       title: 'Parse Playlist File or Public Share Link',
       description:
-        'Parse tracks from an M3U8/CSV/TXT string OR from a public share link/message (QQ Music, NetEase, Spotify, Apple Music, YouTube Music, Qishui, Tidal, Deezer, Qobuz) without writing anything yet.',
+        'Parse tracks from an M3U8/CSV/TXT/Apple Music Library XML string OR from a public share link/message (QQ Music, NetEase, Spotify, Apple Music, YouTube Music, Qishui, Tidal, Deezer, Qobuz, Bilibili, YouTube) without writing anything yet.',
       inputSchema: {
         sourceType: z.enum(['file_text', 'share_link']),
-        content: z.string().min(1).describe('Raw playlist file content (M3U8/CSV/TXT) or share link text'),
-        format: z.enum(['auto', 'm3u8', 'csv', 'txt']).optional().default('auto'),
+        content: z
+          .string()
+          .min(1)
+          .describe('Raw playlist file content (M3U8/CSV/TXT/XML) or share link text'),
+        format: z.enum(['auto', 'm3u8', 'csv', 'txt', 'xml']).optional().default('auto'),
+        xmlPlaylistName: z.string().max(200).optional(),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    async ({ sourceType, content, format }) => {
+    async ({ sourceType, content, format, xmlPlaylistName }) => {
       if (sourceType === 'share_link') {
         return toToolResponse(
-          await callInternalApi(deps, 'POST', '/api/transfer/parse-link', { input: content }),
+          await callInternalApi(deps, 'POST', '/api/transfer/parse-link', { url: content }),
         );
       }
       return toToolResponse(
         await callInternalApi(deps, 'POST', '/api/transfer/parse-file', {
           content,
           format,
+          ...(xmlPlaylistName ? { xmlPlaylistName } : {}),
         }),
       );
     },
@@ -1136,12 +1141,13 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
   server.registerTool(
     'export_playlist',
     {
-      title: 'Export Playlist to M3U8 / CSV / TXT',
-      description: 'Export a playlist from any connected platform account into M3U8, CSV, or plain text format.',
+      title: 'Export Playlist to M3U8 / CSV / TXT / Apple Music XML',
+      description:
+        'Export a playlist from any connected platform account into M3U8, CSV, plain text, or Apple Music / iTunes XML format.',
       inputSchema: {
         accountId: z.string().min(1),
         playlistId: z.string().min(1),
-        format: z.enum(['m3u8', 'csv', 'txt']).optional().default('m3u8'),
+        format: z.enum(['m3u8', 'csv', 'txt', 'xml']).optional().default('m3u8'),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
@@ -1682,6 +1688,71 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
         await callInternalApi(deps, 'POST', '/api/insights/scrobble/sync-playlist', args),
       );
     },
+  );
+
+  // ===========================================================================
+  // 13. Phase 10: Local Music Folder Direct Scanner & Compliant Interop (3)
+  // ===========================================================================
+  server.registerTool(
+    'list_local_music_folders',
+    {
+      title: 'List Indexed Local Music Folders',
+      description:
+        'List all mounted local music directories indexed directly by Tunesync (FLAC/ALAC/MP3/M4A/OGG/WAV metadata without a separate media server).',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => toToolResponse(await callInternalApi(deps, 'GET', '/api/local-folders')),
+  );
+
+  server.registerTool(
+    'scan_local_music_folder',
+    {
+      title: 'Scan or Re-Index Local Music Folder',
+      description:
+        'Run an incremental metadata tag scan (FLAC/ALAC/MP3/M4A/OGG/WAV) on an indexed local music folder.',
+      inputSchema: {
+        folderId: z.string().min(1),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ folderId }) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', `/api/local-folders/${encodeURIComponent(folderId)}/scan`),
+      );
+    },
+  );
+
+  server.registerTool(
+    'match_playlist_to_local_folder',
+    {
+      title: 'Match Streaming Playlist Against Local Music Folder',
+      description:
+        'Compare a playlist from any connected platform against an indexed local music folder, returning matched local files, a ready-to-play M3U8 playlist, and a missing-tracks purchase wishlist with Bandcamp/Qobuz/Discogs links.',
+      inputSchema: {
+        folderId: z.string().min(1),
+        accountId: z.string().min(1),
+        playlistId: z.string().min(1),
+        playlistName: z.string().max(200).optional(),
+        pathMode: z.enum(['absolute', 'relative']).optional().default('absolute'),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ folderId, accountId, playlistId, playlistName, pathMode }) =>
+      toToolResponse(
+        await callInternalApi(
+          deps,
+          'POST',
+          `/api/local-folders/${encodeURIComponent(folderId)}/match-playlist`,
+          {
+            accountId,
+            playlistId,
+            ...(playlistName ? { playlistName } : {}),
+            pathMode,
+          },
+        ),
+      ),
   );
 
   // ===========================================================================

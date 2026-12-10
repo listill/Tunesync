@@ -17,6 +17,7 @@ import type {
   ConnectTidalInput,
   ConnectYouTubeInput,
   CreateEphemeralArchiveInput,
+  CreateLocalMusicFolderInput,
   CreateSmartPlaylistRuleInput,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
@@ -55,6 +56,11 @@ import type {
   LibraryFiltersDto,
   LibraryListResponseDto,
   LocalBackupFileDto,
+  LocalMusicFolderDto,
+  LocalMusicFolderTracksResponseDto,
+  LocalMusicScanResultDto,
+  MatchPlaylistToLocalFolderInput,
+  MatchPlaylistToLocalFolderResultDto,
   McpSettingsDto,
   McpTokenRotateResponseDto,
   MusicBrainzSettings,
@@ -1164,6 +1170,51 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  // Phase 10: Local Music Folder Direct Scanner & Compliant Interop
+  getLocalFolders: () => request<LocalMusicFolderDto[]>('/api/local-folders'),
+  addLocalFolder: (body: CreateLocalMusicFolderInput) =>
+    request<{ folder: LocalMusicFolderDto; scanResult?: LocalMusicScanResultDto }>(
+      '/api/local-folders',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteLocalFolder: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/local-folders/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  scanLocalFolder: (id: string) =>
+    request<LocalMusicScanResultDto>(`/api/local-folders/${encodeURIComponent(id)}/scan`, {
+      method: 'POST',
+    }),
+  getLocalFolderTracks: (
+    id: string,
+    params?: { q?: string; losslessOnly?: boolean; page?: number; pageSize?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.losslessOnly) qs.set('losslessOnly', 'true');
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<LocalMusicFolderTracksResponseDto>(
+      `/api/local-folders/${encodeURIComponent(id)}/tracks${suffix}`,
+    );
+  },
+  getLocalFolderTransferTracks: (id: string) =>
+    request<{ folderName: string; tracks: import('@tunesync/shared').ParsedTransferTrack[] }>(
+      `/api/local-folders/${encodeURIComponent(id)}/transfer-tracks`,
+    ),
+  matchPlaylistToLocalFolder: (id: string, body: MatchPlaylistToLocalFolderInput) =>
+    request<MatchPlaylistToLocalFolderResultDto>(
+      `/api/local-folders/${encodeURIComponent(id)}/match-playlist`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

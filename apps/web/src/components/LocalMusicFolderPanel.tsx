@@ -1,0 +1,701 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  FolderPlus,
+  GitCompareArrows,
+  HardDrive,
+  ListMusic,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  LocalMusicFolderDto,
+  LocalMusicFolderTracksResponseDto,
+  MatchPlaylistToLocalFolderResultDto,
+  ParsedTransferTrack,
+  PlatformAccountDto,
+  PlaylistSummary,
+} from '@tunesync/shared';
+import { api } from '../api';
+import { useI18n } from '../lib/i18n';
+import { formatDuration, getPlatformLabel } from './Badges';
+import {
+  AlertBanner,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  FormField,
+  Input,
+  Modal,
+  Pill,
+  Select,
+  Switch,
+  type SelectOption,
+} from './ui';
+
+interface LocalMusicFolderPanelProps {
+  accounts: PlatformAccountDto[];
+  onNotify: (msg: string, isError?: boolean) => void;
+  onImportFolderTracks: (folderName: string, tracks: ParsedTransferTrack[]) => void;
+}
+
+function formatSizeBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function downloadTextFile(fileName: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function LocalMusicFolderPanel({
+  accounts,
+  onNotify,
+  onImportFolderTracks,
+}: LocalMusicFolderPanelProps) {
+  const { t, isEn } = useI18n();
+  const [folders, setFolders] = useState<LocalMusicFolderDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [scanningId, setScanningId] = useState<string | null>(null);
+
+  // Add folder modal
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [folderPathInput, setFolderPathInput] = useState('');
+  const [folderNameInput, setFolderNameInput] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  // Browse tracks modal
+  const [browseFolder, setBrowseFolder] = useState<LocalMusicFolderDto | null>(null);
+  const [browseQuery, setBrowseQuery] = useState('');
+  const [browseLosslessOnly, setBrowseLosslessOnly] = useState(false);
+  const [browsePage, setBrowsePage] = useState(1);
+  const [browseData, setBrowseData] = useState<LocalMusicFolderTracksResponseDto | null>(null);
+  const [browseLoading, setBrowseLoading] = useState(false);
+
+  // Match streaming playlist modal
+  const [matchFolder, setMatchFolder] = useState<LocalMusicFolderDto | null>(null);
+  const [sourceAccountId, setSourceAccountId] = useState('');
+  const [sourcePlaylists, setSourcePlaylists] = useState<PlaylistSummary[]>([]);
+  const [loadingSourcePlaylists, setLoadingSourcePlaylists] = useState(false);
+  const [sourcePlaylistId, setSourcePlaylistId] = useState('');
+  const [pathMode, setPathMode] = useState<'absolute' | 'relative'>('absolute');
+  const [matching, setMatching] = useState(false);
+  const [matchResult, setMatchResult] = useState<MatchPlaylistToLocalFolderResultDto | null>(null);
+
+  const loadFolders = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await api.getLocalFolders();
+      setFolders(list);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    void loadFolders();
+  }, [loadFolders]);
+
+  useEffect(() => {
+    if (!browseFolder) return;
+    let cancelled = false;
+    setBrowseLoading(true);
+    api
+      .getLocalFolderTracks(browseFolder.id, {
+        q: browseQuery,
+        losslessOnly: browseLosslessOnly,
+        page: browsePage,
+        pageSize: 50,
+      })
+      .then((res) => {
+        if (!cancelled) setBrowseData(res);
+      })
+      .catch((err) => {
+        if (!cancelled) onNotify(err instanceof Error ? err.message : String(err), true);
+      })
+      .finally(() => {
+        if (!cancelled) setBrowseLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [browseFolder, browseQuery, browseLosslessOnly, browsePage, onNotify]);
+
+  useEffect(() => {
+    if (!matchFolder || !sourceAccountId) {
+      setSourcePlaylists([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingSourcePlaylists(true);
+    api
+      .getPlaylists(sourceAccountId)
+      .then((list) => {
+        if (!cancelled) {
+          setSourcePlaylists(list);
+          setSourcePlaylistId((prev) =>
+            list.some((p) => p.id === prev) ? prev : (list[0]?.id ?? ''),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSourcePlaylists([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSourcePlaylists(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matchFolder, sourceAccountId]);
+
+  const handleAddFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderPathInput.trim()) return;
+    setAdding(true);
+    try {
+      const res = await api.addLocalFolder({
+        folderPath: folderPathInput.trim(),
+        name: folderNameInput.trim() || undefined,
+        scanImmediately: true,
+      });
+      await loadFolders();
+      setAddModalOpen(false);
+      setFolderPathInput('');
+      setFolderNameInput('');
+      onNotify(
+        t('localFolders.addedMsg', {
+          name: res.folder.name,
+          tracks: res.folder.trackCount,
+          lossless: res.folder.losslessCount,
+        }),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleScan = async (folder: LocalMusicFolderDto) => {
+    setScanningId(folder.id);
+    try {
+      const res = await api.scanLocalFolder(folder.id);
+      await loadFolders();
+      onNotify(
+        t('localFolders.scannedMsg', {
+          total: res.folder.trackCount,
+          updated: res.addedOrUpdated,
+          skipped: res.skippedUnchanged,
+          ms: res.durationMs,
+        }),
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setScanningId(null);
+    }
+  };
+
+  const handleDelete = async (folder: LocalMusicFolderDto) => {
+    if (!confirm(t('localFolders.removeConfirm', { name: folder.name }))) return;
+    try {
+      await api.deleteLocalFolder(folder.id);
+      await loadFolders();
+      onNotify(t('localFolders.removedMsg', { name: folder.name }));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleImportToStreaming = async (folder: LocalMusicFolderDto) => {
+    try {
+      const res = await api.getLocalFolderTransferTracks(folder.id);
+      if (res.tracks.length === 0) {
+        onNotify(t('localFolders.emptyDesc'), true);
+        return;
+      }
+      onImportFolderTracks(res.folderName, res.tracks);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const openMatchModal = (folder: LocalMusicFolderDto) => {
+    setMatchFolder(folder);
+    setSourceAccountId(accounts[0]?.id ?? '');
+    setSourcePlaylistId('');
+    setMatchResult(null);
+  };
+
+  const handleRunMatch = async () => {
+    if (!matchFolder || !sourceAccountId || !sourcePlaylistId) return;
+    const chosen = sourcePlaylists.find((p) => p.id === sourcePlaylistId);
+    setMatching(true);
+    try {
+      const res = await api.matchPlaylistToLocalFolder(matchFolder.id, {
+        accountId: sourceAccountId,
+        playlistId: sourcePlaylistId,
+        playlistName: chosen?.name,
+        pathMode,
+      });
+      setMatchResult(res);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setMatching(false);
+    }
+  };
+
+  const accountOptions: SelectOption[] = useMemo(
+    () =>
+      accounts.map((a) => ({
+        value: a.id,
+        label: `${a.displayName} (${getPlatformLabel(a.platform, isEn)})`,
+      })),
+    [accounts, isEn],
+  );
+
+  const playlistOptions: SelectOption[] = useMemo(
+    () =>
+      sourcePlaylists.map((p) => ({
+        value: p.id,
+        label: p.trackCount !== undefined ? `${p.name} (${p.trackCount})` : p.name,
+      })),
+    [sourcePlaylists],
+  );
+
+  const pathModeOptions: SelectOption[] = [
+    { value: 'absolute', label: t('localFolders.pathAbsolute') },
+    { value: 'relative', label: t('localFolders.pathRelative') },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <Card>
+        <CardHeader
+          icon={<HardDrive className="size-4 text-blue-600 dark:text-blue-400" />}
+          title={t('localFolders.title')}
+          description={t('localFolders.desc')}
+          action={
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void loadFolders()} loading={loading}>
+                {!loading && <RefreshCw className="size-3.5" />}
+                {t('common.refresh')}
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setAddModalOpen(true)}>
+                <FolderPlus className="size-3.5" />
+                {t('localFolders.addBtn')}
+              </Button>
+            </div>
+          }
+        />
+        <CardBody>
+          {!loading && folders.length === 0 ? (
+            <EmptyState
+              icon={<FolderOpen className="size-5" />}
+              title={t('localFolders.emptyTitle')}
+              description={t('localFolders.emptyDesc')}
+              action={
+                <Button variant="primary" size="sm" onClick={() => setAddModalOpen(true)}>
+                  <FolderPlus className="size-3.5" />
+                  {t('localFolders.addBtn')}
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {folders.map((folder) => {
+                const isScanning = scanningId === folder.id;
+                return (
+                  <div
+                    key={folder.id}
+                    className="rounded-xl border border-slate-200 dark:border-zinc-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[14.5px] text-slate-900 dark:text-zinc-100">
+                          {folder.name}
+                        </span>
+                        <Pill tone="info" mono>
+                          {t('localFolders.statsBadge', {
+                            tracks: folder.trackCount,
+                            lossless: folder.losslessCount,
+                          })}
+                        </Pill>
+                        <Pill tone="neutral" mono>
+                          {formatSizeBytes(folder.totalSizeBytes)}
+                        </Pill>
+                      </div>
+                      <div className="text-[12px] font-mono text-slate-500 dark:text-zinc-400 truncate">
+                        {folder.folderPath}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={isScanning}
+                        onClick={() => void handleScan(folder)}
+                      >
+                        {!isScanning && <RefreshCw className="size-3.5" />}
+                        {t('localFolders.scanNow')}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setBrowseFolder(folder);
+                          setBrowseQuery('');
+                          setBrowseLosslessOnly(false);
+                          setBrowsePage(1);
+                        }}
+                      >
+                        <ListMusic className="size-3.5" />
+                        {t('localFolders.browseTracks')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={accounts.length === 0 || folder.trackCount === 0}
+                        onClick={() => openMatchModal(folder)}
+                      >
+                        <GitCompareArrows className="size-3.5" />
+                        {t('localFolders.matchPlaylist')}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={folder.trackCount === 0}
+                        onClick={() => void handleImportToStreaming(folder)}
+                      >
+                        <Upload className="size-3.5" />
+                        {t('localFolders.importToStreaming')}
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => void handleDelete(folder)}>
+                        <Trash2 className="size-3.5 text-rose-500" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardBody>
+      </Card>
+
+      {/* Add Local Folder Modal */}
+      <Modal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        title={t('localFolders.addModalTitle')}
+        size="md"
+      >
+        <form onSubmit={handleAddFolder} className="space-y-4">
+          <FormField label={t('localFolders.folderPathLabel')}>
+            <Input
+              mono
+              value={folderPathInput}
+              onChange={(e) => setFolderPathInput(e.target.value)}
+              placeholder={t('localFolders.folderPathPh')}
+              required
+            />
+          </FormField>
+          <FormField label={t('localFolders.folderNameLabel')}>
+            <Input
+              value={folderNameInput}
+              onChange={(e) => setFolderNameInput(e.target.value)}
+              placeholder={t('localFolders.folderNamePh')}
+            />
+          </FormField>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
+            <Button type="button" variant="secondary" onClick={() => setAddModalOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" variant="primary" loading={adding}>
+              <CheckCircle2 className="size-3.5" />
+              {t('localFolders.addBtn')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Browse Indexed Tracks Modal */}
+      <Modal
+        open={Boolean(browseFolder)}
+        onClose={() => setBrowseFolder(null)}
+        title={
+          browseFolder
+            ? `${t('localFolders.tracksModalTitle')} · ${browseFolder.name}`
+            : t('localFolders.tracksModalTitle')
+        }
+        size="xl"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex-1 min-w-[200px] relative">
+              <Search className="size-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={browseQuery}
+                onChange={(e) => {
+                  setBrowseQuery(e.target.value);
+                  setBrowsePage(1);
+                }}
+                placeholder={t('localFolders.searchTracksPh')}
+                className="pl-8"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-[12.5px] text-slate-700 dark:text-zinc-300 cursor-pointer">
+              <Switch
+                checked={browseLosslessOnly}
+                onChange={(v) => {
+                  setBrowseLosslessOnly(v);
+                  setBrowsePage(1);
+                }}
+              />
+              {t('localFolders.losslessOnly')}
+            </label>
+          </div>
+
+          <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800 text-[12.5px] border border-slate-200 dark:border-zinc-800 rounded-xl px-3">
+            {browseLoading && !browseData ? (
+              <div className="py-8 text-center text-slate-400">...</div>
+            ) : (browseData?.tracks ?? []).length === 0 ? (
+              <div className="py-8 text-center text-slate-400">0</div>
+            ) : (
+              (browseData?.tracks ?? []).map((tr) => (
+                <div key={tr.id} className="py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-slate-900 dark:text-zinc-100 truncate">
+                      {tr.title}
+                    </div>
+                    <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate">
+                      {tr.artists.join(' / ')}
+                      {tr.album ? ` · ${tr.album}` : ''}
+                      {tr.year ? ` (${tr.year})` : ''}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 dark:text-zinc-500 truncate">
+                      {tr.relativePath}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Pill tone={tr.lossless ? 'success' : 'neutral'} mono>
+                      {tr.format}
+                      {tr.bitDepth && tr.sampleRateHz
+                        ? ` ${tr.bitDepth}b/${Math.round(tr.sampleRateHz / 1000)}k`
+                        : ''}
+                    </Pill>
+                    {tr.durationMs && (
+                      <span className="font-mono text-[11.5px] text-slate-400">
+                        {formatDuration(tr.durationMs)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
+
+      {/* Match Streaming Playlist <-> Local Folder Modal */}
+      <Modal
+        open={Boolean(matchFolder)}
+        onClose={() => setMatchFolder(null)}
+        title={
+          matchFolder
+            ? `${t('localFolders.matchModalTitle')} · ${matchFolder.name}`
+            : t('localFolders.matchModalTitle')
+        }
+        size="xl"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <FormField label={t('localFolders.sourceAccount')}>
+              <Select
+                value={sourceAccountId}
+                options={accountOptions}
+                onChange={(e) => setSourceAccountId(e.target.value)}
+              />
+            </FormField>
+            <FormField label={t('localFolders.sourcePlaylist')}>
+              <Select
+                value={sourcePlaylistId}
+                options={playlistOptions}
+                disabled={loadingSourcePlaylists}
+                onChange={(e) => setSourcePlaylistId(e.target.value)}
+              />
+            </FormField>
+            <FormField label={t('localFolders.pathMode')}>
+              <Select
+                value={pathMode}
+                options={pathModeOptions}
+                onChange={(e) => setPathMode(e.target.value as 'absolute' | 'relative')}
+              />
+            </FormField>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={matching}
+              disabled={!sourceAccountId || !sourcePlaylistId}
+              onClick={() => void handleRunMatch()}
+            >
+              {!matching && <GitCompareArrows className="size-3.5" />}
+              {t('localFolders.runMatchBtn')}
+            </Button>
+
+            {matchResult && (
+              <div className="flex flex-wrap items-center gap-2">
+                {matchResult.matchedCount > 0 && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() =>
+                      downloadTextFile(
+                        matchResult.m3u8FileName,
+                        matchResult.m3u8Content,
+                        'audio/x-mpegurl; charset=utf-8',
+                      )
+                    }
+                  >
+                    <Download className="size-3.5" />
+                    {t('localFolders.exportM3u8Btn')}
+                  </Button>
+                )}
+                {matchResult.missingCount > 0 && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        downloadTextFile(
+                          `${matchResult.sourcePlaylistName}-wishlist.md`,
+                          matchResult.wishlistMarkdown,
+                          'text/markdown; charset=utf-8',
+                        )
+                      }
+                    >
+                      <Download className="size-3.5" />
+                      {t('localFolders.exportWishlistMdBtn')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        downloadTextFile(
+                          `${matchResult.sourcePlaylistName}-wishlist.csv`,
+                          matchResult.wishlistCsv,
+                          'text/csv; charset=utf-8',
+                        )
+                      }
+                    >
+                      <Download className="size-3.5" />
+                      {t('localFolders.exportWishlistCsvBtn')}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {matchResult && (
+            <div className="space-y-3">
+              <AlertBanner
+                tone={matchResult.matchRate >= 80 ? 'success' : 'info'}
+                title={matchResult.sourcePlaylistName}
+                description={t('localFolders.matchSummary', {
+                  matched: matchResult.matchedCount,
+                  total: matchResult.totalTracks,
+                  rate: matchResult.matchRate,
+                  missing: matchResult.missingCount,
+                })}
+              />
+
+              <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800 text-[12.5px] border border-slate-200 dark:border-zinc-800 rounded-xl px-3">
+                {matchResult.items.map((item) => (
+                  <div
+                    key={item.index}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-slate-900 dark:text-zinc-100 truncate">
+                        {item.sourceTrack.title}
+                      </div>
+                      <div className="text-[11.5px] text-slate-500 dark:text-zinc-400 truncate">
+                        {item.sourceTrack.artists.join(' / ')}
+                      </div>
+                      {item.localTrack && (
+                        <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 truncate">
+                          {item.localTrack.relativePath}
+                        </div>
+                      )}
+                      {!item.matched && item.purchaseLinks && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11.5px]">
+                          <span className="text-slate-400">{t('localFolders.storeLinks')}</span>
+                          <a
+                            href={item.purchaseLinks.bandcamp}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            Bandcamp <ExternalLink className="size-2.5" />
+                          </a>
+                          <a
+                            href={item.purchaseLinks.qobuzStore}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            Qobuz <ExternalLink className="size-2.5" />
+                          </a>
+                          <a
+                            href={item.purchaseLinks.discogs}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            Discogs <ExternalLink className="size-2.5" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.matched && item.localTrack ? (
+                        <Pill tone="success" mono>
+                          {t('localFolders.matchedBadge')} · {item.localTrack.format}
+                        </Pill>
+                      ) : (
+                        <Pill tone="warning">{t('localFolders.missingBadge')}</Pill>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}

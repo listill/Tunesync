@@ -16,10 +16,12 @@ import {
   Copy,
   Download,
   Eye,
+  FileCode2,
   FileSpreadsheet,
   FileText,
   FileUp,
   FolderOpen,
+  HardDrive,
   KeyRound,
   Link2,
   ListMusic,
@@ -74,6 +76,7 @@ import {
   VideoMatchOptionsPanel,
 } from '../components/VideoMatchOptionsPanel';
 import { VideoEmbedPlayer, type VideoEmbedTarget } from '../components/VideoEmbedPlayer';
+import { LocalMusicFolderPanel } from '../components/LocalMusicFolderPanel';
 import {
   AlertBanner,
   Button,
@@ -101,7 +104,7 @@ interface PlaylistTransferPageProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-type MainTab = 'import' | 'export';
+type MainTab = 'import' | 'export' | 'local_folders';
 type ImportSourceMode = 'file' | 'link' | 'discogs';
 type TargetPlaylistMode = 'existing' | 'new';
 type ExportSourceMode = 'account' | 'link' | 'parsed';
@@ -136,6 +139,7 @@ function isPublicOnlyAccount(acc: PlatformAccountDto | null | undefined): boolea
 const FILE_FORMAT_LABELS: Array<{ value: TransferFileFormat; key: TranslationKey }> = [
   { value: 'auto', key: 'transfer.fileFormat.auto' },
   { value: 'm3u8', key: 'transfer.fileFormat.m3u8' },
+  { value: 'xml', key: 'transfer.fileFormat.xml' },
   { value: 'csv', key: 'transfer.fileFormat.csv' },
   { value: 'txt', key: 'transfer.fileFormat.txt' },
 ];
@@ -188,6 +192,12 @@ const EXPORT_FORMAT_CARDS: Array<{
     titleKey: 'transfer.exportCard.m3u8.title',
     descKey: 'transfer.exportCard.m3u8.desc',
     icon: ListMusic,
+  },
+  {
+    value: 'xml',
+    titleKey: 'transfer.exportCard.xml.title',
+    descKey: 'transfer.exportCard.xml.desc',
+    icon: FileCode2,
   },
   {
     value: 'csv',
@@ -677,7 +687,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     setMatchFilter('ALL');
   };
 
-  const handleParseFile = async () => {
+  const handleParseFile = async (xmlPlaylistName?: string) => {
     if (!fileContent.trim()) {
       onNotify(
         t('transfer.pleaseSelectALocal'),
@@ -693,6 +703,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
         fileName: fileName || undefined,
         format: fileFormat,
         textOrder: importTextOrder,
+        ...(xmlPlaylistName ? { xmlPlaylistName } : {}),
       });
       applyParseResult(res);
       onNotify(
@@ -705,6 +716,24 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
     } finally {
       setParsing(false);
     }
+  };
+
+  const handleImportLocalFolderTracks = (folderName: string, tracks: ParsedTransferTrack[]) => {
+    applyParseResult({
+      sourceType: 'file',
+      detectedFormat: 'local_folder',
+      detectedPlatform: null,
+      playlistName: folderName,
+      tracks,
+      warnings: [],
+    });
+    setActiveTab('import');
+    onNotify(
+      t('transfer.parsedTracks', {
+        tracksLength: tracks.length,
+        resDetectedFormat: 'LOCAL',
+      }),
+    );
   };
 
   const handleParseShareLink = async () => {
@@ -1267,8 +1296,42 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
             />
             <span>{t('transfer.exportPlaylist')}</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'local_folders'}
+            onClick={() => {
+              stopPreviewAudio();
+              setActiveTab('local_folders');
+            }}
+            className={cn(
+              'flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+              activeTab === 'local_folders'
+                ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+            )}
+          >
+            <HardDrive
+              className={cn(
+                'size-4 shrink-0',
+                activeTab === 'local_folders'
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-400 dark:text-zinc-500',
+              )}
+            />
+            <span>{t('transfer.tabLocalFolders')}</span>
+          </button>
         </div>
       </div>
+
+      {activeTab === 'local_folders' && (
+        <LocalMusicFolderPanel
+          accounts={accounts}
+          onNotify={onNotify}
+          onImportFolderTracks={handleImportLocalFolderTracks}
+        />
+      )}
 
       {/* ====================================================================
           TAB 1: PLAYLIST IMPORT
@@ -1395,7 +1458,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept=".m3u8,.m3u,.csv,.tsv,.txt"
+                      accept=".m3u8,.m3u,.csv,.tsv,.txt,.xml,.plist"
                       onChange={handleFileInputChange}
                       className="hidden"
                     />
@@ -1895,6 +1958,36 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                     </div>
                   }
                 />
+                {parseResult.availablePlaylists && parseResult.availablePlaylists.length > 1 && (
+                  <div className="px-5 py-2.5 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11.5px] text-slate-500 dark:text-zinc-400 mr-1">
+                      {t('transfer.xmlPlaylistsLabel')}
+                    </span>
+                    {parseResult.availablePlaylists.map((pl) => {
+                      const isAll = pl.name === '__ALL_LIBRARY_TRACKS__';
+                      const label = isAll ? t('transfer.xmlAllLibraryTracks') : pl.name;
+                      const active =
+                        (!isAll && parseResult.playlistName === pl.name) ||
+                        (isAll && parseResult.playlistName === 'Apple Music Library XML');
+                      return (
+                        <button
+                          key={pl.name}
+                          type="button"
+                          disabled={parsing}
+                          onClick={() => void handleParseFile(pl.name)}
+                          className={cn(
+                            'px-2.5 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer',
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-blue-400',
+                          )}
+                        >
+                          {label} ({pl.trackCount})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <CardBody className="space-y-4">
                   {parseResult.warnings.length > 0 && (
@@ -2911,7 +3004,7 @@ export function PlaylistTransferPage({ accounts, onNotify }: PlaylistTransferPag
                 <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                   {t('transfer.chooseExportFormat')}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {EXPORT_FORMAT_CARDS.map((card) => {
                     const Icon = card.icon;
                     const active = exportFormat === card.value;
