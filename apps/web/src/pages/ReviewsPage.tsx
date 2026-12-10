@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -12,6 +12,7 @@ import {
   Eye,
   Inbox,
   Keyboard,
+  Layers,
   Loader2,
   Pause,
   Play,
@@ -37,6 +38,7 @@ import {
 import { api } from '../api';
 import { localizeMatchReason, useI18n, type TranslationKey } from '../lib/i18n';
 import { formatDuration, PlatformBadge, VersionBadge } from '../components/Badges';
+import { PlatformLogo } from '../components/PlatformLogos';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
   Button,
@@ -239,8 +241,9 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
   const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
   const [openEmbedKey, setOpenEmbedKey] = useState<string | null>(null);
 
-  // Keyboard focus mode
+  // Keyboard focus mode & active target tab per merged source-track group
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
+  const [activeGroupItemId, setActiveGroupItemId] = useState<Record<string, string>>({});
 
   const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
@@ -331,6 +334,40 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
   const totalUnresolved = counts.actionable + counts.unmatched;
   const isResolvedBucket = activeBucket === 'resolved';
 
+  // Group items sharing the same source track (across multiple target rules/platforms or duplicate source IDs)
+  // into a single visual card so users never confuse multi-target reviews with duplicate rows.
+  const reviewGroups = useMemo(() => {
+    const normGroupToken = (raw: string) =>
+      raw
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/[\s\p{P}]+/gu, '')
+        .trim();
+    const groups: Array<{
+      key: string;
+      sourceTrack: CanonicalTrack;
+      items: ReviewItemDto[];
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const item of items) {
+      const normTitle = normGroupToken(item.sourceTrack.title);
+      const normArtists = normGroupToken(item.sourceTrack.artists.join('/'));
+      const key =
+        normTitle && normArtists
+          ? `${item.sourceTrack.platform}::${normTitle}::${normArtists}::${item.sourceTrack.versionType}`
+          : `${item.sourceTrack.platform}::${item.sourceTrack.trackId}`;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        const entry = { key, sourceTrack: item.sourceTrack, items: [item] };
+        byKey.set(key, entry);
+        groups.push(entry);
+      }
+    }
+    return groups;
+  }, [items]);
+
   // Clamp focus index and prune selection when current page items change
   useEffect(() => {
     const validIds = new Set(items.map((r) => r.id));
@@ -339,10 +376,10 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
       return next.length === prev.length ? prev : next;
     });
     setFocusedIndex((prev) => {
-      if (items.length === 0) return 0;
-      return Math.min(prev, items.length - 1);
+      if (reviewGroups.length === 0) return 0;
+      return Math.min(prev, reviewGroups.length - 1);
     });
-  }, [items]);
+  }, [items, reviewGroups.length]);
 
   const selectedSet = new Set(selectedIds);
   const pageIds = items.map((r) => r.id);
@@ -387,26 +424,32 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
     });
   };
 
-  const toggleSelectItem = (id: string, index: number, shiftKey: boolean) => {
+  const toggleSelectGroup = (groupIndex: number, shiftKey: boolean) => {
+    const targetGroup = reviewGroups[groupIndex];
+    if (!targetGroup) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      const willSelect = !next.has(id);
-      if (shiftKey && lastClickedIndexRef.current !== null) {
-        const start = Math.min(lastClickedIndexRef.current, index);
-        const end = Math.max(lastClickedIndexRef.current, index);
-        for (let i = start; i <= end; i++) {
-          const itemId = items[i]?.id;
-          if (!itemId) continue;
-          if (willSelect) next.add(itemId);
-          else next.delete(itemId);
+      const allInGroupSelected = targetGroup.items.every((it) => next.has(it.id));
+      const willSelect = !allInGroupSelected;
+      const start =
+        shiftKey && lastClickedIndexRef.current !== null
+          ? Math.min(lastClickedIndexRef.current, groupIndex)
+          : groupIndex;
+      const end =
+        shiftKey && lastClickedIndexRef.current !== null
+          ? Math.max(lastClickedIndexRef.current, groupIndex)
+          : groupIndex;
+      for (let gi = start; gi <= end; gi++) {
+        const g = reviewGroups[gi];
+        if (!g) continue;
+        for (const it of g.items) {
+          if (willSelect) next.add(it.id);
+          else next.delete(it.id);
         }
-      } else {
-        if (willSelect) next.add(id);
-        else next.delete(id);
       }
       return [...next];
     });
-    lastClickedIndexRef.current = index;
+    lastClickedIndexRef.current = groupIndex;
   };
 
   const toggleSelectAllPage = () => {
@@ -640,6 +683,19 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
     }
   };
 
+  const handleIgnoreGroup = async (groupItems: ReviewItemDto[]) => {
+    const ids = groupItems.map((it) => it.id);
+    if (ids.length === 0) return;
+    if (ids.length === 1) {
+      await handleIgnore(ids[0]!);
+      return;
+    }
+    await runBatchResolve(ids, 'ignore', 'ignore', {
+      success: (count) => t('reviews.batchIgnoreSuccess', { count }),
+      partial: (ok, fail, errPart) => t('reviews.batchIgnorePartial', { ok, fail, errPart }),
+    });
+  };
+
   const handleIgnore = useCallback(
     async (reviewId: string) => {
       setBusyId(reviewId);
@@ -710,7 +766,13 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
 
   // Keyboard shortcuts for rapid triage in unresolved buckets
   useEffect(() => {
-    if (isResolvedBucket || items.length === 0) return;
+    if (isResolvedBucket || reviewGroups.length === 0) return;
+    const getActiveItemForGroup = (groupIdx: number): ReviewItemDto | undefined => {
+      const group = reviewGroups[groupIdx];
+      if (!group) return undefined;
+      const selectedId = activeGroupItemId[group.key];
+      return group.items.find((it) => it.id === selectedId) ?? group.items[0];
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -728,31 +790,31 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
       const key = e.key.toLowerCase();
       if (key === 'j') {
         e.preventDefault();
-        setFocusedIndex((prev) => Math.min(items.length - 1, prev + 1));
+        setFocusedIndex((prev) => Math.min(reviewGroups.length - 1, prev + 1));
       } else if (key === 'k') {
         e.preventDefault();
         setFocusedIndex((prev) => Math.max(0, prev - 1));
       } else if (key === 'a') {
-        const current = items[focusedIndex];
+        const current = getActiveItemForGroup(focusedIndex);
         if (current && current.candidates.length > 0) {
           e.preventDefault();
           void handleSelectCandidate(current.id, 0);
         }
       } else if (key === '1' || key === '2' || key === '3') {
         const idx = Number(key) - 1;
-        const current = items[focusedIndex];
+        const current = getActiveItemForGroup(focusedIndex);
         if (current && current.candidates[idx]) {
           e.preventDefault();
           void handleSelectCandidate(current.id, idx);
         }
       } else if (key === 'x') {
-        const current = items[focusedIndex];
+        const current = getActiveItemForGroup(focusedIndex);
         if (current) {
           e.preventDefault();
           void handleIgnore(current.id);
         }
       } else if (key === 'b') {
-        const current = items[focusedIndex];
+        const current = getActiveItemForGroup(focusedIndex);
         const topCand = current?.candidates[0];
         if (
           current &&
@@ -768,7 +830,8 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isResolvedBucket,
-    items,
+    reviewGroups,
+    activeGroupItemId,
     focusedIndex,
     busyId,
     batchBusyAction,
@@ -1398,7 +1461,10 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
         )
       ) : (
         <div className={cn('space-y-4 transition-opacity', loadingList && 'opacity-65')}>
-          {items.map((item, itemIdx) => {
+          {reviewGroups.map((group, groupIdx) => {
+            const isMerged = group.items.length > 1;
+            const preferredId = activeGroupItemId[group.key];
+            const item = group.items.find((it) => it.id === preferredId) ?? group.items[0]!;
             const reasonCfg =
               item.reason in REASON_CONFIG ? REASON_CONFIG[item.reason as KnownReason] : undefined;
             const reasonMeta = reasonCfg
@@ -1410,39 +1476,60 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
             const targetPlaylistName =
               item.direction === 'REVERSE' ? rule?.sourcePlaylistName : rule?.targetPlaylistName;
             const isSearchOpen = searchOpenFor === item.id;
-            const isBusy = busyId === item.id || batchBusyAction !== null || triageApplying;
-            const isSelected = selectedSet.has(item.id);
-            const isFocused = !isResolvedBucket && focusedIndex === itemIdx;
+            const isBusy =
+              group.items.some((it) => busyId === it.id) ||
+              batchBusyAction !== null ||
+              triageApplying;
+            const selectedInGroupCount = group.items.filter((it) => selectedSet.has(it.id)).length;
+            const isSelected = selectedInGroupCount === group.items.length;
+            const isIndeterminate =
+              selectedInGroupCount > 0 && selectedInGroupCount < group.items.length;
+            const isFocused = !isResolvedBucket && focusedIndex === groupIdx;
+
+            const uniqueTargetPlatforms = Array.from(
+              new Set(
+                group.items
+                  .map((it) => {
+                    const r = ruleMap.get(it.ruleId);
+                    return it.direction === 'REVERSE' ? r?.sourcePlatform : r?.targetPlatform;
+                  })
+                  .filter((p): p is NonNullable<typeof p> => Boolean(p)),
+              ),
+            );
 
             return (
               <div
-                key={item.id}
+                key={group.key}
                 onClick={() => {
-                  if (!isResolvedBucket) setFocusedIndex(itemIdx);
+                  if (!isResolvedBucket) setFocusedIndex(groupIdx);
                 }}
               >
               <Card
                 className={cn(
-                  'transition-all',
-                  isSelected &&
+                  'transition-colors',
+                  (isSelected || isIndeterminate) &&
                     'border-blue-400/80 dark:border-blue-500/70 ring-1 ring-blue-500/15',
                   isFocused &&
                     !isSelected &&
+                    !isIndeterminate &&
                     'border-blue-300/80 dark:border-blue-700/70 ring-2 ring-blue-500/10',
                 )}
               >
-                {/* Item Header */}
+                {/* Item / Merged Group Header */}
                 <div className="px-4 py-3 sm:px-5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 flex-wrap min-w-0">
                     {!isResolvedBucket && (
                       <input
                         type="checkbox"
                         checked={isSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = isIndeterminate;
+                        }}
                         disabled={batchBusyAction !== null}
                         onChange={() => {}}
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleSelectItem(item.id, itemIdx, e.shiftKey);
+                          toggleSelectGroup(groupIdx, e.shiftKey);
                         }}
                         aria-label={t('reviews.select2', {
                           sourceTrackTitle: item.sourceTrack.title,
@@ -1450,48 +1537,75 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                         className="rounded border-slate-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
                       />
                     )}
-                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                      {item.ruleName}
-                    </span>
-                    <PlatformBadge platform={item.sourceTrack.platform} />
-                    {targetPlatform && (
+                    {isMerged ? (
                       <>
-                        <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
-                        <PlatformBadge platform={targetPlatform} />
+                        <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate max-w-[260px]">
+                          {group.sourceTrack.title}
+                        </span>
+                        <PlatformBadge platform={group.sourceTrack.platform} />
+                        {uniqueTargetPlatforms.length > 0 && (
+                          <>
+                            <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                            <div className="inline-flex items-center gap-1.5 flex-wrap">
+                              {uniqueTargetPlatforms.map((plat) => (
+                                <PlatformBadge key={plat} platform={plat} />
+                              ))}
+                            </div>
+                          </>
+                        )}
+                        <Pill tone="info">
+                          <Layers className="size-3" />
+                          {t('reviews.mergedTargetsBadge', { count: group.items.length })}
+                        </Pill>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                          {item.ruleName}
+                        </span>
+                        <PlatformBadge platform={item.sourceTrack.platform} />
+                        {targetPlatform && (
+                          <>
+                            <ArrowRight className="size-3 text-slate-400 dark:text-zinc-500 shrink-0" />
+                            <PlatformBadge platform={targetPlatform} />
+                          </>
+                        )}
+                        {item.direction === 'REVERSE' && (
+                          <Pill tone="info">{t('reviews.reverseBA')}</Pill>
+                        )}
+                        <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
                       </>
                     )}
-                    {item.direction === 'REVERSE' && (
-                      <Pill tone="info">{t('reviews.reverseBA')}</Pill>
-                    )}
-                    <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>
                     {isResolvedBucket && <Pill tone="success">{t('reviews.bucket.resolved')}</Pill>}
                   </div>
 
                   {!isResolvedBucket && (
                     <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (isSearchOpen) {
-                            setSearchOpenFor(null);
-                            setManualSearchedFor(null);
-                            setManualError(null);
-                          } else {
-                            setSearchOpenFor(item.id);
-                            setManualQuery(
-                              `${item.sourceTrack.title} ${item.sourceTrack.artists[0] ?? ''}`,
-                            );
-                            setManualResults([]);
-                            setManualSearchedFor(null);
-                            setManualError(null);
-                          }
-                        }}
-                      >
-                        <Search className="size-3.5" />
-                        {isSearchOpen ? t('reviews.hideSearch') : t('reviews.searchTarget')}
-                      </Button>
+                      {!isMerged && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isSearchOpen) {
+                              setSearchOpenFor(null);
+                              setManualSearchedFor(null);
+                              setManualError(null);
+                            } else {
+                              setSearchOpenFor(item.id);
+                              setManualQuery(
+                                `${item.sourceTrack.title} ${item.sourceTrack.artists[0] ?? ''}`,
+                              );
+                              setManualResults([]);
+                              setManualSearchedFor(null);
+                              setManualError(null);
+                            }
+                          }}
+                        >
+                          <Search className="size-3.5" />
+                          {isSearchOpen ? t('reviews.hideSearch') : t('reviews.searchTarget')}
+                        </Button>
+                      )}
 
                       <Button
                         variant="ghost"
@@ -1499,12 +1613,18 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                         disabled={isBusy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleIgnore(item.id);
+                          if (isMerged) {
+                            void handleIgnoreGroup(group.items);
+                          } else {
+                            void handleIgnore(item.id);
+                          }
                         }}
                         className="text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
                       >
                         <XCircle className="size-3.5" />
-                        {t('reviews.ignore2')}
+                        {isMerged
+                          ? t('reviews.ignoreAllTargets', { count: group.items.length })
+                          : t('reviews.ignore2')}
                       </Button>
                     </div>
                   )}
@@ -1612,6 +1732,72 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
 
                   {/* Candidates & Manual Search */}
                   <div className="lg:col-span-8 min-w-0 space-y-3">
+                    {/* Merged Multi-Target Switcher (shown only when same source song appears in 2+ rules) */}
+                    {isMerged && (
+                      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800">
+                        {group.items.map((subItem, subIdx) => {
+                          const subRule = ruleMap.get(subItem.ruleId);
+                          const subTargetPlatform =
+                            subItem.direction === 'REVERSE'
+                              ? subRule?.sourcePlatform
+                              : subRule?.targetPlatform;
+                          const subPlaylistName =
+                            subItem.direction === 'REVERSE'
+                              ? subRule?.sourcePlaylistName
+                              : subRule?.targetPlaylistName;
+                          const subActive = subItem.id === item.id;
+                          const topPct =
+                            subItem.candidates.length > 0
+                              ? `${Math.round((subItem.candidates[0]?.score ?? 0) * 100)}%`
+                              : t('reviews.noCandidatesShort');
+                          return (
+                            <button
+                              key={subItem.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveGroupItemId((prev) => ({
+                                  ...prev,
+                                  [group.key]: subItem.id,
+                                }));
+                              }}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer max-w-full',
+                                subActive
+                                  ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-blue-500/35'
+                                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+                              )}
+                            >
+                              {subTargetPlatform && (
+                                <PlatformLogo platform={subTargetPlatform} className="size-3.5 shrink-0" />
+                              )}
+                              <span className="truncate max-w-[160px]">
+                                {subRule?.name ?? subItem.ruleName}
+                                {group.items.filter((x) => x.ruleId === subItem.ruleId).length > 1
+                                  ? ` #${subIdx + 1}`
+                                  : ''}
+                              </span>
+                              {subPlaylistName && (
+                                <span className="hidden sm:inline text-[11px] text-slate-400 dark:text-zinc-500 truncate max-w-[110px]">
+                                  · {subPlaylistName}
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  'px-1.5 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums shrink-0',
+                                  subItem.candidates.length > 0
+                                    ? 'bg-slate-100 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300'
+                                    : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300',
+                                )}
+                              >
+                                {topPct}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
@@ -1623,12 +1809,54 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                             {targetPlaylistName}
                           </span>
                         )}
+                        {isMerged && <Pill tone={reasonMeta.tone}>{reasonMeta.label}</Pill>}
                         <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
                           {t('reviews.topCandidates', {
                             candidatesLength: item.candidates.length,
                           })}
                         </span>
                       </div>
+
+                      {isMerged && !isResolvedBucket && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isSearchOpen) {
+                                setSearchOpenFor(null);
+                                setManualSearchedFor(null);
+                                setManualError(null);
+                              } else {
+                                setSearchOpenFor(item.id);
+                                setManualQuery(
+                                  `${item.sourceTrack.title} ${item.sourceTrack.artists[0] ?? ''}`,
+                                );
+                                setManualResults([]);
+                                setManualSearchedFor(null);
+                                setManualError(null);
+                              }
+                            }}
+                          >
+                            <Search className="size-3" />
+                            {isSearchOpen ? t('reviews.hideSearch') : t('reviews.searchTarget')}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleIgnore(item.id);
+                            }}
+                            className="text-slate-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                          >
+                            <XCircle className="size-3" />
+                            {t('reviews.ignoreThisTarget')}
+                          </Button>
+                        </div>
+                      )}
                     </div>
 
                     {item.selectedTargetTrack && isResolvedBucket && (

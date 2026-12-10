@@ -317,6 +317,30 @@ export function registerReviewRoutes(
       filtered.sort((a, b) => b.row.createdAt - a.row.createdAt);
     }
 
+    // Keep sibling review items for the exact same source track (targeting different rules/platforms)
+    // adjacent right after their first appearance so the UI can merge them into one card on the same page.
+    if (filtered.length > 1) {
+      const bySourceKey = new Map<string, EnrichedRow[]>();
+      for (const entry of filtered) {
+        const sk = entry.mapping.sourceTrackKey;
+        const arr = bySourceKey.get(sk);
+        if (arr) {
+          arr.push(entry);
+        } else {
+          bySourceKey.set(sk, [entry]);
+        }
+      }
+      const clustered: EnrichedRow[] = [];
+      const emitted = new Set<string>();
+      for (const entry of filtered) {
+        const sk = entry.mapping.sourceTrackKey;
+        if (emitted.has(sk)) continue;
+        emitted.add(sk);
+        clustered.push(...(bySourceKey.get(sk) ?? [entry]));
+      }
+      filtered = clustered;
+    }
+
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
