@@ -409,6 +409,76 @@ export function stringSimilarity(a: string, b: string): number {
   return dice;
 }
 
+const CJK_DIGIT_MAP: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+const CJK_UNIT_MAP: Record<string, number> = {
+  十: 10,
+  百: 100,
+  千: 1000,
+  万: 10000,
+};
+
+function parseChineseNumeralRun(run: string): string {
+  // Pure digit-by-digit sequence (e.g. 二零零二 / 一九九九 -> 2002 / 1999)
+  if (!/[十百千万]/.test(run)) {
+    return [...run].map((ch) => String(CJK_DIGIT_MAP[ch] ?? ch)).join('');
+  }
+  let total = 0;
+  let section = 0;
+  let currentDigit = 0;
+  let hasDigit = false;
+
+  for (const ch of run) {
+    if (ch in CJK_DIGIT_MAP) {
+      currentDigit = CJK_DIGIT_MAP[ch]!;
+      hasDigit = true;
+    } else if (ch in CJK_UNIT_MAP) {
+      const unit = CJK_UNIT_MAP[ch]!;
+      if (unit === 10000) {
+        section = (section + (hasDigit ? currentDigit : 1)) * 10000;
+        total += section;
+        section = 0;
+      } else {
+        const factor = hasDigit ? currentDigit : unit === 10 ? 1 : 0;
+        section += factor * unit;
+      }
+      currentDigit = 0;
+      hasDigit = false;
+    }
+  }
+  if (hasDigit) {
+    section += currentDigit;
+  }
+  return String(total + section);
+}
+
+/**
+ * Converts Chinese numerals and fullwidth ASCII digits to standard Arabic digits
+ * for title equivalence checks (e.g. "十七歲" <-> "17岁", "一千年以后" <-> "1000年以后",
+ * "二零零二年" <-> "2002年", "第一天" <-> "第1天").
+ */
+export function normalizeChineseNumeralsToArabic(raw: string): string {
+  const simplified = toSimplifiedChinese(raw).replace(/[０-９]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0xfee0),
+  );
+  return simplified.replace(/[零〇一二两三四五六七八九十百千万]+/g, (run) =>
+    parseChineseNumeralRun(run),
+  );
+}
+
 export function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): number {
   const sourceTitles = [
     ...extractTitleVariants(source.title),
@@ -424,6 +494,22 @@ export function titleSimilarity(source: CanonicalTrack, candidate: CanonicalTrac
     for (const ct of candTitles) {
       const sim = stringSimilarity(st, ct);
       if (sim > best) best = sim;
+
+      // Cross-numeral title equivalence (e.g. "17岁" <-> "十七歲", "第1天" <-> "第一天")
+      // Only activate when one side uses Arabic/fullwidth digits and the other uses Chinese numerals,
+      // and both sides resolve to the exact same numeric sequence so "17岁" never boosts "十八岁".
+      const stHasDigits = /[0-9０-９]/.test(st);
+      const ctHasDigits = /[0-9０-９]/.test(ct);
+      if (stHasDigits !== ctHasDigits) {
+        const na = normalizeChineseNumeralsToArabic(st);
+        const nb = normalizeChineseNumeralsToArabic(ct);
+        const numsA = na.match(/\d+/g)?.join(',') ?? '';
+        const numsB = nb.match(/\d+/g)?.join(',') ?? '';
+        if (numsA && numsA === numsB) {
+          const numSim = stringSimilarity(na, nb);
+          if (numSim > best) best = numSim;
+        }
+      }
     }
   }
   return best;

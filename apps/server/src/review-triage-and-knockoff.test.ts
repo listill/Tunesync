@@ -30,7 +30,9 @@ import {
   detectArtistKnockoffPair,
   evaluatePreSyncSanityGuard,
   matchTrackAcrossPlatforms,
+  normalizeChineseNumeralsToArabic,
   scoreCandidates,
+  titleSimilarity,
 } from './core/matcher.js';
 import { classifyReviewBucket } from './core/review-triage.js';
 import { encryptJson } from './db/crypto.js';
@@ -392,6 +394,55 @@ describe('Anti-Knockoff Artist Guard & Full-Metadata Matching', () => {
       });
       expect(bucket).toBe('unmatched');
     }
+  });
+
+  it('matches Arabic vs Chinese numeral titles (17岁 <-> 十七歲) at 100% without false-matching different numbers (17岁 vs 十八歲)', () => {
+    expect(normalizeChineseNumeralsToArabic('十七歲')).toBe('17岁');
+    expect(normalizeChineseNumeralsToArabic('一千年以后')).toBe('1000年以后');
+    expect(normalizeChineseNumeralsToArabic('二零零二年的第一场雪')).toBe('2002年的第1场雪');
+    expect(normalizeChineseNumeralsToArabic('三百六十五里路')).toBe('365里路');
+
+    const src17 = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'qq-17',
+      title: '17岁',
+      artists: ['刘德华'],
+      album: '如果有一天',
+      durationMs: 240_000,
+    });
+    const cand17 = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-17',
+      title: '十七歲',
+      artists: ['劉德華'],
+      album: '如果有一天',
+      durationMs: 240_000,
+    });
+    const cand18 = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-18',
+      title: '十八歲',
+      artists: ['劉德華'],
+      album: '如果有一天',
+      durationMs: 240_000,
+    });
+
+    expect(titleSimilarity(src17, cand17)).toBe(1);
+    expect(titleSimilarity(src17, cand18)).toBeLessThan(0.4);
+
+    const scored = scoreCandidates({
+      rawCandidates: [cand18, cand17],
+      sourceTrack: src17,
+      desiredVersion: 'STUDIO',
+      effectivePriorities: ['STUDIO', 'LIVE'],
+      needsCrossVersion: false,
+      usedIsrcExactHit: false,
+      dynamicAliases: [],
+      llmEnabled: true,
+    });
+    expect(scored[0]?.track.trackId).toBe('sp-17');
+    expect(scored[0]!.score).toBeGreaterThanOrEqual(0.98);
+    expect(scored[1]!.score).toBeLessThan(0.4);
   });
 });
 
