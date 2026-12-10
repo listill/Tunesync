@@ -58,15 +58,15 @@ const ACOUSTIC_PATTERNS = [
 
 // Explicit live tags attached as suffix/brackets in title or subtitle
 const TITLE_LIVE_PATTERNS = [
-  /[\(（\[【]\s*(?:live|现场|现场版|live版|演唱会|音乐节|巡演|打歌|直拍)[^\)）\]】]*[\)）\]】]/i,
-  /[-–—]\s*(?:live(?:\s+(?:at|in|from|on|version|recording|session|\d{4}))?|现场版?|演唱会)/i,
+  /[\(（\[【][^\)）\]】]*(?:\blive\b|live版|现场|现场版|演唱会|音乐节|音乐会|巡演|巡回|迷笛|草莓音乐|麦田音乐|跨年晚会|打歌|直拍|music\s*festival|in\s*concert|world\s*tour|from\s+the\s+first\s+take|tiny\s*desk)[^\)）\]】]*[\)）\]】]/i,
+  /[-–—]\s*(?:live(?:\s+(?:at|in|from|on|version|recording|session|\d{4}))?|from\s+the\s+first\s+take|tiny\s*desk|现场版?|演唱会|音乐节)/i,
   /\blive\s+(?:at|in|from|on|version|recording|session)\b/i,
   /(?:^|\s)live版$/i,
 ];
 
 // Album or subtitle indicators strongly signaling a live performance or music variety show
 const ALBUM_OR_SUBTITLE_LIVE_PATTERNS = [
-  /(?:演唱会|巡回演唱会|世界巡回|巡演|音乐会|音乐节|红馆|鸟巢|小巨蛋|工体|梅赛德斯|现场实录|live\s*in|live\s*at|concert|world\s*tour|tiny\s*desk|the\s*first\s*take|in\s*concert)/i,
+  /(?:演唱会|巡回演唱会|世界巡回|巡演|音乐会|音乐节|迷笛|草莓音乐|麦田音乐|红馆|鸟巢|小巨蛋|工体|梅赛德斯|现场实录|live\s*in|live\s*at|concert|music\s*festival|world\s*tour|tiny\s*desk|the\s*first\s*take|in\s*concert)/i,
   /(?:我是歌手|歌手\s*20\d{2}|声生不息|乐队的夏天|中国好声音|天赐的声音|我们的歌|梦想的声音|蒙面唱将|时光音乐会|披荆斩棘|乘风破浪|跨年演唱会|跨年晚会|春晚|中秋晚会|音综)/i,
   /\blive\b/i,
 ];
@@ -127,9 +127,9 @@ export function cleanTrackTitle(title: string): string {
   const normalized = title.normalize('NFKC').trim();
   // Preserve authentic Japanese Kanji (e.g. 駆, 櫻, 廣) when title contains Kana so Apple Music/Spotify JP search stays exact
   let cleaned = KANA_RE.test(normalized) ? normalized : toSimplifiedChinese(normalized);
-  // Remove bracketed annotations like (Live), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
+  // Remove bracketed annotations like (Live), (2013长江迷笛音乐节), (电视剧《xxx》主题曲), [Remastered], (feat. xxx)
   cleaned = cleaned.replace(
-    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|\d{4})[^\)）\]】]*[\)）\]】]/gi,
+    /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|音乐节|音乐会|迷笛|草莓|巡演|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|\d{4})[^\)）\]】]*[\)）\]】]/gi,
     ' ',
   );
   // Remove trailing " - Live ...", " - Remastered ...", " - From ...", " - 国语"

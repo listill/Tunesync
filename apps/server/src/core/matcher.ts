@@ -537,6 +537,58 @@ export function areTitlesMutuallyExclusive(
   return false;
 }
 
+export function findMissingDuetArtists(
+  sourceTrack: CanonicalTrack,
+  targetTrack: CanonicalTrack,
+  dynamicAliases: string[] = [],
+  customAliasLookup?: Map<string, Set<string>>,
+): string[] {
+  if (sourceTrack.artists.length < 2) return [];
+
+  // Deduplicate source artists that refer to the same person via aliases (e.g. ["周杰伦", "Jay Chou"])
+  const distinctSource: string[] = [];
+  for (const raw of sourceTrack.artists) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const isDup = distinctSource.some(
+      (existing) => artistSimilarity([existing], [trimmed], dynamicAliases, customAliasLookup) >= 0.85,
+    );
+    if (!isDup) distinctSource.push(trimmed);
+  }
+  if (distinctSource.length < 2) return [];
+  if (targetTrack.artists.length >= distinctSource.length) {
+    // Still verify every distinct source artist is represented
+    const missing = distinctSource.filter((sa) => {
+      if (artistSimilarity([sa], targetTrack.artists, dynamicAliases, customAliasLookup) >= 0.7) {
+        return false;
+      }
+      const normTitle = normalizeComparable(targetTrack.title);
+      const inTitle = getArtistAliases(sa, dynamicAliases).some((al) => {
+        const na = normalizeComparable(al);
+        return na.length >= 2 && normTitle.includes(na);
+      });
+      return !inTitle;
+    });
+    return missing;
+  }
+
+  const normTitle = normalizeComparable(targetTrack.title);
+  const missing: string[] = [];
+  for (const sa of distinctSource) {
+    if (artistSimilarity([sa], targetTrack.artists, dynamicAliases, customAliasLookup) >= 0.7) {
+      continue;
+    }
+    const inTitle = getArtistAliases(sa, dynamicAliases).some((al) => {
+      const na = normalizeComparable(al);
+      return na.length >= 2 && normTitle.includes(na);
+    });
+    if (!inTitle) {
+      missing.push(sa);
+    }
+  }
+  return missing;
+}
+
 export function detectArtistKnockoffPair(
   sourceArtists: string[],
   candArtists: string[],
@@ -956,6 +1008,12 @@ export function scoreCandidates(params: {
           : 0
       : 0;
 
+    const missingDuetArtists =
+      !isrcMatched && !candIsVideo && !titleMutuallyExclusive
+        ? findMissingDuetArtists(sourceTrack, cand, dynamicAliases, customAliasLookup)
+        : [];
+    const duetPenalty = missingDuetArtists.length > 0 && sArtist >= 0.7 ? 0.1 : 0;
+
     const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
     const titlePenalty = titleMutuallyExclusive ? 0.35 : 0;
     const baseScore =
@@ -965,7 +1023,8 @@ export function scoreCandidates(params: {
       0.2 * sVer +
       metadataBonus -
       artistPenalty -
-      titlePenalty;
+      titlePenalty -
+      duetPenalty;
     const rawTotal = titleMutuallyExclusive
       ? Math.min(baseScore + (videoEval?.delta ?? 0), 0.32)
       : baseScore + (videoEval?.delta ?? 0);
@@ -991,6 +1050,9 @@ export function scoreCandidates(params: {
     }
     if (sAlbum >= 0.85 && !knockoffCheck.isKnockoff && !titleMutuallyExclusive) {
       reasonParts.push('专辑吻合');
+    }
+    if (missingDuetArtists.length > 0 && sArtist >= 0.7) {
+      reasonParts.push(`合唱缺主唱(${missingDuetArtists.join(' / ')})`);
     }
     reasonParts.push(`版本判定=${cls.versionType}(${cls.reason})`);
     if (videoEval && videoEval.reasons.length > 0) {
@@ -1158,6 +1220,20 @@ export function evaluatePreSyncSanityGuard(params: {
     return `防偏差拦截：歌手不一致（源曲：${sourceTrack.artists.join(' / ')}，候选：${targetTrack.artists.join(' / ')}），已转入待审核`;
   }
 
+  // 1.5) Multi-artist duet/collaboration downgrade guard (e.g. 蔡依林 / 五月天 "玫瑰少年 (Live)" -> solo 五月天 Studio):
+  // Same-lineup Live <-> Studio silently syncs by rank, but dropping a lead collaborator changes the recording fundamentally.
+  if (!targetIsVideo && sourceTrack.artists.length >= 2) {
+    const missingDuet = findMissingDuetArtists(
+      sourceTrack,
+      cleanedTarget,
+      dynamicAliases,
+      customAliasLookup,
+    );
+    if (missingDuet.length > 0) {
+      return `防偏差拦截：合唱变独唱（缺失主唱：${missingDuet.join(' / ')}），已转入待审核`;
+    }
+  }
+
   // 2) Severe duration mismatch guardrail for music streaming platforms (video platforms already run stricter video-matcher guard)
   if (
     !targetIsVideo &&
@@ -1177,7 +1253,7 @@ export function evaluatePreSyncSanityGuard(params: {
         candidate.versionType === 'STUDIO');
     let maxAllowedSec = 35;
     if (isCrossVersion && sameArtistStrong && titleStrongMatch) {
-      maxAllowedSec = 150;
+      maxAllowedSec = 180;
     } else if (
       sameArtistStrong &&
       titleStrongMatch &&
@@ -1371,13 +1447,26 @@ export async function matchTrackAcrossPlatforms(params: {
     const knownEnglishAlias = getEnglishArtistAlias(primaryArtist, dynamicAliases);
     const knownChineseAlias = getChineseArtistAlias(primaryArtist);
 
-    // Pass 1: Use best localized artist script (including free Deezer/iTunes English artist hint!) for the target platform
-    const pass1Artist =
-      preferEnglishArtistFirst && knownEnglishAlias
-        ? knownEnglishAlias
-        : preferChineseArtistFirst
-          ? knownChineseAlias || toSimplifiedChinese(primaryArtist)
-          : primaryArtist;
+    // Pass 1: Use best localized artist script (including free Deezer/iTunes English artist hint!) for the target platform.
+    // For multi-artist duets/collaborations (e.g. 蔡依林 / 五月天), include up to 2 distinct localized artists in Pass 1
+    // so target search retrieves the actual duet version first when available.
+    const localizeSearchArtist = (rawArtist: string, extraDyn: string[] = []): string => {
+      const en = getEnglishArtistAlias(rawArtist, extraDyn);
+      const zh = getChineseArtistAlias(rawArtist);
+      if (preferEnglishArtistFirst && en) return en;
+      if (preferChineseArtistFirst) return zh || toSimplifiedChinese(rawArtist);
+      return rawArtist;
+    };
+    const pass1Artist = localizeSearchArtist(primaryArtist, dynamicAliases);
+    const pass1Artists: string[] = [];
+    if (!targetIsVideo && matchingSourceTrack.artists.length >= 2) {
+      for (const a of matchingSourceTrack.artists.slice(0, 2)) {
+        const loc = localizeSearchArtist(a, a === primaryArtist ? dynamicAliases : []);
+        if (loc && !pass1Artists.includes(loc)) pass1Artists.push(loc);
+      }
+    } else if (pass1Artist) {
+      pass1Artists.push(pass1Artist);
+    }
     const pass1Title =
       preferChineseArtistFirst && !/[\u3040-\u30ff\uac00-\ud7af]/.test(primaryQueryTitle)
         ? toSimplifiedChinese(primaryQueryTitle)
@@ -1385,7 +1474,7 @@ export async function matchTrackAcrossPlatforms(params: {
     let textSearchCalls = 0;
     const firstPass = await targetAdapter.searchTracks(targetAccount, {
       title: pass1Title,
-      artists: pass1Artist ? [pass1Artist] : matchingSourceTrack.artists,
+      artists: pass1Artists.length > 0 ? pass1Artists : matchingSourceTrack.artists,
       limit: 10,
       videoOptions: videoOptions ?? undefined,
     });
@@ -1455,6 +1544,17 @@ export async function matchTrackAcrossPlatforms(params: {
           });
           textSearchCalls++;
           for (const c of aliasPass) candidateMap.set(c.trackId, c);
+        } else if (pass1Artists.length >= 2 && pass1Artist) {
+          // If 2-artist duet query didn't yield a strong full-lineup hit, fall back to primary artist query
+          // so solo/alternate editions are still surfaced as candidates for human review.
+          const primaryOnlyPass = await targetAdapter.searchTracks(targetAccount, {
+            title: primaryQueryTitle,
+            artists: [pass1Artist],
+            limit: 10,
+            videoOptions: videoOptions ?? undefined,
+          });
+          textSearchCalls++;
+          for (const c of primaryOnlyPass) candidateMap.set(c.trackId, c);
         } else if (primaryArtist && pass1Artist !== primaryArtist) {
           // When Pass 1 used a translated alias (e.g. "Ronghao Li") and didn't find a strong desired-version hit,
           // retry with the original source artist script (e.g. "李荣浩"), which often recalls Mandopop studio editions on Spotify!

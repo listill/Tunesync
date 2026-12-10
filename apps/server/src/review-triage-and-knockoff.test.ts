@@ -29,11 +29,13 @@ import {
   artistSimilarity,
   detectArtistKnockoffPair,
   evaluatePreSyncSanityGuard,
+  findMissingDuetArtists,
   matchTrackAcrossPlatforms,
   normalizeChineseNumeralsToArabic,
   scoreCandidates,
   titleSimilarity,
 } from './core/matcher.js';
+import { classifyTrackByRules } from './core/classifier/rules.js';
 import { classifyReviewBucket } from './core/review-triage.js';
 import { encryptJson } from './db/crypto.js';
 import {
@@ -443,6 +445,100 @@ describe('Anti-Knockoff Artist Guard & Full-Metadata Matching', () => {
     expect(scored[0]?.track.trackId).toBe('sp-17');
     expect(scored[0]!.score).toBeGreaterThanOrEqual(0.98);
     expect(scored[1]!.score).toBeLessThan(0.4);
+  });
+
+  it('classifies music festival tracks as LIVE and allows same-lineup Live->Studio fallback across 119s duration diff while protecting multi-artist duets from silent solo downgrade', async () => {
+    // 1) Festival Live classification + same-lineup Live -> Studio fallback (杀死那个石家庄人 2013长江迷笛音乐节 7:43 -> 5:44 Studio)
+    const festivalSrc = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'qq-midi',
+      title: '杀死那个石家庄人 (2013长江迷笛音乐节)',
+      artists: ['万能青年旅店'],
+      durationMs: 463_000, // 7:43
+    });
+    expect(classifyTrackByRules(festivalSrc).versionType).toBe('LIVE');
+
+    const studioOnly = makeTrack({
+      platform: 'netease',
+      trackId: 'ne-sjz',
+      title: '杀死那个石家庄人',
+      artists: ['万能青年旅店'],
+      album: '万能青年旅店 同名专辑',
+      durationMs: 344_000, // 5:44 (-119s)
+      versionType: 'STUDIO',
+    });
+    const neAdapter = new MemoryAdapter('netease', [], {}, [studioOnly]);
+    const neAccount: AccountContext<PlatformCredentials> = {
+      id: 'acc-ne-fest',
+      platform: 'netease',
+      displayName: 'NetEase',
+      credentials: { cookie: 'mock' } as PlatformCredentials,
+      storefront: 'cn',
+      authMode: 'cookie',
+    };
+    const festRes = await matchTrackAcrossPlatforms({
+      sourceTrack: festivalSrc,
+      targetAdapter: neAdapter,
+      targetAccount: neAccount,
+      policy: 'KEEP_ORIGINAL',
+      versionPriorities: ['STUDIO', 'LIVE'],
+      strictVersionOnly: false,
+      aiSettings: NO_AI,
+    });
+    expect(festRes.status).toBe('DEGRADED');
+    expect(festRes.selectedCandidate?.track.trackId).toBe('ne-sjz');
+
+    // 2) Multi-artist duet protection (玫瑰少年 (Live) 蔡依林/五月天 -> solo 五月天 must go to NEEDS_REVIEW)
+    const duetSrc = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'qq-rose-duet',
+      title: '玫瑰少年 (Live)',
+      artists: ['蔡依林', '五月天'],
+      durationMs: 235_000,
+      versionType: 'LIVE',
+    });
+    const soloMayday = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-rose-solo',
+      title: '玫瑰少年',
+      artists: ['五月天'],
+      album: '玫瑰少年',
+      durationMs: 235_000,
+      versionType: 'STUDIO',
+    });
+    const fullDuetFeat = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-rose-feat',
+      title: '玫瑰少年 (feat. 蔡依林)',
+      artists: ['五月天'],
+      durationMs: 235_000,
+      versionType: 'STUDIO',
+    });
+
+    expect(findMissingDuetArtists(duetSrc, soloMayday)).toEqual(['蔡依林']);
+    expect(findMissingDuetArtists(duetSrc, fullDuetFeat)).toEqual([]);
+
+    const spAdapterSolo = new MemoryAdapter('spotify', [], {}, [soloMayday]);
+    const spAccount: AccountContext<PlatformCredentials> = {
+      id: 'acc-sp-duet',
+      platform: 'spotify',
+      displayName: 'Spotify',
+      credentials: { cookie: 'mock' } as PlatformCredentials,
+      storefront: 'us',
+      authMode: 'pkce',
+    };
+    const duetRes = await matchTrackAcrossPlatforms({
+      sourceTrack: duetSrc,
+      targetAdapter: spAdapterSolo,
+      targetAccount: spAccount,
+      policy: 'KEEP_ORIGINAL',
+      versionPriorities: ['STUDIO', 'LIVE'],
+      strictVersionOnly: false,
+      aiSettings: NO_AI,
+    });
+    expect(duetRes.status).toBe('NEEDS_REVIEW');
+    expect(duetRes.reason).toContain('合唱变独唱');
+    expect(duetRes.reason).toContain('蔡依林');
   });
 });
 
