@@ -322,6 +322,86 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   return { db, sqlite, dataDir };
 }
 
+export interface RulePlaylistPair {
+  accountId: string;
+  playlistId: string;
+}
+
+function collectExtraSourcePairs(raw: string | null | undefined): RulePlaylistPair[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const pairs: RulePlaylistPair[] = [];
+    for (const item of parsed) {
+      if (item && typeof item === 'object') {
+        const accountId = (item as { accountId?: unknown }).accountId;
+        const playlistId = (item as { playlistId?: unknown }).playlistId;
+        if (typeof accountId === 'string' && accountId.trim() && typeof playlistId === 'string' && playlistId.trim()) {
+          pairs.push({ accountId: accountId.trim(), playlistId: playlistId.trim() });
+        }
+      }
+    }
+    return pairs;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Deletes `dead_track_findings` rows belonging to playlists from a deleted rule,
+ * ONLY when no remaining `sync_rules` or `smart_playlist_rules` still reference
+ * that `(accountId, playlistId)` pair. Leaves findings for other playlists untouched.
+ */
+export function pruneDeadTrackFindingsForUnreferencedPlaylists(
+  ctx: DbContext,
+  candidatePairs: RulePlaylistPair[],
+): number {
+  if (candidatePairs.length === 0) return 0;
+
+  const activeSet = new Set<string>();
+  const remainingRules = ctx.sqlite
+    .prepare(
+      `SELECT source_account_id, source_playlist_id, target_account_id, target_playlist_id, extra_sources_json
+       FROM sync_rules`,
+    )
+    .all() as Array<{
+    source_account_id: string;
+    source_playlist_id: string;
+    target_account_id: string;
+    target_playlist_id: string;
+    extra_sources_json: string | null;
+  }>;
+
+  for (const r of remainingRules) {
+    activeSet.add(`${r.source_account_id}::${r.source_playlist_id}`);
+    activeSet.add(`${r.target_account_id}::${r.target_playlist_id}`);
+    for (const extra of collectExtraSourcePairs(r.extra_sources_json)) {
+      activeSet.add(`${extra.accountId}::${extra.playlistId}`);
+    }
+  }
+
+  const remainingSmartRules = ctx.sqlite
+    .prepare(`SELECT target_account_id, target_playlist_id FROM smart_playlist_rules`)
+    .all() as Array<{ target_account_id: string; target_playlist_id: string }>;
+  for (const sr of remainingSmartRules) {
+    activeSet.add(`${sr.target_account_id}::${sr.target_playlist_id}`);
+  }
+
+  const delStmt = ctx.sqlite.prepare(
+    `DELETE FROM dead_track_findings WHERE account_id = ? AND playlist_id = ?`,
+  );
+  const seen = new Set<string>();
+  let totalDeleted = 0;
+  for (const pair of candidatePairs) {
+    const key = `${pair.accountId}::${pair.playlistId}`;
+    if (seen.has(key) || activeSet.has(key)) continue;
+    seen.add(key);
+    totalDeleted += delStmt.run(pair.accountId, pair.playlistId).changes;
+  }
+  return totalDeleted;
+}
+
 /**
  * Deletes `track_catalog_cache` entries that are no longer referenced by any active
  * `sync_track_mappings` row or open `dead_track_findings` row. Preserves `library_track_annotations`

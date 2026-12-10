@@ -35,6 +35,7 @@ import {
 import { classifyReviewBucket } from './core/review-triage.js';
 import { encryptJson } from './db/crypto.js';
 import {
+  deadTrackFindings,
   libraryTrackAnnotations,
   platformAccounts,
   reviewQueue,
@@ -984,15 +985,77 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
       })
       .run();
 
+    // Seed dead_track_findings: one on rule-del's playlist (should be pruned), one on rule-keep's playlist,
+    // and one on an unrelated playlist (both should be preserved)
+    const deadTrackJson = JSON.stringify(
+      makeTrack({ platform: 'qqmusic', trackId: 'only-del', title: '稻香', artists: ['周杰伦'] }),
+    );
+    ctx.db
+      .insert(deadTrackFindings)
+      .values({
+        id: 'dead-on-del',
+        accountId: 'acc-1',
+        platform: 'qqmusic',
+        playlistId: 'pl-3',
+        playlistName: 'Del PL',
+        trackId: 'only-del',
+        trackJson: deadTrackJson,
+        reason: 'UNAVAILABLE',
+        status: 'OPEN',
+        firstDetectedAt: now,
+        lastDetectedAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(deadTrackFindings)
+      .values({
+        id: 'dead-on-keep',
+        accountId: 'acc-1',
+        platform: 'qqmusic',
+        playlistId: 'pl-1',
+        playlistName: 'Keep PL',
+        trackId: 'shared',
+        trackJson: deadTrackJson,
+        reason: 'UNAVAILABLE',
+        status: 'OPEN',
+        firstDetectedAt: now,
+        lastDetectedAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(deadTrackFindings)
+      .values({
+        id: 'dead-on-other',
+        accountId: 'acc-1',
+        platform: 'qqmusic',
+        playlistId: 'pl-other',
+        playlistName: 'Standalone PL',
+        trackId: 'other-1',
+        trackJson: deadTrackJson,
+        reason: 'UNAVAILABLE',
+        status: 'OPEN',
+        firstDetectedAt: now,
+        lastDetectedAt: now,
+      })
+      .run();
+
     // Before delete: 4 cached tracks in Insights
     const beforeInsights = (
       await app.inject({ method: 'GET', url: '/api/insights/overview?range=all' })
     ).json() as InsightsOverviewDto;
     expect(beforeInsights.summary.totalCachedTracks).toBe(4);
 
-    // Delete rule-del -> should prune only-del cache rows, keep shared cache rows and annotations
+    // Delete rule-del -> should prune dead-on-del & only-del cache rows, keep shared/other findings, shared cache, and annotations
     const delRes = await app.inject({ method: 'DELETE', url: '/api/rules/rule-del' });
     expect(delRes.statusCode).toBe(204);
+
+    const remainingDeadIds = ctx.db
+      .select()
+      .from(deadTrackFindings)
+      .all()
+      .map((d) => d.id)
+      .sort();
+    expect(remainingDeadIds).toEqual(['dead-on-keep', 'dead-on-other']);
 
     const afterInsights = (
       await app.inject({ method: 'GET', url: '/api/insights/overview?range=all' })

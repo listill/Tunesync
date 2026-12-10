@@ -29,6 +29,7 @@ import {
 import {
   platformAccounts,
   playlistSnapshots,
+  pruneDeadTrackFindingsForUnreferencedPlaylists,
   pruneOrphanedTrackCatalogCache,
   syncRules,
   syncRuns,
@@ -625,7 +626,30 @@ export function registerRuleRoutes(
     const { id } = req.params as { id: string };
     scheduler.unscheduleRule(id);
     syncService.clearLiveRuleCounts(id);
+    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
     ctx.db.delete(syncRules).where(eq(syncRules.id, id)).run();
+    if (existing) {
+      const pairs = [
+        { accountId: existing.sourceAccountId, playlistId: existing.sourcePlaylistId },
+        { accountId: existing.targetAccountId, playlistId: existing.targetPlaylistId },
+      ];
+      if (existing.extraSourcesJson) {
+        try {
+          const extras = JSON.parse(existing.extraSourcesJson) as Array<{
+            accountId?: string;
+            playlistId?: string;
+          }>;
+          for (const ex of extras) {
+            if (ex.accountId && ex.playlistId) {
+              pairs.push({ accountId: ex.accountId, playlistId: ex.playlistId });
+            }
+          }
+        } catch {
+          // ignore malformed extraSourcesJson
+        }
+      }
+      pruneDeadTrackFindingsForUnreferencedPlaylists(ctx, pairs);
+    }
     pruneOrphanedTrackCatalogCache(ctx);
     return reply.code(204).send();
   });
