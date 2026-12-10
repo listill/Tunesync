@@ -101,7 +101,7 @@ interface Props {
   onCancelSyncRule: (ruleId: string) => void;
   onSyncAllRules: () => void;
   syncingAll: boolean;
-  busyRuleId: string | null;
+  busyRuleIds: ReadonlySet<string>;
 }
 
 interface TargetSlot {
@@ -206,7 +206,7 @@ export function RulesPage({
   onCancelSyncRule,
   onSyncAllRules,
   syncingAll,
-  busyRuleId,
+  busyRuleIds,
 }: Props) {
   const { t, isEn, locale } = useI18n();
   const syncModeLabels = isEn ? SYNC_MODE_LABELS_EN : SYNC_MODE_LABELS;
@@ -1540,7 +1540,7 @@ export function RulesPage({
           onNotify={onNotify}
           onSyncRule={onSyncRule}
           onRefreshParent={onRefresh}
-          busyRuleId={busyRuleId}
+          busyRuleIds={busyRuleIds}
         />
       )}
 
@@ -2190,7 +2190,7 @@ export function RulesPage({
               const isDryRunning = dryRunLoadingId === rule.id;
               const isDiffLoading = diffLoadingId === rule.id;
               const isRetryingNotFound = retryingNotFoundRuleId === rule.id;
-              const isSyncing = busyRuleId === rule.id || Boolean(rule.isRunning);
+              const isSyncing = busyRuleIds.has(rule.id) || Boolean(rule.isRunning);
               const isMultiSource = (rule.sources?.length ?? 1) > 1;
               const uniqueSourcePlatforms = isMultiSource
                 ? [...new Set(rule.sources!.map((s) => s.platform))]

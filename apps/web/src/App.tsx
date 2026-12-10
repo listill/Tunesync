@@ -167,7 +167,7 @@ export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusDto | null>(null);
   const [versionStatus, setVersionStatus] = useState<SystemVersionStatusDto | null>(null);
   const [events, setEvents] = useState<SyncProgressEvent[]>([]);
-  const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [busyRuleIds, setBusyRuleIds] = useState<Set<string>>(() => new Set());
   const [syncingAll, setSyncingAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
@@ -459,7 +459,12 @@ export function App() {
   );
 
   const handleSyncRule = async (ruleId: string) => {
-    setBusyRuleId(ruleId);
+    setBusyRuleIds((prev) => {
+      if (prev.has(ruleId)) return prev;
+      const next = new Set(prev);
+      next.add(ruleId);
+      return next;
+    });
     try {
       const run = await api.syncRule(ruleId, true);
       await refreshAll();
@@ -477,7 +482,12 @@ export function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyRuleId(null);
+      setBusyRuleIds((prev) => {
+        if (!prev.has(ruleId)) return prev;
+        const next = new Set(prev);
+        next.delete(ruleId);
+        return next;
+      });
     }
   };
 
@@ -510,10 +520,13 @@ export function App() {
   };
 
   const deadTrackOpenCount = deadTrackStatus?.summary.open ?? 0;
+  const activeRuleIds = new Set<string>([
+    ...rules.filter((r) => r.isRunning).map((r) => r.id),
+    ...busyRuleIds,
+  ]);
   const runningRunsCount = Math.max(
     runs.filter((r) => r.status === 'RUNNING').length,
-    rules.filter((r) => r.isRunning).length,
-    busyRuleId ? 1 : 0,
+    activeRuleIds.size,
   );
 
   const navGroups: NavGroup[] = [
@@ -717,7 +730,7 @@ export function App() {
       <div className={cn('p-3 shrink-0', collapsed && 'flex justify-center')}>
         {(() => {
           const enabledRulesCount = rules.filter((r) => r.enabled).length;
-          const runningCount = rules.filter((r) => r.isRunning).length || (busyRuleId ? 1 : 0);
+          const runningCount = activeRuleIds.size;
           const allHealthy = accounts.length > 0 && activeAccountsCount === accounts.length;
           const statusTone =
             runningCount > 0
@@ -1149,7 +1162,7 @@ export function App() {
                 onSyncAllRules={handleSyncAllRules}
                 syncingAll={syncingAll}
                 onNavigate={handleNavigate}
-                busyRuleId={busyRuleId}
+                busyRuleIds={busyRuleIds}
               />
             )}
             {tab === 'library' && (
@@ -1178,7 +1191,7 @@ export function App() {
                 onCancelSyncRule={handleCancelSyncRule}
                 onSyncAllRules={handleSyncAllRules}
                 syncingAll={syncingAll}
-                busyRuleId={busyRuleId}
+                busyRuleIds={busyRuleIds}
               />
             )}
             {tab === 'history' && (

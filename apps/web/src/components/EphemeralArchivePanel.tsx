@@ -48,7 +48,7 @@ interface EphemeralArchivePanelProps {
   onNotify: (msg: string, isError?: boolean) => void;
   onSyncRule: (ruleId: string) => void;
   onRefreshParent: () => Promise<void>;
-  busyRuleId: string | null;
+  busyRuleIds: ReadonlySet<string>;
 }
 
 const CREATE_NEW_PLAYLIST_VALUE = '__create_new__';
@@ -74,7 +74,7 @@ export function EphemeralArchivePanel({
   onNotify,
   onSyncRule,
   onRefreshParent,
-  busyRuleId,
+  busyRuleIds,
 }: EphemeralArchivePanelProps) {
   const { t, isEn } = useI18n();
   const [overview, setOverview] = useState<EphemeralArchiveOverviewDto | null>(null);
@@ -415,7 +415,7 @@ export function EphemeralArchivePanel({
           ) : (
             <div className="space-y-3">
               {archives.map((arch) => {
-                const isRunning = busyRuleId === arch.ruleId;
+                const isRunning = busyRuleIds.has(arch.ruleId);
                 return (
                   <div
                     key={arch.ruleId}

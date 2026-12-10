@@ -66,7 +66,7 @@ interface Props {
       | 'transfer'
       | 'settings',
   ) => void;
-  busyRuleId: string | null;
+  busyRuleIds: ReadonlySet<string>;
 }
 
 export function DashboardPage({
@@ -81,7 +81,7 @@ export function DashboardPage({
   onSyncAllRules,
   syncingAll,
   onNavigate,
-  busyRuleId,
+  busyRuleIds,
 }: Props) {
   const { locale, isEn, t } = useI18n();
   const activeAccountsCount = accounts.filter((a) => a.healthStatus === 'ACTIVE').length;
@@ -221,7 +221,7 @@ export function DashboardPage({
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800">
               {rules.map((rule) => {
-                const isBusy = busyRuleId === rule.id || Boolean(rule.isRunning);
+                const isBusy = busyRuleIds.has(rule.id) || Boolean(rule.isRunning);
                 const policyLabel = getVersionPolicyLabel(rule.versionPolicy, isEn);
                 const isMultiSource = (rule.sources?.length ?? 1) > 1;
                 const uniqueSourcePlatforms = isMultiSource
