@@ -318,7 +318,7 @@ export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticat
           })()}
         </p>
         <p className="text-[10.5px] text-slate-400/90 dark:text-zinc-500 font-mono">
-          Tunesync v{versionStatus?.currentVersion ?? '1.0.0-beta.2'} · {t('version.sidebarCopyright')}
+          Tunesync v{versionStatus?.currentVersion ?? '1.0.0-beta.3'} · {t('version.sidebarCopyright')}
         </p>
       </footer>
     </div>

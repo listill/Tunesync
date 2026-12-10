@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-13%20integrated-0EA5E9?style=flat-square" alt="13 Platforms" />
   <img src="https://img.shields.io/badge/video%20music-Bilibili%20%26%20YouTube-FB7299?style=flat-square" alt="Video Music: Bilibili & YouTube" />
-  <img src="https://img.shields.io/badge/MCP-33%20tools-0284C7?style=flat-square" alt="MCP Server" />
+  <img src="https://img.shields.io/badge/MCP-58%20tools-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -60,7 +60,7 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
   - `LIVE_CONCERT`: Concerts, music festival stages, and live sessions
   - `ANY`: Broadest match across all video editions
 - **HD Quality Gate & Duration Window Guard**: Automatically inspects video resolution to reject low-res / low-bitrate rips (`HD 720p+` or `FHD 1080p+`, configurable), enforces strict mode-aware duration windows to filter out commentary/medleys, prefers single-part (`1P`) videos, and factors in view counts, video tags, and sub-zones.
-- **Dedicated Video Music Library**: Browse your Bilibili favorites and YouTube playlists in a dedicated UI with instant cached tab switching, pagination, direct watch links, dead/deleted video alerts, **linked Music App tracks displayed under every video card**, and **one-click safe video replacement** (adds the better video first before removing the old one, re-links sync mappings automatically, and lets you block creators inline).
+- **Dedicated Video Music Library, Official Embeds, Creator Auto-Follow & Chapters Extractor**: Browse connected Bilibili folders and YouTube playlists with instant cached tab switching, **official `<iframe>` embed previews** for A/B version comparison (zero media downloading), dead video alerts, and **safe add-before-remove replacement**; auto-follow new releases from favorite Bilibili uploaders & YouTube channels, and extract individual tracks from **Bilibili creator collections (`/lists`), multi-P albums, and YouTube concert chapters**.
 - **Anti-Bot & Stability Engineering**: Built-in Bilibili `bili_ticket` + WBI signing, isolated read/write WAF cooldown channels, silent `v_voucher` soft-WAF detection, adaptive backoff auto-resume, empty-search circuit breakers, and YouTube multi-`SAPISIDHASH` InnerTube authentication.
 
 ---
@@ -114,7 +114,7 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
 | **NetEase Cloud Music** | Public (No Login) / Browser Cookie | ✅ | ✅ (Cookie) | Pure `node:crypto` `weapi` signing (zero extra deps), multi-gateway search fallback |
 | **Spotify** | OAuth 2.0 PKCE (+ optional Pathfinder cURL) | ✅ | ✅ | Adapted for 2026 Web API (`/items`, `limit <= 10`), `snapshot_id` cache, 429 cooldown gate |
 | **Apple Music** | Browser Web Token | ✅ | ✅ | No `$99` Developer account needed; 25-track batch ISRC lookup, regional licensing checks |
-| **YouTube Music** | Public (No Login) / Cookie or Copy as cURL | ✅ | ✅ (Cookie) | Direct InnerTube (`SAPISIDHASH`, avoids Data API search cap), Songs-only search & Liked Music (`LM`) |
+| **YouTube Music** | Official OAuth 2.0 Hybrid / Cookie or cURL / Public | ✅ | ✅ | Official OAuth 2.0 auto-refreshing write + zero-quota search, or InnerTube Cookie mode (`LM` & Home mixes auto-archiving) |
 | **Tidal** | OAuth 2.0 PKCE | ✅ | ✅ | Official OpenAPI v2 with native ISRC lookup and Hi-Res catalog support |
 | **Deezer** | Public (No Login) / Access Token | ✅ | ✅ (Token) | Direct ISRC track lookup and public/personal playlist sync |
 | **Qobuz** | User Auth Token / Email Login | ✅ | ✅ | Hi-Res API v0.2 with ISRC search and lossless catalog matching |
@@ -124,7 +124,7 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
 | Platform | Auth Mode | Read Folders / Lists | Write / Remove / Create | Highlights |
 | --- | --- | :---: | :---: | --- |
 | **Bilibili** | Browser Cookie / Copy as cURL | ✅ | ✅ | Sync Favorite Folders & Watch Later (`toview`), official label UID presets, HD quality gate, WBI + `bili_ticket`, isolated read/write WAF cooldown & auto-resume |
-| **YouTube (Main Site)** | Browser Cookie / Copy as cURL | ✅ | ✅ | Sync custom playlists, Watch Later (`WL`), and Liked Videos (`LL`) via InnerTube multi-`SAPISIDHASH`; official MV / Vevo / channel priority & live playlist video counts |
+| **YouTube (Main Site)** | Official OAuth 2.0 Hybrid / Cookie or cURL / Public | ✅ | ✅ | Official Data API v3 auto-refreshing write + zero-quota search, or Cookie mode (`WL`, `LL`, custom playlists) with official MV/Vevo priority |
 
 ### Local Lossless Media Servers (3)
 
@@ -138,7 +138,8 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
 
 - **Discogs**: Connect a Personal Access Token to expand your physical vinyl/CD **Collection**, **Wantlist**, or individual release into tracklists for importing into any streaming or NAS playlist.
 - **MusicBrainz**: Free open metadata enrichment (WS/2) for automatic ISRC backfill and Studio/Live release disambiguation.
-- **Public Share Link Parser**: Paste share messages or links from **QQ Music, NetEase Cloud, Spotify, Apple Music, YouTube Music, Qishui Music (汽水音乐), Tidal, Deezer, and Qobuz** without logging in.
+- **Public Share Link Parser**: Paste share messages or links from **QQ Music, NetEase Cloud, Spotify, Apple Music, YouTube Music, Qishui Music, Tidal, Deezer, Qobuz**, as well as **Bilibili folders / creator collections (`/lists`) / multi-P videos** and **YouTube playlists / concert chapters** without logging in; exporting video playlists automatically cleans noisy video suffixes.
+- **Direct Local Music Folder Scanner & Apple Music XML Interop**: Zero-dependency native metadata tag scanner for **FLAC / ALAC / MP3 / M4A / OGG / Opus / WAV** directories (no external media server needed), streaming-to-local matching with playable `.m3u8` export and official purchase wishlists (Bandcamp / Qobuz / Discogs), plus full **Apple Music / iTunes `Library.xml`** bidirectional import/export with multi-playlist switching.
 - **Multi-Source Lyrics**: Synced LRC and bilingual translation lyrics powered by **LRCLIB**, **NetEase Cloud**, and **QQ Music**, cached locally in SQLite.
 
 ---
@@ -150,7 +151,9 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
 - **Master-Slave Mirror (`MIRROR`)**: Mirrors additions and deletions from source to target, removing only tracks created by Tunesync (never touching manually added songs), protected by a configurable **anti-wipe circuit breaker** (default 30% + empty-source protection).
 - **True Bidirectional Sync (`BIDIRECTIONAL`)**: 3-way snapshot diffing syncs additions and deletions in both directions (`A ↔ B`) with zero infinite loops, reverse review resolution, and dual-side circuit breakers.
 - **Fan-Out (`1 → N`) & Multi-Source Aggregation (`N → 1`)**: Sync one master playlist out to many platforms, or aggregate multiple playlists across different platforms into a single deduplicated destination playlist.
-- **Zero-Disruption Account Updates**: Refresh expired cookies/tokens or edit account labels in place without losing existing rules, snapshots, or track mappings.
+- **Smart Dynamic Playlists (Smart Rules)**: Filter your merged local library by custom tags, version type (such as Live), language, decade, duration, artist, starred status, or platform, and automatically sync derived playlists to any music or video platform.
+- **Ephemeral Official Playlist Auto-Archiver**: Automatically discover rotating official playlists (**NetEase Daily Recommendations & Radar, Apple Music Personalized Mixes, YouTube Music Home Mixes, Deezer Flow, QQ Music Radars, and Spotify Discover Weekly / Release Radar**, plus manual URL input) and preserve every track in `APPEND_ONLY` incremental archives before they get overwritten.
+- **Zero-Disruption Account Updates & Cookie Sanitizer**: Automatically strips unrelated tracking cookies before local storage with transparent kept/dropped previews, and lets you refresh expired credentials in place without breaking rules or mappings.
 
 ### 2. Version Intelligence, Bilingual Matching & Pluggable AI
 - **Per-Rule Version Policies**: `PREFER_STUDIO`, `PREFER_LIVE`, `KEEP_ORIGINAL`, `STRICT_STUDIO`, or `STRICT_LIVE`.
@@ -161,10 +164,10 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
   - **OpenAI-Compatible API**: Works with OpenAI, Gemini, DeepSeek, or any compatible endpoint.
 
 ### 3. My Library, Library Audit, Insights & Dead Track Monitor
-- **My Library**: Unified cross-platform track catalog with intelligent song deduplication, collapsible alternate version grouping (`Studio`, `Live`, `Acoustic`, `Remix`), persistent Grid/List view, 30s audio preview (with volume control, mute toggle, and same-origin stream proxy fallback), and cached synced bilingual lyrics.
+- **My Library**: Multi-view **Tracks / Artists / Albums** hub with language, decade, duration, and coverage-gap filters, **full-text cached lyrics search**, custom tags & AI auto-tagging, floating batch organize workbench, 30s audio preview, and synced bilingual lyrics.
 - **Library Audit & Mismatch Cleanup**: Scan any music or video playlist for exact duplicates, similar/alternate versions, low-quality covers/sped-up spam, and cross-platform mapping mismatches. Supports one-click batch cleanup, **Confirm Match** dismissal (with automatic cross-script artist alias learning), and pre-sync guardrails that stop cover-mill or duration/artist mismatches before they enter your playlists.
-- **Video Music Library**: Dedicated workspace for your connected Bilibili and YouTube libraries with instant cached tab switching, linked music-app provenance under each card, clickable Dry Run watch previews, and safe add-before-remove video replacement.
-- **Library Insights**: Interactive **ECharts** telemetry dashboard displaying sync activity and duration trends, platform coverage comparison, Top 10 artists, version distribution, and per-platform copyright gaps.
+- **Video Music Library**: Dedicated workspace for connected Bilibili and YouTube libraries with instant cached tab switching, official iframe embed playback, creator release subscriptions, collections/multi-P/chapters extraction, and safe add-before-remove video replacement.
+- **Library Insights & Listening Profile (Scrobble)**: Interactive **ECharts** telemetry dashboard displaying sync trends, platform coverage, and copyright gaps, paired with **ListenBrainz (free, zero API key)** & **Last.fm** integration to visualize real listening trends, measure library overlap, and sync Monthly Heavy Rotation / Yearly Rewind playlists to any platform.
 - **Dead & Grayed-Out Track Monitor**: Scheduled scanner that detects unavailable, copyright-expired, or region-blocked tracks across playlists, notifies you automatically, and offers one-click **in-platform or cross-platform replacement search** with duplicate checks.
 
 ### 4. Playlist Diff, Import/Export & Review Queue
@@ -184,16 +187,17 @@ Tunesync natively integrates video sites alongside music apps, enabling continuo
 
 ## MCP Server (AI Agent Automation)
 
-Tunesync includes a full **Model Context Protocol (MCP)** integration exposing **33 tools, 3 resources (`tunesync://status`, `tunesync://rules`, `tunesync://insights`), and 3 workflow prompts**, enabling AI clients such as **Antigravity**, **Claude Desktop**, **Cursor**, and **Windsurf** to manage 95%+ of Tunesync through natural language.
+Tunesync includes a full **Model Context Protocol (MCP)** integration exposing **58 tools, 3 resources (`tunesync://status`, `tunesync://rules`, `tunesync://insights`), and 3 workflow prompts**, enabling AI clients such as **Antigravity**, **Claude Desktop**, **Cursor**, and **Windsurf** to manage Tunesync end-to-end through natural language.
 
 ### Tool Coverage Matrix
 
 | Domain | Count | Key MCP Tools |
 | --- | :---: | --- |
 | **Accounts & Playlists** | 8 | `list_accounts`, `add_account` (all 13 platforms), `update_account_credentials`, `check_account_health`, `get_oauth_url`, `list_playlists`, `create_playlist`, `delete_account` |
-| **Sync & Safe Deduplication** | 9 | `list_sync_rules`, `create_sync_rule`, `update_sync_rule`, `delete_sync_rule`, `run_sync` (with `dryRun`), `sync_all_rules`, `cancel_sync`, `list_sync_runs`, `diff_and_deduplicate_rule` |
-| **Reviews & Dead Track Rescue** | 8 | `list_reviews`, `resolve_review`, `batch_approve_reviews` (score threshold), `search_account_tracks`, `list_dead_tracks`, `scan_dead_tracks`, `find_dead_track_alternatives`, `replace_or_ignore_dead_track` |
-| **Library, Transfer & Ops** | 8 | `get_system_status`, `query_library`, `get_track_lyrics`, `get_insights_overview`, `parse_playlist_source`, `import_tracks_to_playlist`, `export_playlist`, `trigger_auto_backup` |
+| **Sync, Smart Rules & Ephemeral Archives** | 16 | `list_sync_rules`, `create_sync_rule`, `run_sync`, `diff_and_deduplicate_rule`, `list_smart_playlists`, `preview_smart_playlist`, `create_smart_playlist`, `run_smart_playlist`, `discover_ephemeral_playlists`, `create_ephemeral_archive`, etc. |
+| **Reviews, Audit & Dead Track Rescue** | 11 | `list_reviews`, `batch_approve_reviews`, `scan_dead_tracks`, `replace_or_ignore_dead_track`, `scan_library_audit`, `clean_library_audit_items`, `confirm_library_audit_match`, etc. |
+| **Video Library, Creator Feed & Chapters** | 7 | `list_video_library_items`, `search_video_candidates`, `replace_video_library_item`, `block_video_creator`, `list_creator_subscriptions`, `create_creator_subscription`, `parse_video_chapters` |
+| **Library, Scrobble, Local Folders & Ops** | 16 | `query_library`, `organize_library_tracks`, `auto_tag_library_tracks`, `get_scrobble_insights`, `sync_scrobble_playlist`, `list_local_music_folders`, `scan_local_music_folder`, `match_playlist_to_local_folder`, `parse_playlist_source` (incl. XML), `export_playlist` (incl. XML), `trigger_auto_backup`, etc. |
 
 ### Mode 1: Built-in Streamable HTTP (`POST /mcp`, Recommended)
 

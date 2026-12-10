@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/node-%3E%3D22-10B981?style=flat-square" alt="Node.js >= 22" />
   <img src="https://img.shields.io/badge/platforms-13%20%E4%B8%AA%E5%B9%B3%E5%8F%B0-0EA5E9?style=flat-square" alt="支持 13 个平台" />
   <img src="https://img.shields.io/badge/%E8%A7%86%E9%A2%91%E9%9F%B3%E4%B9%90-Bilibili%20%26%20YouTube-FB7299?style=flat-square" alt="视频音乐：Bilibili 与 YouTube" />
-  <img src="https://img.shields.io/badge/MCP-33%20%E9%A1%B9%E5%B7%A5%E5%85%B7-0284C7?style=flat-square" alt="MCP Server" />
+  <img src="https://img.shields.io/badge/MCP-58%20%E9%A1%B9%E5%B7%A5%E5%85%B7-0284C7?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-0F172A?style=flat-square" alt="AES-256-GCM" />
 </p>
 
@@ -58,7 +58,7 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 - **画质门控 + 严格时长保护 + 综合质量排序**：
   - 内置 **清晰度门控（默认 720p+ / 可选 1080p+）**，自动拒收 240p/360p 糊画质低码率老搬运，找不到高质量版本宁可待审核也不硬塞。
   - **严格时长偏差窗口**自动过滤夹杂解说、片头废话或串烧合集的异常视频；优先选择单 P 视频，并综合考量播放量、视频分区、标签（MV / 音乐现场 / 翻唱）与标题信息。
-- **专属「视频音乐库」管理页面**：集中浏览已连接的 B 站收藏夹与 YouTube 播放列表，支持**前后端双层缓存秒切 Tab**、分页浏览、一键直达原视频、失效/下架视频标红提醒、每张视频卡片下方直接展示**关联的音乐 App 源曲**，并支持**一键安全替换视频**（先加新视频再移除旧视频，自动更新同步映射，还可在替换弹窗内一键拉黑 UP 主）。
+- **专属「视频音乐库」管理页面、官嵌试播、追更与合集/章节拆解**：集中浏览已连接的 B 站收藏夹与 YouTube 播放列表，支持**前后端双层缓存秒切 Tab**、分页浏览、**B 站 / YouTube 官方 `<iframe>` 内嵌播放器即时试播对比**（不下载或触碰音视频流）、失效/下架视频标红提醒与**一键安全替换视频**；内置 **UP 主 / YouTube 频道新作追更同步**，以及 **B 站 UP 主合集 (`/lists`)、多 P 专辑与 YouTube 演唱会时间轴章节拆解**，一键提取单曲清单匹配导入音乐 App 或导出 M3U8。
 - **深度防风控与稳定性工程**：B 站内置 WBI 签名与 `bili_ticket` 自动刷新、读写通道独立风控冷却（写入触发 412 不影响正常浏览）、静默 `v_voucher` 软风控识别、退避自动续传与连续空搜索熔断；YouTube 支持多 `SAPISIDHASH` 鉴权与精确错误诊断。
 
 ---
@@ -112,7 +112,7 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 | **网易云音乐** | 公开免登 / 浏览器 Cookie | ✅ | ✅（Cookie） | 纯 `node:crypto` 实现 `weapi` 签名（零额外依赖），支持多网关搜索容灾 |
 | **Spotify** | OAuth 2.0 PKCE（可选网页加速 cURL） | ✅ | ✅ | 完整适配 2026 Web API（`/items`、`limit <= 10`），内置 `snapshot_id` 缓存与 429 冷却熔断 |
 | **Apple Music** | 浏览器 Web Token | ✅ | ✅ | 无需 $99 开发者账号；25 条批量 ISRC 检索、区域版权精准校验 |
-| **YouTube Music** | 公开免登 / Cookie 或 Copy as cURL | ✅ | ✅（Cookie） | 直连网页端 InnerTube + `SAPISIDHASH`（避开 Data API 每日配额上限），支持官方 Songs 过滤与「喜欢的音乐 (`LM`)」 |
+| **YouTube Music** | 官方 OAuth 2.0 混合 / Cookie 或 cURL / 公开免登 | ✅ | ✅ | 支持官方 OAuth 2.0 自动续期（告别 Cookie 秒过期）或 InnerTube 直连，支持「喜欢的音乐 (`LM`)」与首页合辑自动归档 |
 | **Tidal** | OAuth 2.0 PKCE | ✅ | ✅ | 接入官方 OpenAPI v2，支持原生 ISRC 检索与 Hi-Res 曲库同步 |
 | **Deezer** | 公开免登 / Access Token | ✅ | ✅（Token） | 支持直接 ISRC 曲目定位与公开/个人歌单同步 |
 | **Qobuz** | User Auth Token / 账密换 Token | ✅ | ✅ | 接入 Qobuz Hi-Res API v0.2，支持 ISRC 检索与无损曲库对齐 |
@@ -122,7 +122,7 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 | 平台 | 接入方式 | 读取收藏夹/列表 | 写入/删视频/建单 | 特性说明 |
 | --- | --- | :---: | :---: | --- |
 | **Bilibili（B 站）** | 浏览器 Cookie / Copy as cURL | ✅ | ✅ | 支持收藏夹与「稍后再看 (`toview`)」，内置唱片公司官方 UID 预设、高清画质门控、WBI + `bili_ticket` 与读写分离风控冷却 |
-| **YouTube（主站）** | 浏览器 Cookie / Copy as cURL | ✅ | ✅ | 支持自建播放列表、「稍后观看 (`WL`)」与「赞过的视频 (`LL`)」，InnerTube 多 `SAPISIDHASH` 鉴权、官方 MV / 歌手频道优先 |
+| **YouTube（主站）** | 官方 OAuth 2.0 混合 / Cookie 或 cURL / 公开免登 | ✅ | ✅ | 官方 Data API v3 自动续期写入 + 免配额搜索，或 Cookie 读写「稍后观看 (`WL`)」与「赞过的视频 (`LL`)」，官号/MV 优先 |
 
 ### 本地无损媒体库（3 个，零限流、不封号）
 
@@ -136,7 +136,8 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 
 - **Discogs**：绑定个人 Token，将黑胶 / CD **实体收藏（Collection）**、**心愿单（Wantlist）** 或单张唱片展开为曲目清单，一键匹配写入任意流媒体或 NAS 歌单。
 - **MusicBrainz**：开放免费元数据增强（WS/2），自动补全 ISRC 编码并辅助鉴别录音室/现场版本。
-- **免登分享链接解析**：直接粘贴 **QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、汽水音乐、Tidal、Deezer、Qobuz** 的公开歌单分享文案或链接即可解析导入。
+- **免登分享链接解析**：直接粘贴 **QQ 音乐、网易云音乐、Spotify、Apple Music、YouTube Music、汽水音乐、Tidal、Deezer、Qobuz** 公开歌单以及 **B 站收藏夹 / UP 主合集 (`/lists`) / 多 P 视频**、**YouTube 播放列表 / 演唱会章节** 即可解析导入，导出视频歌单支持自动清洗画质/MV 后缀。
+- **本地音乐目录直扫与 Apple Music XML 双向互导**：零依赖直接扫描挂载目录中的 **FLAC / ALAC / MP3 / M4A / OGG / Opus / WAV** 元数据标签（无需额外部署媒体服务器），支持流媒体歌单比对一键生成带真实路径的本地 `.m3u8` 与正版待购清单（Bandcamp / Qobuz / Discogs）；完整支持 **Apple Music / iTunes `Library.xml`** 多歌单双向导入导出。
 - **多源同步歌词**：接入 **LRCLIB**、**网易云音乐**（含双语翻译）与 **QQ 音乐** 同步 LRC 歌词，并在本地 SQLite 持久化缓存。
 
 ---
@@ -148,7 +149,9 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 - **主从镜像（`MIRROR`）**：源歌单删歌时同步移除目标歌单中由 Tunesync 写入的对应曲目（不误删手动收藏），内置可配置 **防清空熔断保护**（默认 30% 比例阈值 + 空源保护）。
 - **真双向同步（`BIDIRECTIONAL`）**：基于三方快照差分实现两端新增与删除互相同步（`A ↔ B`），杜绝死循环与重复写入，支持反向审核写回与双端独立熔断。
 - **一对多（`1 → N`）与多源聚合（`N → 1`）**：支持一个主歌单分发到多个目标平台，或将多个不同平台歌单持续汇聚去重写入同一个目标总歌单。
-- **凭证原位更新**：账号 Cookie / Token 过期后可直接在原账号刷新凭证或修改备注，不断开已有同步规则与曲目映射。
+- **智能动态歌单（Smart Rules）**：基于本地曲库的标签、版本类型（如全部 Live 现场）、语种、年代、时长、歌手、星标与平台动态筛选，持续自动派生并同步到任意音乐或视频平台歌单。
+- **时效性官方歌单自动永久归档**：自动发现 **网易云每日推荐 / 私人雷达、Apple Music 专属推荐精选、YouTube Music 首页合辑、Deezer Flow、QQ 音乐官方雷达与 Spotify Discover Weekly / Release Radar**（亦支持手动粘贴任意动态歌单链接），以 `APPEND_ONLY` 只增模式定期去重归档，防止官方刷新覆盖。
+- **凭证原位更新与最小化裁剪（Cookie Sanitizer）**：粘贴 Cookie / cURL 落库前自动裁剪无关追踪字段并透明展示保留明细；过期后可直接在原账号刷新凭证或修改备注，不断开已有同步规则与曲目映射。
 
 ### 2. 版本智能鉴别、跨语种匹配与可插拔 AI
 - **按规则配置版本策略**：`优先录音室版` / `优先现场版` / `保持原版本` / `严格录音室版` / `严格现场版`。
@@ -159,10 +162,10 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
   - **OpenAI 兼容 API**：支持 OpenAI、Gemini、DeepSeek 等任意兼容接口。
 
 ### 3. 我的曲库、曲库审计、曲库洞察与下架巡检
-- **我的曲库（My Library）**：聚合展示已同步曲目，自动将同一首歌的跨平台记录合并去重，并在独立板块收纳不同版本（Live / Acoustic / Remix）；支持记忆网格/列表视图、30 秒试听（含音量滑块、一键静音、同源音频流代理兜底）与多源双语歌词。
+- **我的曲库（My Library）**：支持 **曲目 / 歌手 / 专辑** 三维度视图、语种/年代/时长/平台覆盖缺口高级筛选、**已缓存歌词全文检索**、自定义标签与 AI 批量分类打标、悬浮批量整理工作台（加标签/星标/归档/批量入单）、30 秒试听与多源双语歌词。
 - **曲库审计与偏差清理（Library Audit）**：一键扫描任意音乐歌单或视频收藏夹中的**完全重复、相似多版本、劣质翻唱/降速版**与**跨平台映射偏差**；支持批量勾选移除、对误报项一键点击「**确认无偏差**」（自动学习中英文艺名对照表持久化），并在同步写入前前置拦截明显跑偏的歌手/时长/翻唱候选。
-- **视频音乐库（Video Music Library）**：专为 B 站与 YouTube 打造的独立视图，支持双层缓存秒切 Tab、翻页浏览、Dry Run 预览直达原视频、卡片底部展示关联音乐 App 曲目以及先加后删的安全替换视频。
-- **曲库洞察（Insights）**：基于 **ECharts** 打造同步活跃度与耗时趋势图、各平台同步覆盖率对比、Top 10 常听歌手、版本分布以及各平台版权缺口统计。
+- **视频音乐库（Video Music Library）**：专为 B 站与 YouTube 打造的独立视图，支持双层缓存秒切 Tab、官嵌播放器即时试播对比、UP 主 / 频道追更、合集/多 P/章节拆解以及先加后删的安全替换视频。
+- **曲库洞察与听歌画像（Insights & Scrobble）**：基于 **ECharts** 打造同步活跃度趋势、平台覆盖率、版权缺口统计，并原生联动 **ListenBrainz（免费免 Key）与 Last.fm** 公开听歌记录，交叉计算高频曲目曲库覆盖率，一键生成「月度高频循环」「年度回味歌单」同步至任意平台。
 - **下架 / 变灰巡检（Dead Track Monitor）**：定时扫描歌单中无版权、地区受限或已删除曲目，推送异常通知，并支持一键在当前平台或其他已绑定平台检索替换（自动检查目标歌单是否已存在）。
 
 ### 4. 实时差异对比、导入导出与审核队列
@@ -182,16 +185,17 @@ Tunesync 将视频网站直接纳入跨平台同步体系，支持音乐 App（Q
 
 ## MCP 服务端（AI 自动化托管）
 
-Tunesync 原生支持 **Model Context Protocol (MCP)**，内置 **33 项工具、3 项资源（`tunesync://status`、`tunesync://rules`、`tunesync://insights`）与 3 项工作流预设指令**，支持通过 **Antigravity**、**Claude Desktop**、**Cursor**、**Windsurf** 等 AI 客户端用自然语言自动化管理 95% 以上的平台功能。
+Tunesync 原生支持 **Model Context Protocol (MCP)**，内置 **58 项工具、3 项资源（`tunesync://status`、`tunesync://rules`、`tunesync://insights`）与 3 项工作流预设指令**，支持通过 **Antigravity**、**Claude Desktop**、**Cursor**、**Windsurf** 等 AI 客户端用自然语言自动化管理全部核心能力。
 
 ### MCP 工具能力矩阵
 
 | 功能域 | 工具数 | 核心工具 |
 | --- | :---: | --- |
 | **账号与歌单** | 8 | `list_accounts`、`add_account`（13 平台接入）、`update_account_credentials`、`check_account_health`、`get_oauth_url`、`list_playlists`、`create_playlist`、`delete_account` |
-| **同步与安全去重** | 9 | `list_sync_rules`、`create_sync_rule`、`update_sync_rule`、`delete_sync_rule`、`run_sync`（支持 `dryRun`）、`sync_all_rules`、`cancel_sync`、`list_sync_runs`、`diff_and_deduplicate_rule` |
-| **审核与下架救援** | 8 | `list_reviews`、`resolve_review`、`batch_approve_reviews`（按阈值批量批准）、`search_account_tracks`、`list_dead_tracks`、`scan_dead_tracks`、`find_dead_track_alternatives`、`replace_or_ignore_dead_track` |
-| **曲库、导入导出与运维** | 8 | `get_system_status`、`query_library`、`get_track_lyrics`、`get_insights_overview`、`parse_playlist_source`、`import_tracks_to_playlist`、`export_playlist`、`trigger_auto_backup` |
+| **同步、智能歌单与时效归档** | 16 | `list_sync_rules`、`create_sync_rule`、`run_sync`、`diff_and_deduplicate_rule`、`list_smart_playlists`、`preview_smart_playlist`、`create_smart_playlist`、`run_smart_playlist`、`discover_ephemeral_playlists`、`create_ephemeral_archive` 等 |
+| **审核、审计与下架救援** | 11 | `list_reviews`、`batch_approve_reviews`、`scan_dead_tracks`、`replace_or_ignore_dead_track`、`scan_library_audit`、`clean_library_audit_items`、`confirm_library_audit_match` 等 |
+| **视频音乐、追更与章节拆解** | 7 | `list_video_library_items`、`search_video_candidates`、`replace_video_library_item`、`block_video_creator`、`list_creator_subscriptions`、`create_creator_subscription`、`parse_video_chapters` |
+| **曲库整理、听歌画像、本地目录与导出** | 16 | `query_library`、`organize_library_tracks`、`auto_tag_library_tracks`、`get_scrobble_insights`、`sync_scrobble_playlist`、`list_local_music_folders`、`scan_local_music_folder`、`match_playlist_to_local_folder`、`parse_playlist_source`（含 XML）、`export_playlist`（含 XML）、`trigger_auto_backup` 等 |
 
 ### 接入方式一：内置 Streamable HTTP（`POST /mcp`，推荐）
 
