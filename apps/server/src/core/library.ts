@@ -53,7 +53,7 @@ interface ExtraSourceEntry {
   playlistName?: string;
 }
 
-interface EnrichedLibraryEntry {
+export interface EnrichedLibraryEntry {
   dto: LibraryTrackDto;
   memberKeys: Set<string>;
   ruleIds: Set<string>;
@@ -371,7 +371,7 @@ function parseVersionTypeSafe(value: string | null | undefined): TrackVersionTyp
   return parsed.success ? parsed.data : 'UNKNOWN';
 }
 
-function buildLibraryIndex(ctx: DbContext): {
+export function buildLibraryIndex(ctx: DbContext): {
   entries: EnrichedLibraryEntry[];
   accounts: Array<{ id: string; platform: Platform; displayName: string }>;
   rules: Array<{

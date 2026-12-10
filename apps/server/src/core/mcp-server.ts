@@ -3,12 +3,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   CanonicalTrackSchema,
+  EphemeralPlaylistKindSchema,
   LibraryAuditCategorySchema,
   LibraryAuditRemoveItemSchema,
   LibraryAuditScopeSchema,
   LibraryOrganizeActionSchema,
   PlatformSchema,
   PreferredCreatorSchema,
+  ScrobbleRangeSchema,
+  SmartPlaylistFilterSchema,
   SyncModeSchema,
   VersionPolicySchema,
   VideoContentModeSchema,
@@ -17,7 +20,7 @@ import {
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
 
-export const MCP_TOOL_COUNT = 46;
+export const MCP_TOOL_COUNT = 55;
 
 export interface McpRuntimeDeps {
   app: FastifyInstance;
@@ -1477,6 +1480,206 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
       if (deps.isReadOnly()) return readOnlyBlockedResult();
       return toToolResponse(
         await callInternalApi(deps, 'POST', '/api/library/tracks/add-to-playlist', args),
+      );
+    },
+  );
+
+  // ===========================================================================
+  // 12. Phase 9: Smart Playlists, Ephemeral Official Archives & Scrobble Tools (9)
+  // ===========================================================================
+  server.registerTool(
+    'list_smart_playlists',
+    {
+      title: 'List Smart Dynamic Playlists',
+      description:
+        'List all configured metadata-driven smart playlist rules with live matched-track counts and last run summaries.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async () => toToolResponse(await callInternalApi(deps, 'GET', '/api/smart-playlists')),
+  );
+
+  server.registerTool(
+    'preview_smart_playlist',
+    {
+      title: 'Preview Smart Playlist Filter',
+      description:
+        'Preview which cached library tracks match a set of dynamic filter criteria (tags, versionTypes, languages, decades, platforms, artists, starred) without writing anything.',
+      inputSchema: {
+        filters: SmartPlaylistFilterSchema,
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async (args) =>
+      toToolResponse(await callInternalApi(deps, 'POST', '/api/smart-playlists/preview', args)),
+  );
+
+  server.registerTool(
+    'create_smart_playlist',
+    {
+      title: 'Create Smart Dynamic Playlist Rule',
+      description:
+        'Create a dynamic smart playlist rule that filters the local library by tags/version/language/decade/artist/starred and syncs matched tracks to any connected music or video playlist.',
+      inputSchema: {
+        name: z.string().min(1).max(120),
+        description: z.string().max(400).optional(),
+        filters: SmartPlaylistFilterSchema,
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().max(200).optional(),
+        targetPlaylistName: z.string().max(200).optional(),
+        createPlaylistName: z.string().max(120).optional(),
+        syncMode: z.enum(['APPEND_ONLY', 'MIRROR']).optional(),
+        versionPolicy: VersionPolicySchema.optional(),
+        videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+        pollIntervalMinutes: z.number().int().min(0).max(10080).optional(),
+        enabled: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(await callInternalApi(deps, 'POST', '/api/smart-playlists', args));
+    },
+  );
+
+  server.registerTool(
+    'run_smart_playlist',
+    {
+      title: 'Run or Dry-Run Smart Playlist Rule',
+      description:
+        'Execute (or preview with dryRun=true) a smart dynamic playlist rule to sync matching library tracks into its target playlist.',
+      inputSchema: {
+        ruleId: z.string().min(1),
+        dryRun: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ ruleId, dryRun }) => {
+      if (!dryRun && deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(
+          deps,
+          'POST',
+          `/api/smart-playlists/${encodeURIComponent(ruleId)}/run`,
+          { dryRun },
+        ),
+      );
+    },
+  );
+
+  server.registerTool(
+    'delete_smart_playlist',
+    {
+      title: 'Delete Smart Playlist Rule',
+      description: 'Delete a smart dynamic playlist rule by ID (does not delete target playlist tracks).',
+      inputSchema: {
+        ruleId: z.string().min(1),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    async ({ ruleId }) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'DELETE', `/api/smart-playlists/${encodeURIComponent(ruleId)}`),
+      );
+    },
+  );
+
+  server.registerTool(
+    'discover_ephemeral_playlists',
+    {
+      title: 'Discover Ephemeral Official Playlists & Archives',
+      description:
+        'Scan connected accounts for time-limited official playlists (Spotify Discover Weekly / Release Radar, NetEase Daily Recommendations, QQ/Apple/YTM mixes) and list active permanent archive rules.',
+      inputSchema: {
+        accountId: z.string().min(1).optional(),
+        scan: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ accountId, scan }) => {
+      const qs = new URLSearchParams();
+      if (!scan) qs.set('scan', '0');
+      if (accountId) qs.set('accountId', accountId);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return toToolResponse(await callInternalApi(deps, 'GET', `/api/ephemeral-archives${suffix}`));
+    },
+  );
+
+  server.registerTool(
+    'create_ephemeral_archive',
+    {
+      title: 'Create Permanent Ephemeral Playlist Archive',
+      description:
+        'Set up an automatic APPEND_ONLY incremental archive rule from a rotating official playlist (such as Discover Weekly or NetEase Daily Recommendations) to a permanent playlist.',
+      inputSchema: {
+        name: z.string().min(1).max(120).optional(),
+        sourceAccountId: z.string().min(1),
+        sourcePlaylistId: z.string().min(1),
+        sourcePlaylistName: z.string().max(200).optional(),
+        ephemeralKind: EphemeralPlaylistKindSchema.optional(),
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().max(200).optional(),
+        targetPlaylistName: z.string().max(200).optional(),
+        createTargetPlaylistName: z.string().max(120).optional(),
+        versionPolicy: VersionPolicySchema.optional(),
+        videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+        pollIntervalMinutes: z.number().int().min(30).max(10080).optional(),
+        enabled: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/ephemeral-archives', args),
+      );
+    },
+  );
+
+  server.registerTool(
+    'get_scrobble_insights',
+    {
+      title: 'Get Last.fm / ListenBrainz Listening Profile',
+      description:
+        'Fetch personal listening statistics (top tracks, top artists, recent plays, listening activity trend, and local library overlap) from the configured Last.fm or ListenBrainz profile.',
+      inputSchema: {
+        range: ScrobbleRangeSchema.optional().default('1month'),
+        limit: z.number().int().min(5).max(100).optional().default(30),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ range, limit }) => {
+      const qs = new URLSearchParams({ range, limit: String(limit) });
+      return toToolResponse(
+        await callInternalApi(deps, 'GET', `/api/insights/scrobble?${qs.toString()}`),
+      );
+    },
+  );
+
+  server.registerTool(
+    'sync_scrobble_playlist',
+    {
+      title: 'Generate & Sync Listening Chart Playlist',
+      description:
+        'Fetch top played tracks from Last.fm or ListenBrainz for a time window (7day, 1month, 12month, overall) and match/sync them into a target playlist on any connected platform.',
+      inputSchema: {
+        range: ScrobbleRangeSchema.optional().default('1month'),
+        limit: z.number().int().min(5).max(100).optional().default(30),
+        targetAccountId: z.string().min(1),
+        targetPlaylistId: z.string().max(200).optional(),
+        createPlaylistName: z.string().max(120).optional(),
+        versionPolicy: VersionPolicySchema.optional(),
+        videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+        dryRun: z.boolean().optional().default(true),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (!args.dryRun && deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(
+        await callInternalApi(deps, 'POST', '/api/insights/scrobble/sync-playlist', args),
       );
     },
   );

@@ -16,6 +16,8 @@ import type {
   ConnectQobuzInput,
   ConnectTidalInput,
   ConnectYouTubeInput,
+  CreateEphemeralArchiveInput,
+  CreateSmartPlaylistRuleInput,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
   DeadTrackMonitorSettings,
@@ -30,6 +32,8 @@ import type {
   DiscogsSettings,
   DiscogsSettingsDto,
   DryRunResultDto,
+  EphemeralArchiveOverviewDto,
+  EphemeralArchiveRuleDto,
   InsightsOverviewDto,
   InsightsRange,
   LibraryAddToPlaylistInput,
@@ -65,6 +69,17 @@ import type {
   RuleDiffDto,
   RuleRetryNotFoundResultDto,
   RuleSourceInput,
+  ScrobbleOverviewDto,
+  ScrobbleProvider,
+  ScrobbleRange,
+  ScrobbleSettingsDto,
+  ScrobbleSettingsUpdateInput,
+  ScrobbleSyncPlaylistInput,
+  ScrobbleSyncPlaylistResultDto,
+  SmartPlaylistFilter,
+  SmartPlaylistPreviewDto,
+  SmartPlaylistRuleDto,
+  SmartPlaylistRunResultDto,
   SyncMode,
   SyncProgressEvent,
   SyncRuleDto,
@@ -88,6 +103,7 @@ import type {
   TransferParseResultDto,
   TunesyncBackupPayload,
   TunesyncEncryptedBackup,
+  UpdateSmartPlaylistRuleInput,
   VideoChaptersParseInput,
   VideoChaptersParseResultDto,
   VideoCreatorInfoDto,
@@ -1078,6 +1094,73 @@ export const api = {
     }),
   parseVideoChapters: (body: VideoChaptersParseInput) =>
     request<VideoChaptersParseResultDto>('/api/video-library/parse-chapters', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Phase 9: Smart Dynamic Playlists, Ephemeral Official Archives & Scrobble Integration
+  getSmartPlaylists: () => request<SmartPlaylistRuleDto[]>('/api/smart-playlists'),
+  previewSmartPlaylist: (filters: SmartPlaylistFilter, limit?: number) =>
+    request<SmartPlaylistPreviewDto>('/api/smart-playlists/preview', {
+      method: 'POST',
+      body: JSON.stringify({ filters, ...(limit ? { limit } : {}) }),
+    }),
+  createSmartPlaylist: (body: CreateSmartPlaylistRuleInput) =>
+    request<SmartPlaylistRuleDto>('/api/smart-playlists', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateSmartPlaylist: (id: string, body: UpdateSmartPlaylistRuleInput) =>
+    request<SmartPlaylistRuleDto>(`/api/smart-playlists/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteSmartPlaylist: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/smart-playlists/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  runSmartPlaylist: (id: string, dryRun = false) =>
+    request<SmartPlaylistRunResultDto>(`/api/smart-playlists/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ dryRun }),
+    }),
+
+  getEphemeralArchives: (params?: { scan?: boolean; accountId?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.scan === false) qs.set('scan', '0');
+    if (params?.accountId) qs.set('accountId', params.accountId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<EphemeralArchiveOverviewDto>(`/api/ephemeral-archives${suffix}`);
+  },
+  createEphemeralArchive: (body: CreateEphemeralArchiveInput) =>
+    request<EphemeralArchiveRuleDto>('/api/ephemeral-archives', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getScrobbleSettings: () => request<ScrobbleSettingsDto>('/api/insights/scrobble/settings'),
+  updateScrobbleSettings: (body: ScrobbleSettingsUpdateInput) =>
+    request<ScrobbleSettingsDto>('/api/insights/scrobble/settings', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  testScrobbleConnection: (body: ScrobbleSettingsUpdateInput) =>
+    request<{
+      ok: boolean;
+      provider: ScrobbleProvider;
+      username: string;
+      totalScrobbles: number;
+      message: string;
+    }>('/api/insights/scrobble/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getScrobbleOverview: (range: ScrobbleRange = '1month', limit = 30) =>
+    request<ScrobbleOverviewDto>(
+      `/api/insights/scrobble?range=${encodeURIComponent(range)}&limit=${limit}`,
+    ),
+  syncScrobblePlaylist: (body: ScrobbleSyncPlaylistInput) =>
+    request<ScrobbleSyncPlaylistResultDto>('/api/insights/scrobble/sync-playlist', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

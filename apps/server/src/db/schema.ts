@@ -163,3 +163,28 @@ export const libraryTrackAnnotations = sqliteTable('library_track_annotations', 
   archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const smartPlaylistRules = sqliteTable('smart_playlist_rules', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  filtersJson: text('filters_json').notNull(),
+  targetAccountId: text('target_account_id')
+    .notNull()
+    .references(() => platformAccounts.id, { onDelete: 'cascade' }),
+  targetPlaylistId: text('target_playlist_id').notNull(),
+  targetPlaylistName: text('target_playlist_name'),
+  syncMode: text('sync_mode').notNull().default('APPEND_ONLY'),
+  versionPolicy: text('version_policy').notNull().default('PREFER_STUDIO'),
+  videoOptionsJson: text('video_options_json'),
+  pollIntervalMinutes: integer('poll_interval_minutes').notNull().default(360),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  lastRunAt: integer('last_run_at'),
+  lastMatchedCount: integer('last_matched_count').notNull().default(0),
+  lastAddedCount: integer('last_added_count').notNull().default(0),
+  lastRemovedCount: integer('last_removed_count').notNull().default(0),
+  lastStatus: text('last_status'),
+  lastError: text('last_error'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});

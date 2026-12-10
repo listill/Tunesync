@@ -1,12 +1,14 @@
 import { Cron } from 'croner';
 import { eq } from 'drizzle-orm';
 import type { AutoBackupSettings } from '@tunesync/shared';
-import { syncRules, type DbContext } from '../db/index.js';
+import { smartPlaylistRules, syncRules, type DbContext } from '../db/index.js';
 import type { AutoBackupService } from './auto-backup.js';
 import type { DeadTrackMonitorService } from './dead-track-monitor.js';
+import type { SmartPlaylistService } from './smart-playlists.js';
 import type { SyncService } from './sync-engine.js';
 
 function minutesToCron(minutes: number): string {
+  if (minutes >= 10080) return '0 4 * * 1';
   const clamped = Math.max(5, Math.min(1440, Math.round(minutes)));
   if (clamped < 60) {
     return `*/${clamped} * * * *`;
@@ -31,6 +33,7 @@ function autoBackupToCron(
 
 export class SyncScheduler {
   private readonly jobs = new Map<string, Cron>();
+  private readonly smartJobs = new Map<string, Cron>();
   private autoBackupJob: Cron | null = null;
   private deadTrackJob: Cron | null = null;
 
@@ -39,6 +42,7 @@ export class SyncScheduler {
     private readonly syncService: SyncService,
     private readonly autoBackupService?: AutoBackupService,
     private readonly deadTrackMonitor?: DeadTrackMonitorService,
+    private readonly smartPlaylistService?: SmartPlaylistService,
   ) {}
 
   startAll(): void {
@@ -46,6 +50,14 @@ export class SyncScheduler {
     for (const rule of rules) {
       if (rule.enabled) {
         this.scheduleRule(rule.id, rule.pollIntervalMinutes);
+      }
+    }
+    if (this.smartPlaylistService) {
+      const smartRules = this.ctx.db.select().from(smartPlaylistRules).all();
+      for (const sRule of smartRules) {
+        if (sRule.enabled && sRule.pollIntervalMinutes > 0) {
+          this.scheduleSmartRule(sRule.id, sRule.pollIntervalMinutes);
+        }
       }
     }
     this.reloadAutoBackup();
@@ -79,6 +91,43 @@ export class SyncScheduler {
     if (existing) {
       existing.stop();
       this.jobs.delete(ruleId);
+    }
+  }
+
+  scheduleSmartRule(ruleId: string, pollIntervalMinutes: number): void {
+    this.unscheduleSmartRule(ruleId);
+    if (!this.smartPlaylistService || pollIntervalMinutes <= 0) {
+      return;
+    }
+    const expr = minutesToCron(pollIntervalMinutes);
+    const job = new Cron(expr, { protect: true }, async () => {
+      try {
+        await this.smartPlaylistService?.runRule(ruleId, { dryRun: false });
+      } catch (err) {
+        console.error(`[scheduler] Smart playlist rule ${ruleId} failed:`, err);
+      }
+    });
+    this.smartJobs.set(ruleId, job);
+  }
+
+  reloadSmartRule(ruleId: string): void {
+    const rule = this.ctx.db
+      .select()
+      .from(smartPlaylistRules)
+      .where(eq(smartPlaylistRules.id, ruleId))
+      .get();
+    if (!rule || !rule.enabled || rule.pollIntervalMinutes <= 0) {
+      this.unscheduleSmartRule(ruleId);
+      return;
+    }
+    this.scheduleSmartRule(rule.id, rule.pollIntervalMinutes);
+  }
+
+  unscheduleSmartRule(ruleId: string): void {
+    const existing = this.smartJobs.get(ruleId);
+    if (existing) {
+      existing.stop();
+      this.smartJobs.delete(ruleId);
     }
   }
 
@@ -165,6 +214,10 @@ export class SyncScheduler {
       job.stop();
     }
     this.jobs.clear();
+    for (const job of this.smartJobs.values()) {
+      job.stop();
+    }
+    this.smartJobs.clear();
     if (this.autoBackupJob) {
       this.autoBackupJob.stop();
       this.autoBackupJob = null;

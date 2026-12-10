@@ -603,58 +603,82 @@ describe('Phase 8: Video Music Ecosystem Deepening & 46-Tool MCP Parity', () => 
       });
       const client = new Client({ name: 'phase8-test', version: '1.0.0' });
       await client.connect(transport);
+      try {
+        const toolsList = await client.listTools();
+        expect(toolsList.tools).toHaveLength(MCP_TOOL_COUNT);
+        expect(MCP_TOOL_COUNT).toBeGreaterThanOrEqual(55);
 
-      const toolsList = await client.listTools();
-      expect(toolsList.tools).toHaveLength(MCP_TOOL_COUNT);
-      expect(MCP_TOOL_COUNT).toBe(46);
+        const toolNames = new Set(toolsList.tools.map((t) => t.name));
+        for (const expectedName of [
+          'scan_library_audit',
+          'clean_library_audit_items',
+          'confirm_library_audit_match',
+          'list_video_library_items',
+          'search_video_candidates',
+          'replace_video_library_item',
+          'block_video_creator',
+          'list_creator_subscriptions',
+          'create_creator_subscription',
+          'parse_video_chapters',
+          'organize_library_tracks',
+          'auto_tag_library_tracks',
+          'add_library_tracks_to_playlist',
+          'list_smart_playlists',
+          'preview_smart_playlist',
+          'create_smart_playlist',
+          'run_smart_playlist',
+          'delete_smart_playlist',
+          'discover_ephemeral_playlists',
+          'create_ephemeral_archive',
+          'get_scrobble_insights',
+          'sync_scrobble_playlist',
+        ]) {
+          expect(toolNames.has(expectedName)).toBe(true);
+        }
 
-      const toolNames = new Set(toolsList.tools.map((t) => t.name));
-      for (const expectedName of [
-        'scan_library_audit',
-        'clean_library_audit_items',
-        'confirm_library_audit_match',
-        'list_video_library_items',
-        'search_video_candidates',
-        'replace_video_library_item',
-        'block_video_creator',
-        'list_creator_subscriptions',
-        'create_creator_subscription',
-        'parse_video_chapters',
-        'organize_library_tracks',
-        'auto_tag_library_tracks',
-        'add_library_tracks_to_playlist',
-      ]) {
-        expect(toolNames.has(expectedName)).toBe(true);
+        // Invoke new read-only MCP tools end-to-end
+        const chaptersCall = await client.callTool({
+          name: 'parse_video_chapters',
+          arguments: { url: 'https://www.youtube.com/watch?v=ytConcert01' },
+        });
+        expect(chaptersCall.isError).toBeFalsy();
+        const chaptersText = (chaptersCall.content as Array<{ text?: string }>)[0]?.text ?? '';
+        expect(chaptersText).toContain('Higher Power');
+
+        const subsCall = await client.callTool({
+          name: 'list_creator_subscriptions',
+          arguments: {},
+        });
+        expect(subsCall.isError).toBeFalsy();
+        const subsText = (subsCall.content as Array<{ text?: string }>)[0]?.text ?? '';
+        expect(subsText).toContain('40966108');
+
+        const smartListCall = await client.callTool({
+          name: 'list_smart_playlists',
+          arguments: {},
+        });
+        expect(smartListCall.isError).toBeFalsy();
+
+        // Verify readOnly mode blocks write tools (Phase 8 & Phase 9)
+        server.mcpSettings.update({ readOnly: true });
+        const blockedWrite = await client.callTool({
+          name: 'organize_library_tracks',
+          arguments: { cacheKeys: ['qqmusic:1'], action: 'star' },
+        });
+        expect(blockedWrite.isError).toBe(true);
+        const blockedText = (blockedWrite.content as Array<{ text?: string }>)[0]?.text ?? '';
+        expect(blockedText).toContain('MCP_READ_ONLY');
+
+        const blockedSmart = await client.callTool({
+          name: 'delete_smart_playlist',
+          arguments: { ruleId: 'smart_dummy' },
+        });
+        expect(blockedSmart.isError).toBe(true);
+        const blockedSmartText = (blockedSmart.content as Array<{ text?: string }>)[0]?.text ?? '';
+        expect(blockedSmartText).toContain('MCP_READ_ONLY');
+      } finally {
+        await client.close();
       }
-
-      // Invoke new read-only MCP tools end-to-end
-      const chaptersCall = await client.callTool({
-        name: 'parse_video_chapters',
-        arguments: { url: 'https://www.youtube.com/watch?v=ytConcert01' },
-      });
-      expect(chaptersCall.isError).toBeFalsy();
-      const chaptersText = (chaptersCall.content as Array<{ text?: string }>)[0]?.text ?? '';
-      expect(chaptersText).toContain('Higher Power');
-
-      const subsCall = await client.callTool({
-        name: 'list_creator_subscriptions',
-        arguments: {},
-      });
-      expect(subsCall.isError).toBeFalsy();
-      const subsText = (subsCall.content as Array<{ text?: string }>)[0]?.text ?? '';
-      expect(subsText).toContain('40966108');
-
-      // Verify readOnly mode blocks new Phase 8 write tools
-      server.mcpSettings.update({ readOnly: true });
-      const blockedWrite = await client.callTool({
-        name: 'organize_library_tracks',
-        arguments: { cacheKeys: ['qqmusic:1'], action: 'star' },
-      });
-      expect(blockedWrite.isError).toBe(true);
-      const blockedText = (blockedWrite.content as Array<{ text?: string }>)[0]?.text ?? '';
-      expect(blockedText).toContain('MCP_READ_ONLY');
-
-      await client.close();
     } finally {
       await server.app.close();
     }

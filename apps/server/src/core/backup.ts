@@ -13,6 +13,7 @@ import {
   platformAccounts,
   playlistSnapshots,
   reviewQueue,
+  smartPlaylistRules,
   syncRules,
   syncRuns,
   syncTrackMappings,
@@ -22,6 +23,7 @@ import {
 import type { SyncService } from './sync-engine.js';
 import type { SyncScheduler } from './scheduler.js';
 import { parseExtraSources } from './multi-source.js';
+import { getScrobbleSettingsRaw, updateScrobbleSettings } from './scrobble.js';
 
 const SECRET_CREDENTIAL_KEYS = new Set([
   'cookie',
@@ -245,6 +247,36 @@ export function exportBackupData(
   const artistAliases = syncService.getArtistAliases();
   const musicBrainz = syncService.getMusicBrainzSettings();
   const discogs = syncService.getDiscogsSettings();
+  const scrobble = getScrobbleSettingsRaw(ctx);
+
+  const smartRulesExport = ctx.db
+    .select()
+    .from(smartPlaylistRules)
+    .all()
+    .map((row) => {
+      let parsedFilters: Record<string, unknown> = {};
+      try {
+        parsedFilters = JSON.parse(row.filtersJson) as Record<string, unknown>;
+      } catch {
+        parsedFilters = {};
+      }
+      return {
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        filters: parsedFilters,
+        targetAccountId: row.targetAccountId,
+        targetPlaylistId: row.targetPlaylistId,
+        targetPlaylistName: row.targetPlaylistName,
+        syncMode: (row.syncMode === 'MIRROR' ? 'MIRROR' : 'APPEND_ONLY') as 'APPEND_ONLY' | 'MIRROR',
+        versionPolicy: row.versionPolicy as TunesyncBackupPayload['rules'][number]['versionPolicy'],
+        videoOptions: parseBackupVideoOptions(row.videoOptionsJson),
+        pollIntervalMinutes: row.pollIntervalMinutes,
+        enabled: Boolean(row.enabled),
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      };
+    });
 
   const annotationRows = ctx.db
     .select()
@@ -271,6 +303,7 @@ export function exportBackupData(
     snapshots,
     reviews,
     runs,
+    smartPlaylistRules: smartRulesExport,
     settings: {
       ai: {
         mode: ai.mode,
@@ -293,6 +326,17 @@ export function exportBackupData(
       discogs: {
         username: discogs.username,
         ...(includeCredentials && discogs.token ? { token: discogs.token } : {}),
+      },
+      scrobble: {
+        provider: scrobble.provider,
+        lastfmUsername: scrobble.lastfmUsername,
+        ...(includeCredentials && scrobble.lastfmApiKey
+          ? { lastfmApiKey: scrobble.lastfmApiKey }
+          : {}),
+        listenbrainzUsername: scrobble.listenbrainzUsername,
+        ...(includeCredentials && scrobble.listenbrainzToken
+          ? { listenbrainzToken: scrobble.listenbrainzToken }
+          : {}),
       },
     },
   };
@@ -329,6 +373,7 @@ export function importBackupData(
       ctx.db.delete(syncTrackMappings).run();
       ctx.db.delete(syncRuns).run();
       ctx.db.delete(syncRules).run();
+      ctx.db.delete(smartPlaylistRules).run();
       ctx.db.delete(platformAccounts).run();
       ctx.db.delete(trackCatalogCache).run();
       ctx.db.delete(libraryTrackAnnotations).run();
@@ -707,6 +752,53 @@ export function importBackupData(
       runsImported++;
     }
 
+    // 7b. Smart Playlist Rules
+    for (const sRule of backup.smartPlaylistRules ?? []) {
+      if (!validAccountIds.has(sRule.targetAccountId)) continue;
+      ctx.db
+        .insert(smartPlaylistRules)
+        .values({
+          id: sRule.id,
+          name: sRule.name,
+          description: sRule.description ?? null,
+          filtersJson: JSON.stringify(sRule.filters ?? {}),
+          targetAccountId: sRule.targetAccountId,
+          targetPlaylistId: sRule.targetPlaylistId,
+          targetPlaylistName: sRule.targetPlaylistName ?? null,
+          syncMode: sRule.syncMode === 'MIRROR' ? 'MIRROR' : 'APPEND_ONLY',
+          versionPolicy: sRule.versionPolicy ?? 'PREFER_STUDIO',
+          videoOptionsJson: sRule.videoOptions ? JSON.stringify(sRule.videoOptions) : null,
+          pollIntervalMinutes: sRule.pollIntervalMinutes ?? 360,
+          enabled: sRule.enabled ?? true,
+          lastRunAt: null,
+          lastMatchedCount: 0,
+          lastAddedCount: 0,
+          lastRemovedCount: 0,
+          lastStatus: null,
+          lastError: null,
+          createdAt: sRule.createdAt ?? now,
+          updatedAt: sRule.updatedAt ?? now,
+        })
+        .onConflictDoUpdate({
+          target: smartPlaylistRules.id,
+          set: {
+            name: sRule.name,
+            description: sRule.description ?? null,
+            filtersJson: JSON.stringify(sRule.filters ?? {}),
+            targetAccountId: sRule.targetAccountId,
+            targetPlaylistId: sRule.targetPlaylistId,
+            targetPlaylistName: sRule.targetPlaylistName ?? null,
+            syncMode: sRule.syncMode === 'MIRROR' ? 'MIRROR' : 'APPEND_ONLY',
+            versionPolicy: sRule.versionPolicy ?? 'PREFER_STUDIO',
+            videoOptionsJson: sRule.videoOptions ? JSON.stringify(sRule.videoOptions) : null,
+            pollIntervalMinutes: sRule.pollIntervalMinutes ?? 360,
+            enabled: sRule.enabled ?? true,
+            updatedAt: sRule.updatedAt ?? now,
+          },
+        })
+        .run();
+    }
+
     // 8. Settings (AI, Notifications, Artist Aliases)
     if (backup.settings) {
       if (backup.settings.ai) {
@@ -769,6 +861,29 @@ export function importBackupData(
           syncService.saveDiscogsSettings({
             username: incomingDiscogs.username,
             ...(incomingToken ? { token: incomingToken } : { clearToken: true }),
+          });
+        }
+        settingsRestored = true;
+      }
+      if (backup.settings.scrobble) {
+        const inc = backup.settings.scrobble;
+        const incKey = inc.lastfmApiKey?.trim();
+        const incTok = inc.listenbrainzToken?.trim();
+        if (mode === 'merge') {
+          updateScrobbleSettings(ctx, {
+            provider: inc.provider,
+            lastfmUsername: inc.lastfmUsername,
+            ...(incKey ? { lastfmApiKey: incKey } : {}),
+            listenbrainzUsername: inc.listenbrainzUsername,
+            ...(incTok ? { listenbrainzToken: incTok } : {}),
+          });
+        } else {
+          updateScrobbleSettings(ctx, {
+            provider: inc.provider,
+            lastfmUsername: inc.lastfmUsername,
+            ...(incKey ? { lastfmApiKey: incKey } : { clearLastfmApiKey: true }),
+            listenbrainzUsername: inc.listenbrainzUsername,
+            ...(incTok ? { listenbrainzToken: incTok } : { clearListenbrainzToken: true }),
           });
         }
         settingsRestored = true;

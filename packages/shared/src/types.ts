@@ -1028,3 +1028,200 @@ export interface VideoChaptersParseResultDto {
   entries: VideoChapterTrackDto[];
   warnings: string[];
 }
+
+// =============================================================================
+// Phase 9: Smart Playlists, Ephemeral Official Archives & Scrobble Integration
+// =============================================================================
+
+export interface SmartPlaylistRuleDto {
+  id: string;
+  name: string;
+  description: string | null;
+  filters: import('./schemas.js').SmartPlaylistFilter;
+  targetAccountId: string;
+  targetAccountName: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string | null;
+  syncMode: 'APPEND_ONLY' | 'MIRROR';
+  versionPolicy: VersionPolicy;
+  videoOptions: VideoMatchOptions | null;
+  pollIntervalMinutes: number;
+  enabled: boolean;
+  matchedCountPreview?: number;
+  lastRunAt: number | null;
+  lastMatchedCount: number;
+  lastAddedCount: number;
+  lastRemovedCount: number;
+  lastStatus: 'SUCCESS' | 'PARTIAL' | 'FAILED' | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SmartPlaylistPreviewDto {
+  totalMatched: number;
+  cappedCount: number;
+  tracks: LibraryTrackDto[];
+}
+
+export interface SmartPlaylistRunTrackItemDto {
+  sourceCacheKey: string;
+  title: string;
+  artists: string[];
+  action: 'ADD' | 'ALREADY_EXISTS' | 'NOT_FOUND' | 'REMOVE';
+  targetTrack?: CanonicalTrack | null;
+  matchScore?: number;
+  reason?: string;
+}
+
+export interface SmartPlaylistRunResultDto {
+  ruleId: string;
+  ruleName: string;
+  dryRun: boolean;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  totalLibraryMatched: number;
+  addedCount: number;
+  alreadyExistsCount: number;
+  notFoundCount: number;
+  removedCount: number;
+  circuitBreakerTripped?: boolean;
+  items: SmartPlaylistRunTrackItemDto[];
+  message: string;
+  finishedAt: number;
+}
+
+export interface EphemeralPlaylistCandidateDto {
+  accountId: string;
+  accountName: string;
+  platform: Platform;
+  playlistId: string;
+  playlistName: string;
+  description?: string;
+  coverUrl?: string;
+  trackCount?: number;
+  ephemeralKind: import('./schemas.js').EphemeralPlaylistKind;
+  refreshCadence: 'daily' | 'weekly';
+  recommendedPollMinutes: number;
+  isVirtual?: boolean;
+  alreadyArchivedRuleId: string | null;
+  alreadyArchivedRuleName: string | null;
+}
+
+export interface EphemeralArchiveRuleDto {
+  ruleId: string;
+  name: string;
+  ephemeralKind: import('./schemas.js').EphemeralPlaylistKind;
+  enabled: boolean;
+  sourceAccountId: string;
+  sourceAccountName: string;
+  sourcePlatform: Platform;
+  sourcePlaylistId: string;
+  sourcePlaylistName: string | null;
+  targetAccountId: string;
+  targetAccountName: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string | null;
+  pollIntervalMinutes: number;
+  archivedTracksCount: number;
+  lastRunAt: number | null;
+  lastRunStatus: SyncRunStatus | null;
+  lastAddedCount: number;
+  createdAt: number;
+}
+
+export interface EphemeralArchiveOverviewDto {
+  candidates: EphemeralPlaylistCandidateDto[];
+  archives: EphemeralArchiveRuleDto[];
+  warnings: string[];
+  scannedAt: number;
+}
+
+export interface ScrobbleSettingsDto {
+  provider: import('./schemas.js').ScrobbleProvider;
+  lastfmUsername: string;
+  hasLastfmApiKey: boolean;
+  listenbrainzUsername: string;
+  hasListenbrainzToken: boolean;
+  configured: boolean;
+}
+
+export interface ScrobbleTrackItemDto {
+  rank: number;
+  title: string;
+  artist: string;
+  album?: string;
+  playcount: number;
+  mbid?: string;
+  externalUrl?: string;
+  inLibrary: boolean;
+  libraryPlatforms: Platform[];
+}
+
+export interface ScrobbleArtistItemDto {
+  rank: number;
+  name: string;
+  playcount: number;
+  externalUrl?: string;
+  inLibraryTrackCount: number;
+}
+
+export interface ScrobbleRecentTrackDto {
+  title: string;
+  artist: string;
+  album?: string;
+  playedAt: number | null;
+  nowPlaying?: boolean;
+}
+
+export interface ScrobbleOverviewDto {
+  configured: boolean;
+  provider: import('./schemas.js').ScrobbleProvider;
+  username: string;
+  profileUrl: string | null;
+  range: import('./schemas.js').ScrobbleRange;
+  totalScrobbles: number;
+  topTracks: ScrobbleTrackItemDto[];
+  topArtists: ScrobbleArtistItemDto[];
+  recentTracks: ScrobbleRecentTrackDto[];
+  activitySeries: Array<{
+    label: string;
+    count: number;
+  }>;
+  libraryOverlap: {
+    topTracksInLibrary: number;
+    topTracksMissing: number;
+    overlapRate: number;
+  };
+  fetchedAt: number;
+  message?: string;
+}
+
+export interface ScrobbleSyncTrackItemDto {
+  rank: number;
+  title: string;
+  artist: string;
+  playcount: number;
+  status: 'MATCHED' | 'ALREADY_EXISTS' | 'NOT_FOUND';
+  targetTrack?: CanonicalTrack | null;
+  matchScore?: number;
+  reason?: string;
+}
+
+export interface ScrobbleSyncPlaylistResultDto {
+  provider: import('./schemas.js').ScrobbleProvider;
+  range: import('./schemas.js').ScrobbleRange;
+  dryRun: boolean;
+  targetAccountId: string;
+  targetPlatform: Platform;
+  targetPlaylistId: string;
+  targetPlaylistName: string;
+  createdPlaylist: boolean;
+  totalFetched: number;
+  addedCount: number;
+  alreadyExistsCount: number;
+  notFoundCount: number;
+  items: ScrobbleSyncTrackItemDto[];
+  message: string;
+}

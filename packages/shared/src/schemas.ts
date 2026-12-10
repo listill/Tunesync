@@ -717,6 +717,26 @@ export const TunesyncBackupPayloadSchema = z.object({
   snapshots: z.array(BackupSnapshotSchema).default([]),
   reviews: z.array(BackupReviewSchema).default([]),
   runs: z.array(BackupRunSchema).optional().default([]),
+  smartPlaylistRules: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        description: z.string().nullable().optional(),
+        filters: z.record(z.unknown()),
+        targetAccountId: z.string(),
+        targetPlaylistId: z.string(),
+        targetPlaylistName: z.string().nullable().optional(),
+        syncMode: z.enum(['APPEND_ONLY', 'MIRROR']).default('APPEND_ONLY'),
+        versionPolicy: VersionPolicySchema.default('PREFER_STUDIO'),
+        videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+        pollIntervalMinutes: z.number().int().min(0).max(10080).default(360),
+        enabled: z.boolean().default(true),
+        createdAt: z.number().int(),
+        updatedAt: z.number().int(),
+      }),
+    )
+    .optional(),
   settings: z
     .object({
       ai: AiSettingsSchema.optional(),
@@ -727,6 +747,15 @@ export const TunesyncBackupPayloadSchema = z.object({
         .object({
           username: z.string().default(''),
           token: z.string().optional(),
+        })
+        .optional(),
+      scrobble: z
+        .object({
+          provider: z.enum(['disabled', 'lastfm', 'listenbrainz']).default('disabled'),
+          lastfmUsername: z.string().default(''),
+          lastfmApiKey: z.string().optional(),
+          listenbrainzUsername: z.string().default(''),
+          listenbrainzToken: z.string().optional(),
         })
         .optional(),
     })
@@ -1253,3 +1282,146 @@ export const VideoChaptersParseSchema = z.object({
   collectionType: z.enum(['season', 'series']).optional(),
 });
 export type VideoChaptersParseInput = z.infer<typeof VideoChaptersParseSchema>;
+
+// =============================================================================
+// Phase 9: Smart Playlists, Ephemeral Official Archives & Scrobble Integration
+// =============================================================================
+
+export const SmartPlaylistSortSchema = z.enum([
+  'recent',
+  'title',
+  'artist',
+  'duration',
+  'starred',
+  'platforms',
+]);
+export type SmartPlaylistSort = z.infer<typeof SmartPlaylistSortSchema>;
+
+export const SmartPlaylistFilterSchema = z.object({
+  platforms: z.array(PlatformSchema).max(20).optional(),
+  versionTypes: z.array(TrackVersionTypeSchema).max(10).optional(),
+  tags: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+  tagMatchMode: z.enum(['any', 'all']).optional(),
+  languages: z.array(TrackLanguageSchema).max(10).optional(),
+  decades: z.array(TrackDecadeSchema).max(10).optional(),
+  durationBuckets: z.array(DurationBucketSchema).max(5).optional(),
+  artists: z.array(z.string().trim().min(1).max(120)).max(30).optional(),
+  ruleIds: z.array(z.string().trim().min(1)).max(30).optional(),
+  onlyStarred: z.boolean().optional(),
+  excludeDead: z.boolean().optional(),
+  excludeArchived: z.boolean().optional(),
+  q: z.string().trim().max(200).optional(),
+  maxTracks: z.number().int().min(1).max(500).optional(),
+  sort: SmartPlaylistSortSchema.optional(),
+});
+export type SmartPlaylistFilter = z.infer<typeof SmartPlaylistFilterSchema>;
+
+export const SmartPlaylistPreviewSchema = z.object({
+  filters: SmartPlaylistFilterSchema,
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export type SmartPlaylistPreviewInput = z.infer<typeof SmartPlaylistPreviewSchema>;
+
+export const CreateSmartPlaylistRuleSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(400).optional(),
+  filters: SmartPlaylistFilterSchema,
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().max(200).optional(),
+  targetPlaylistName: z.string().trim().max(200).optional(),
+  createPlaylistName: z.string().trim().max(120).optional(),
+  syncMode: z.enum(['APPEND_ONLY', 'MIRROR']).optional(),
+  versionPolicy: VersionPolicySchema.optional(),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+  pollIntervalMinutes: z.number().int().min(0).max(10080).optional(),
+  enabled: z.boolean().optional(),
+});
+export type CreateSmartPlaylistRuleInput = z.infer<typeof CreateSmartPlaylistRuleSchema>;
+
+export const UpdateSmartPlaylistRuleSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  filters: SmartPlaylistFilterSchema.optional(),
+  targetAccountId: z.string().trim().min(1).optional(),
+  targetPlaylistId: z.string().trim().min(1).max(200).optional(),
+  targetPlaylistName: z.string().trim().max(200).nullable().optional(),
+  syncMode: z.enum(['APPEND_ONLY', 'MIRROR']).optional(),
+  versionPolicy: VersionPolicySchema.optional(),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+  pollIntervalMinutes: z.number().int().min(0).max(10080).optional(),
+  enabled: z.boolean().optional(),
+});
+export type UpdateSmartPlaylistRuleInput = z.infer<typeof UpdateSmartPlaylistRuleSchema>;
+
+export const RunSmartPlaylistRuleSchema = z.object({
+  dryRun: z.boolean().optional(),
+});
+export type RunSmartPlaylistRuleInput = z.infer<typeof RunSmartPlaylistRuleSchema>;
+
+export const EphemeralPlaylistKindSchema = z.enum([
+  'DAILY_RECOMMEND',
+  'DISCOVER_WEEKLY',
+  'RELEASE_RADAR',
+  'MIX_ROTATING',
+  'CUSTOM',
+]);
+export type EphemeralPlaylistKind = z.infer<typeof EphemeralPlaylistKindSchema>;
+
+export const CreateEphemeralArchiveSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  sourceAccountId: z.string().trim().min(1),
+  sourcePlaylistId: z.string().trim().min(1),
+  sourcePlaylistName: z.string().trim().max(200).optional(),
+  ephemeralKind: EphemeralPlaylistKindSchema.optional(),
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().max(200).optional(),
+  targetPlaylistName: z.string().trim().max(200).optional(),
+  createTargetPlaylistName: z.string().trim().max(120).optional(),
+  versionPolicy: VersionPolicySchema.optional(),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+  pollIntervalMinutes: z.number().int().min(30).max(10080).optional(),
+  enabled: z.boolean().optional(),
+});
+export type CreateEphemeralArchiveInput = z.infer<typeof CreateEphemeralArchiveSchema>;
+
+export const ScrobbleProviderSchema = z.enum(['disabled', 'lastfm', 'listenbrainz']);
+export type ScrobbleProvider = z.infer<typeof ScrobbleProviderSchema>;
+
+export const ScrobbleRangeSchema = z.enum([
+  '7day',
+  '1month',
+  '3month',
+  '6month',
+  '12month',
+  'overall',
+]);
+export type ScrobbleRange = z.infer<typeof ScrobbleRangeSchema>;
+
+export const ScrobbleSettingsUpdateSchema = z.object({
+  provider: ScrobbleProviderSchema,
+  lastfmUsername: z.string().trim().max(120).optional(),
+  lastfmApiKey: z.string().trim().max(256).optional(),
+  clearLastfmApiKey: z.boolean().optional(),
+  listenbrainzUsername: z.string().trim().max(120).optional(),
+  listenbrainzToken: z.string().trim().max(256).optional(),
+  clearListenbrainzToken: z.boolean().optional(),
+});
+export type ScrobbleSettingsUpdateInput = z.infer<typeof ScrobbleSettingsUpdateSchema>;
+
+export const ScrobbleOverviewQuerySchema = z.object({
+  range: ScrobbleRangeSchema.optional().default('1month'),
+  limit: z.coerce.number().int().min(5).max(100).optional().default(30),
+});
+export type ScrobbleOverviewQuery = z.infer<typeof ScrobbleOverviewQuerySchema>;
+
+export const ScrobbleSyncPlaylistSchema = z.object({
+  range: ScrobbleRangeSchema.optional(),
+  limit: z.number().int().min(5).max(100).optional(),
+  targetAccountId: z.string().trim().min(1),
+  targetPlaylistId: z.string().trim().max(200).optional(),
+  createPlaylistName: z.string().trim().max(120).optional(),
+  versionPolicy: VersionPolicySchema.optional(),
+  videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+  dryRun: z.boolean().optional(),
+});
+export type ScrobbleSyncPlaylistInput = z.infer<typeof ScrobbleSyncPlaylistSchema>;

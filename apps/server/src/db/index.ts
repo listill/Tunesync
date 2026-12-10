@@ -174,6 +174,29 @@ CREATE TABLE IF NOT EXISTS library_track_annotations (
   archived INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS smart_playlist_rules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  filters_json TEXT NOT NULL,
+  target_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+  target_playlist_id TEXT NOT NULL,
+  target_playlist_name TEXT,
+  sync_mode TEXT NOT NULL DEFAULT 'APPEND_ONLY',
+  version_policy TEXT NOT NULL DEFAULT 'PREFER_STUDIO',
+  video_options_json TEXT,
+  poll_interval_minutes INTEGER NOT NULL DEFAULT 360,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at INTEGER,
+  last_matched_count INTEGER NOT NULL DEFAULT 0,
+  last_added_count INTEGER NOT NULL DEFAULT 0,
+  last_removed_count INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

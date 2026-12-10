@@ -62,8 +62,11 @@ export function weapiEncrypt(payload: Record<string, unknown>): {
   return { params, encSecKey };
 }
 
+export const NETEASE_DAILY_RECOMMEND_PLAYLIST_ID = 'ephemeral:daily_recommend';
+
 export function extractNetEasePlaylistId(input: string): string {
   const trimmed = input.trim();
+  if (trimmed === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID) return trimmed;
   if (/^\d+$/.test(trimmed)) return trimmed;
   const match =
     trimmed.match(/[?&]id=(\d+)/i) ??
@@ -387,11 +390,50 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
       });
   }
 
+  private async getDailyRecommendTracks(
+    creds: NetEaseCredentials,
+  ): Promise<CanonicalTrack[]> {
+    if (creds.mode === 'public_only' || !creds.cookie?.trim()) {
+      throw new Error('获取网易云音乐「每日推荐」需要有效的登录 Cookie，公开只读模式无法访问');
+    }
+    const res = await this.postWeapi<{
+      code?: number;
+      message?: string;
+      data?: {
+        dailySongs?: NetEaseRawSong[];
+      };
+      recommend?: NetEaseRawSong[];
+    }>(creds, '/weapi/v3/discovery/recommend/songs', {});
+
+    if (res.code && res.code !== 200) {
+      throw new Error(
+        `拉取网易云「每日推荐」失败 (code=${res.code})${res.message ? `: ${res.message}` : ''}`,
+      );
+    }
+
+    const rawSongs = res.data?.dailySongs ?? res.recommend ?? [];
+    const tracks: CanonicalTrack[] = [];
+    for (const raw of rawSongs) {
+      const mapped = mapNetEaseSong(raw, raw.privilege);
+      if (mapped) tracks.push(mapped);
+    }
+    return tracks;
+  }
+
   async getPlaylistFingerprint(
     account: AccountContext<NetEaseCredentials>,
     playlistId: string,
   ): Promise<string | null> {
     const pid = extractNetEasePlaylistId(playlistId);
+    if (pid === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID) {
+      try {
+        const tracks = await this.getDailyRecommendTracks(account.credentials);
+        if (tracks.length === 0) return null;
+        return computeTrackListFingerprint(tracks.map((t) => t.trackId));
+      } catch {
+        return null;
+      }
+    }
     const res = await this.postWeapi<{
       code?: number;
       playlist?: {
@@ -434,6 +476,10 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
   ): Promise<CanonicalTrack[]> {
     const pid = extractNetEasePlaylistId(playlistId);
     const creds = account.credentials;
+
+    if (pid === NETEASE_DAILY_RECOMMEND_PLAYLIST_ID) {
+      return this.getDailyRecommendTracks(creds);
+    }
 
     const detail = await this.postWeapi<{
       code?: number;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeftRight,
   ArrowRight,
   BadgeCheck,
@@ -20,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -44,6 +46,8 @@ import {
   DEFAULT_VIDEO_MATCH_OPTIONS,
   VideoMatchOptionsPanel,
 } from '../components/VideoMatchOptionsPanel';
+import { SmartPlaylistsPanel } from '../components/SmartPlaylistsPanel';
+import { EphemeralArchivePanel } from '../components/EphemeralArchivePanel';
 import {
   formatDuration,
   getPlatformLabel,
@@ -201,6 +205,25 @@ export function RulesPage({
   const { t, isEn, locale } = useI18n();
   const syncModeLabels = isEn ? SYNC_MODE_LABELS_EN : SYNC_MODE_LABELS;
   const versionPolicyLabels = isEn ? VERSION_POLICY_LABELS_EN : VERSION_POLICY_LABELS;
+
+  const [rulesTab, setRulesTab] = useState<'standard' | 'smart' | 'ephemeral'>(() => {
+    try {
+      const saved = window.localStorage.getItem('tunesync:rules-tab');
+      if (saved === 'standard' || saved === 'smart' || saved === 'ephemeral') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'standard';
+  });
+
+  const handleRulesTabChange = (next: 'standard' | 'smart' | 'ephemeral') => {
+    setRulesTab(next);
+    try {
+      window.localStorage.setItem('tunesync:rules-tab', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const [name, setName] = useState('');
   const [sourceAccountId, setSourceAccountId] = useState('');
@@ -1423,45 +1446,96 @@ export function RulesPage({
         title={t('common.syncRules')}
         description={t('rules.supportsAppendOnlyAppend')}
         actions={
-          rules.length > 0 ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              <Pill tone="neutral" mono>
-                {t('rules.active', { enabledCount, rulesLength: rules.length })}
-              </Pill>
-              {rules.length > 1 && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={syncingAll}
-                  onClick={onSyncAllRules}
-                >
-                  {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
-                  {syncingAll ? t('common.syncingAll') : t('rules.syncAll')}
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant={createOpen ? 'secondary' : 'primary'}
-                size="sm"
-                onClick={toggleCreateForm}
-              >
-                {createOpen ? (
-                  <>
-                    <ChevronUp className="size-3.5" />
-                    {t('rules.hideForm')}
-                  </>
-                ) : (
-                  <>
-                    <Plus className="size-3.5" />
-                    {t('rules.newSyncRule')}
-                  </>
+          <div className="flex items-center gap-2 flex-wrap">
+            <SegmentedControl
+              value={rulesTab}
+              onChange={handleRulesTabChange}
+              options={[
+                {
+                  value: 'standard',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <ListMusic className="size-3.5" />
+                      {t('rules.tabStandard')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'smart',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="size-3.5" />
+                      {t('rules.tabSmart')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'ephemeral',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Archive className="size-3.5" />
+                      {t('rules.tabEphemeral')}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            {rulesTab === 'standard' && rules.length > 0 && (
+              <>
+                <Pill tone="neutral" mono>
+                  {t('rules.active', { enabledCount, rulesLength: rules.length })}
+                </Pill>
+                {rules.length > 1 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={syncingAll}
+                    onClick={onSyncAllRules}
+                  >
+                    {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
+                    {syncingAll ? t('common.syncingAll') : t('rules.syncAll')}
+                  </Button>
                 )}
-              </Button>
-            </div>
-          ) : undefined
+                <Button
+                  type="button"
+                  variant={createOpen ? 'secondary' : 'primary'}
+                  size="sm"
+                  onClick={toggleCreateForm}
+                >
+                  {createOpen ? (
+                    <>
+                      <ChevronUp className="size-3.5" />
+                      {t('rules.hideForm')}
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="size-3.5" />
+                      {t('rules.newSyncRule')}
+                    </>
+                  )}
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
 
+      {rulesTab === 'smart' && (
+        <SmartPlaylistsPanel accounts={accounts} onNotify={onNotify} />
+      )}
+
+      {rulesTab === 'ephemeral' && (
+        <EphemeralArchivePanel
+          accounts={accounts}
+          onNotify={onNotify}
+          onSyncRule={onSyncRule}
+          onRefreshParent={onRefresh}
+          busyRuleId={busyRuleId}
+        />
+      )}
+
+      {rulesTab === 'standard' && (
+      <>
       {/* Create Rule Form (collapsed by default when rules already exist) */}
       <form onSubmit={handleCreate}>
         <Card>
@@ -4811,6 +4885,8 @@ export function RulesPage({
           </div>
         )}
       </Modal>
+      </>
+      )}
     </div>
   );
 }

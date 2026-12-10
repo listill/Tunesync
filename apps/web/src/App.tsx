@@ -1162,7 +1162,7 @@ export function App() {
                 onNavigateAccounts={() => handleNavigate('accounts')}
               />
             )}
-            {tab === 'insights' && <InsightsPage onNotify={notify} />}
+            {tab === 'insights' && <InsightsPage accounts={accounts} onNotify={notify} />}
             {tab === 'accounts' && (
               <AccountsPage accounts={accounts} onRefresh={refreshAll} onNotify={notify} />
             )}

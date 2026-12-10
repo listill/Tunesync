@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Disc3,
+  Headphones,
   Layers,
   Mic2,
   PieChart,
@@ -15,6 +16,7 @@ import {
 import type {
   InsightsOverviewDto,
   InsightsRange,
+  PlatformAccountDto,
   TrackVersionType,
 } from '@tunesync/shared';
 import { api } from '../api';
@@ -22,6 +24,7 @@ import { useI18n, type TranslationKey } from '../lib/i18n';
 import { getPlatformLabel } from '../components/Badges';
 import { EChartBox, useIsDarkTheme, type TelemetryChartOption } from '../components/EChartBox';
 import { PlatformLogo } from '../components/PlatformLogos';
+import { ScrobbleInsightsPanel } from '../components/ScrobbleInsightsPanel';
 import {
   AlertBanner,
   Button,
@@ -37,6 +40,7 @@ import {
 } from '../components/ui';
 
 interface InsightsPageProps {
+  accounts: PlatformAccountDto[];
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -142,9 +146,26 @@ function InsightsSkeleton() {
   );
 }
 
-export function InsightsPage({ onNotify }: InsightsPageProps) {
+export function InsightsPage({ accounts, onNotify }: InsightsPageProps) {
   const { t, locale, isEn } = useI18n();
   const isDark = useIsDarkTheme();
+  const [insightsTab, setInsightsTab] = useState<'library' | 'scrobble'>(() => {
+    try {
+      const saved = window.localStorage.getItem('tunesync:insights-tab');
+      if (saved === 'library' || saved === 'scrobble') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'library';
+  });
+  const handleInsightsTabChange = (next: 'library' | 'scrobble') => {
+    setInsightsTab(next);
+    try {
+      window.localStorage.setItem('tunesync:insights-tab', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [range, setRange] = useState<InsightsRange>('30d');
   const [trendMetric, setTrendMetric] = useState<'all' | 'added' | 'runs'>('all');
   const [data, setData] = useState<InsightsOverviewDto | null>(null);
@@ -707,21 +728,53 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
         title={t('insights.libraryInsights')}
         description={t('insights.crossPlatformCatalogCoverage')}
         actions={
-          <>
-            <SegmentedControl options={rangeOptions} value={range} onChange={setRange} />
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={refreshing}
-              onClick={() => void loadInsights(range, true)}
-            >
-              {!refreshing && <RefreshCw className="size-3.5" aria-hidden="true" />}
-              {t('insights.refresh')}
-            </Button>
-          </>
+          <div className="flex items-center gap-2 flex-wrap">
+            <SegmentedControl
+              value={insightsTab}
+              onChange={handleInsightsTabChange}
+              options={[
+                {
+                  value: 'library',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <BarChart3 className="size-3.5" />
+                      {t('insights.tabLibrary')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'scrobble',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Headphones className="size-3.5" />
+                      {t('insights.tabScrobble')}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+            {insightsTab === 'library' && (
+              <>
+                <SegmentedControl options={rangeOptions} value={range} onChange={setRange} />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={refreshing}
+                  onClick={() => void loadInsights(range, true)}
+                >
+                  {!refreshing && <RefreshCw className="size-3.5" aria-hidden="true" />}
+                  {t('insights.refresh')}
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
 
+      {insightsTab === 'scrobble' ? (
+        <ScrobbleInsightsPanel accounts={accounts} onNotify={onNotify} />
+      ) : (
+      <>
       {error && (
         <AlertBanner
           tone="error"
@@ -1471,6 +1524,8 @@ export function InsightsPage({ onNotify }: InsightsPageProps) {
           </Card>
         </>
       ) : null}
+      </>
+      )}
     </div>
   );
 }
