@@ -65,7 +65,7 @@
   "accounts.biliUidHelp": "个人主页 URL 中的数字，例如 space.bilibili.com/12345678",
   "accounts.biliUidLabel": "Bilibili UID（选填）",
   "accounts.biliUidOptionalLabel": "Bilibili UID（自动提取，选填）",
-  "accounts.browserWebTokenWorks": "浏览器 Web Token（国区 / 美区 / 港区 / 日区通用）",
+  "accounts.browserWebTokenWorks": "浏览器 Web Token（全球所有区域通用）",
   "accounts.bulkMigration": "大歌单迁移",
   "accounts.catalogRegionCountryCode": "曲库区域 (Country Code)",
   "accounts.catalogRegionGl": "曲库地区（gl）",
