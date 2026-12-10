@@ -2457,31 +2457,33 @@ export function LibraryPage({
                   </div>
 
                   {/* Row 3: Compact Footer Actions */}
-                  <div className="mt-auto pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-1">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <Button
-                        variant={isTrackPlaying ? 'primary' : 'secondary'}
-                        size="xs"
-                        loading={isPreviewLoading}
-                        onClick={() => void handlePreviewTrack(track)}
-                      >
-                        {!isPreviewLoading &&
-                          (isTrackPlaying ? (
-                            <Pause className="size-3" aria-hidden="true" />
-                          ) : (
-                            <Headphones className="size-3" aria-hidden="true" />
-                          ))}
-                        {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
-                      </Button>
+                  <div className="mt-auto pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-1.5 min-w-0">
+                    <Button
+                      variant={isTrackPlaying ? 'primary' : 'secondary'}
+                      size="xs"
+                      loading={isPreviewLoading}
+                      onClick={() => void handlePreviewTrack(track)}
+                      className="shrink-0"
+                    >
+                      {!isPreviewLoading &&
+                        (isTrackPlaying ? (
+                          <Pause className="size-3" aria-hidden="true" />
+                        ) : (
+                          <Headphones className="size-3" aria-hidden="true" />
+                        ))}
+                      {isTrackPlaying ? t('library.pause') : t('library.preview30s2')}
+                    </Button>
 
-                      <Button
-                        variant="ghost"
-                        size="xs"
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
                         onClick={() => void fetchLyricsForTrack(track, false)}
+                        title={t('library.lyrics')}
+                        aria-label={t('library.lyrics')}
+                        className="inline-grid place-items-center size-6 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:text-zinc-500 dark:hover:text-blue-400 dark:hover:bg-blue-950/50 transition-colors cursor-pointer"
                       >
-                        <FileText className="size-3" aria-hidden="true" />
-                        {t('library.lyrics')}
-                      </Button>
+                        <FileText className="size-3.5" aria-hidden="true" />
+                      </button>
 
                       <button
                         type="button"
@@ -2490,13 +2492,13 @@ export function LibraryPage({
                         }
                         title={t('library.editTagsBtn')}
                         aria-label={t('library.editTagsBtn')}
-                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:text-zinc-500 dark:hover:text-blue-400 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                        className="inline-grid place-items-center size-6 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:text-zinc-500 dark:hover:text-blue-400 dark:hover:bg-blue-950/50 transition-colors cursor-pointer"
                       >
-                        <Tag className="size-3" aria-hidden="true" />
+                        <Tag className="size-3.5" aria-hidden="true" />
                       </button>
-                    </div>
 
-                    <TrackOpenLinks track={toCanonicalTrack(track)} compact />
+                      <TrackOpenLinks track={toCanonicalTrack(track)} compact />
+                    </div>
                   </div>
                 </div>
               </div>
