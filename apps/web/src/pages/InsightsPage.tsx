@@ -33,6 +33,7 @@ import {
   CardHeader,
   EmptyState,
   PageHeader,
+  PageTabs,
   Pill,
   SegmentedControl,
   StatCard,
@@ -728,46 +729,32 @@ export function InsightsPage({ accounts, onNotify }: InsightsPageProps) {
         title={t('insights.libraryInsights')}
         description={t('insights.crossPlatformCatalogCoverage')}
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <SegmentedControl
-              value={insightsTab}
-              onChange={handleInsightsTabChange}
-              options={[
-                {
-                  value: 'library',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <BarChart3 className="size-3.5" />
-                      {t('insights.tabLibrary')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'scrobble',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Headphones className="size-3.5" />
-                      {t('insights.tabScrobble')}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-            {insightsTab === 'library' && (
-              <>
-                <SegmentedControl options={rangeOptions} value={range} onChange={setRange} />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={refreshing}
-                  onClick={() => void loadInsights(range, true)}
-                >
-                  {!refreshing && <RefreshCw className="size-3.5" aria-hidden="true" />}
-                  {t('insights.refresh')}
-                </Button>
-              </>
-            )}
-          </div>
+          insightsTab === 'library' ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={refreshing}
+              onClick={() => void loadInsights(range, true)}
+            >
+              {!refreshing && <RefreshCw className="size-3.5" aria-hidden="true" />}
+              {t('insights.refresh')}
+            </Button>
+          ) : undefined
+        }
+      />
+
+      <PageTabs
+        value={insightsTab}
+        onChange={handleInsightsTabChange}
+        ariaLabel={t('insights.libraryInsights')}
+        options={[
+          { value: 'library', label: t('insights.tabLibrary'), icon: BarChart3 },
+          { value: 'scrobble', label: t('insights.tabScrobble'), icon: Headphones },
+        ]}
+        right={
+          insightsTab === 'library' ? (
+            <SegmentedControl options={rangeOptions} value={range} onChange={setRange} />
+          ) : undefined
         }
       />
 

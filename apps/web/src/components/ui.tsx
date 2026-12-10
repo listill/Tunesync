@@ -8,6 +8,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type ChangeEvent,
+  type ComponentType,
   type InputHTMLAttributes,
   type ReactElement,
   type ReactNode,
@@ -60,6 +61,79 @@ export function PageHeader({ title, description, actions, className }: PageHeade
         )}
       </div>
       {actions && <div className="flex items-center gap-2 shrink-0 flex-wrap">{actions}</div>}
+    </div>
+  );
+}
+
+/* ==========================================================================
+   Page Navigation Tabs (dedicated row below PageHeader)
+   ========================================================================== */
+
+export interface PageTabOption<T extends string> {
+  value: T;
+  label: ReactNode;
+  icon?: ComponentType<{ className?: string }>;
+  badge?: ReactNode;
+}
+
+export interface PageTabsProps<T extends string> {
+  options: Array<PageTabOption<T>>;
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel?: string;
+  right?: ReactNode;
+  className?: string;
+}
+
+export function PageTabs<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  right,
+  className,
+}: PageTabsProps<T>) {
+  return (
+    <div className={cn('flex items-center justify-between gap-3 flex-wrap', className)}>
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 max-w-full"
+      >
+        {options.map((opt) => {
+          const Icon = opt.icon;
+          const active = opt.value === value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(opt.value)}
+              className={cn(
+                'inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                active
+                  ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+              )}
+            >
+              {Icon && (
+                <Icon
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    active
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-slate-400 dark:text-zinc-500',
+                  )}
+                />
+              )}
+              <span>{opt.label}</span>
+              {opt.badge}
+            </button>
+          );
+        })}
+      </div>
+      {right && <div className="flex items-center gap-2 flex-wrap shrink-0">{right}</div>}
     </div>
   );
 }

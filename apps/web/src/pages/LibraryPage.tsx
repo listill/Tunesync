@@ -72,6 +72,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  PageTabs,
   Pill,
   SegmentedControl,
   Select,
@@ -1525,63 +1526,65 @@ export function LibraryPage({
         }
         description={t('library.browseCachedCrossPlatform')}
         actions={
-          <>
-            <SegmentedControl<LibrarySection>
-              value={section}
-              onChange={setSection}
+          section === 'browse' ? (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setAutoTagModalOpen(true)}
+              >
+                <Sparkles className="size-3.5" aria-hidden="true" />
+                {t('library.autoTagBtn')}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={loading}
+                onClick={() => void handleRefreshAll()}
+              >
+                {!loading && <RefreshCw className="size-3.5" aria-hidden="true" />}
+                {t('common.refresh')}
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+
+      <PageTabs<LibrarySection>
+        value={section}
+        onChange={setSection}
+        ariaLabel={t('common.myLibrary')}
+        options={[
+          { value: 'browse', label: t('library.audit.tabBrowse'), icon: Music2 },
+          { value: 'audit', label: t('library.audit.tabAudit'), icon: Layers },
+        ]}
+        right={
+          section === 'browse' && dimension === 'tracks' ? (
+            <SegmentedControl<ViewMode>
+              value={viewMode}
+              onChange={handleViewModeChange}
               options={[
-                { value: 'browse', label: t('library.audit.tabBrowse') },
-                { value: 'audit', label: t('library.audit.tabAudit') },
+                {
+                  value: 'grid',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <LayoutGrid className="size-3.5" aria-hidden="true" />
+                      {t('library.grid')}
+                    </span>
+                  ),
+                },
+                {
+                  value: 'list',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <List className="size-3.5" aria-hidden="true" />
+                      {t('library.list')}
+                    </span>
+                  ),
+                },
               ]}
             />
-            {section === 'browse' && (
-              <>
-                {dimension === 'tracks' && (
-                  <SegmentedControl<ViewMode>
-                    value={viewMode}
-                    onChange={handleViewModeChange}
-                    options={[
-                      {
-                        value: 'grid',
-                        label: (
-                          <span className="inline-flex items-center gap-1.5">
-                            <LayoutGrid className="size-3.5" aria-hidden="true" />
-                            {t('library.grid')}
-                          </span>
-                        ),
-                      },
-                      {
-                        value: 'list',
-                        label: (
-                          <span className="inline-flex items-center gap-1.5">
-                            <List className="size-3.5" aria-hidden="true" />
-                            {t('library.list')}
-                          </span>
-                        ),
-                      },
-                    ]}
-                  />
-                )}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setAutoTagModalOpen(true)}
-                >
-                  <Sparkles className="size-3.5" aria-hidden="true" />
-                  {t('library.autoTagBtn')}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={loading}
-                  onClick={() => void handleRefreshAll()}
-                >
-                  {!loading && <RefreshCw className="size-3.5" aria-hidden="true" />}
-                  {t('common.refresh')}
-                </Button>
-              </>
-            )}
-          </>
+          ) : undefined
         }
       />
 

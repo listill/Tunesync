@@ -44,6 +44,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  PageTabs,
   SegmentedControl,
   Select,
   Switch,
@@ -780,50 +781,18 @@ export function VideoLibraryPage({ accounts, rules, onNotify, onRefresh, onNavig
       <PageHeader
         title={t('videoLibrary.pageTitle')}
         description={t('videoLibrary.pageDesc')}
-        actions={
-          <SegmentedControl<VideoPageSection>
-            value={activeSection}
-            onChange={setActiveSection}
-            options={[
-              {
-                value: 'library',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Video className="size-3.5" aria-hidden="true" />
-                    {t('videoLibrary.tabLibrary')}
-                  </span>
-                ),
-              },
-              {
-                value: 'subscriptions',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Radio className="size-3.5" aria-hidden="true" />
-                    {t('videoLibrary.tabSubscriptions')}
-                  </span>
-                ),
-              },
-              {
-                value: 'chapters',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <ListVideo className="size-3.5" aria-hidden="true" />
-                    {t('videoLibrary.tabChapters')}
-                  </span>
-                ),
-              },
-              {
-                value: 'purifier',
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    {t('videoLibrary.tabPurifier')}
-                  </span>
-                ),
-              },
-            ]}
-          />
-        }
+      />
+
+      <PageTabs<VideoPageSection>
+        value={activeSection}
+        onChange={setActiveSection}
+        ariaLabel={t('videoLibrary.pageTitle')}
+        options={[
+          { value: 'library', label: t('videoLibrary.tabLibrary'), icon: Video },
+          { value: 'subscriptions', label: t('videoLibrary.tabSubscriptions'), icon: Radio },
+          { value: 'chapters', label: t('videoLibrary.tabChapters'), icon: ListVideo },
+          { value: 'purifier', label: t('videoLibrary.tabPurifier'), icon: Sparkles },
+        ]}
       />
 
       {activeSection === 'subscriptions' ? (

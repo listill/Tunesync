@@ -81,6 +81,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  PageTabs,
   Pill,
   SegmentedControl,
   Select,
@@ -1470,81 +1471,63 @@ export function RulesPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title={t('common.syncRules')}
+        title={
+          <span className="inline-flex items-center gap-2.5 flex-wrap">
+            <span>{t('common.syncRules')}</span>
+            {rulesTab === 'standard' && rules.length > 0 && (
+              <Pill tone="neutral" mono>
+                {t('rules.active', { enabledCount, rulesLength: rules.length })}
+              </Pill>
+            )}
+          </span>
+        }
         description={t('rules.supportsAppendOnlyAppend')}
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <SegmentedControl
-              value={rulesTab}
-              onChange={handleRulesTabChange}
-              options={[
-                {
-                  value: 'standard',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <ListMusic className="size-3.5" />
-                      {t('rules.tabStandard')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'smart',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Sparkles className="size-3.5" />
-                      {t('rules.tabSmart')}
-                    </span>
-                  ),
-                },
-                {
-                  value: 'ephemeral',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Archive className="size-3.5" />
-                      {t('rules.tabEphemeral')}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-            {rulesTab === 'standard' && rules.length > 0 && (
-              <>
-                <Pill tone="neutral" mono>
-                  {t('rules.active', { enabledCount, rulesLength: rules.length })}
-                </Pill>
-                {rules.length > 1 && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={syncingAll}
-                    onClick={onSyncAllRules}
-                  >
-                    {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
-                    {syncingAll ? t('common.syncingAll') : t('rules.syncAll')}
-                  </Button>
-                )}
+          rulesTab === 'standard' && rules.length > 0 ? (
+            <>
+              {rules.length > 1 && (
                 <Button
-                  type="button"
-                  variant={createOpen ? 'secondary' : 'primary'}
+                  variant="secondary"
                   size="sm"
-                  onClick={toggleCreateForm}
+                  loading={syncingAll}
+                  onClick={onSyncAllRules}
                 >
-                  {createOpen ? (
-                    <>
-                      <ChevronUp className="size-3.5" />
-                      {t('rules.hideForm')}
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="size-3.5" />
-                      {t('rules.newSyncRule')}
-                    </>
-                  )}
+                  {!syncingAll && <Play className="size-3.5 text-blue-600 dark:text-blue-400" />}
+                  {syncingAll ? t('common.syncingAll') : t('rules.syncAll')}
                 </Button>
-              </>
-            )}
-          </div>
+              )}
+              <Button
+                type="button"
+                variant={createOpen ? 'secondary' : 'primary'}
+                size="sm"
+                onClick={toggleCreateForm}
+              >
+                {createOpen ? (
+                  <>
+                    <ChevronUp className="size-3.5" />
+                    {t('rules.hideForm')}
+                  </>
+                ) : (
+                  <>
+                    <Plus className="size-3.5" />
+                    {t('rules.newSyncRule')}
+                  </>
+                )}
+              </Button>
+            </>
+          ) : undefined
         }
+      />
+
+      <PageTabs
+        value={rulesTab}
+        onChange={handleRulesTabChange}
+        ariaLabel={t('common.syncRules')}
+        options={[
+          { value: 'standard', label: t('rules.tabStandard'), icon: ListMusic },
+          { value: 'smart', label: t('rules.tabSmart'), icon: Sparkles },
+          { value: 'ephemeral', label: t('rules.tabEphemeral'), icon: Archive },
+        ]}
       />
 
       {rulesTab === 'smart' && (
