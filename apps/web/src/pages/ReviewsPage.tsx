@@ -753,7 +753,12 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
         }
       } else if (key === 'b') {
         const current = items[focusedIndex];
-        if (current && current.candidates[0]?.track.artists[0]) {
+        const topCand = current?.candidates[0];
+        if (
+          current &&
+          topCand?.track.artists[0]?.trim() &&
+          compareArtists(current.sourceTrack.artists, topCand.track, topCand.reason) !== 'match'
+        ) {
           e.preventDefault();
           void handleBlockCandidateArtist(current, 0);
         }
@@ -784,8 +789,14 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
     setJumpInput(String(clamped));
   };
 
-  const renderCandidateDiffBadges = (source: CanonicalTrack, cand: MatchCandidate) => {
-    const artistState = compareArtists(source.artists, cand.track, cand.reason);
+  const renderCandidateDiffBadges = (
+    source: CanonicalTrack,
+    cand: MatchCandidate,
+    artistStateOverride?: 'match' | 'knockoff' | 'diff',
+    blockAction?: { artist: string; disabled: boolean; onBlock: () => void },
+  ) => {
+    const artistState =
+      artistStateOverride ?? compareArtists(source.artists, cand.track, cand.reason);
     const albumMatched = compareAlbums(source.album, cand.track.album);
     const deltaSec =
       source.durationMs && cand.track.durationMs
@@ -827,6 +838,21 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
             <Eye className="size-3" />
             {viewsText}
           </Pill>
+        )}
+        {blockAction && (
+          <button
+            type="button"
+            disabled={blockAction.disabled}
+            onClick={(e) => {
+              e.stopPropagation();
+              blockAction.onBlock();
+            }}
+            title={t('reviews.blockArtistTooltip', { artist: blockAction.artist })}
+            className="inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-zinc-900 px-2 py-0.5 text-[11.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 hover:border-rose-300 dark:hover:border-rose-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Ban className="size-3 shrink-0" />
+            {t('reviews.blockArtistButton')}
+          </button>
         )}
       </div>
     );
@@ -1633,8 +1659,16 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                             ? getVideoEmbedUrl(cand.track)
                             : null;
                           const isEmbedOpen = openEmbedKey === embedKey;
+                          const artistState = compareArtists(
+                            item.sourceTrack.artists,
+                            cand.track,
+                            cand.reason,
+                          );
+                          const primaryArtist = cand.track.artists[0]?.trim() ?? '';
                           const canBlockArtist =
-                            !isResolvedBucket && Boolean(cand.track.artists[0]?.trim());
+                            !isResolvedBucket &&
+                            artistState !== 'match' &&
+                            Boolean(primaryArtist);
 
                           return (
                             <div
@@ -1667,7 +1701,18 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                                       {cand.track.album ? ` · ${cand.track.album}` : ''}
                                     </div>
 
-                                    {renderCandidateDiffBadges(item.sourceTrack, cand)}
+                                    {renderCandidateDiffBadges(
+                                      item.sourceTrack,
+                                      cand,
+                                      artistState,
+                                      canBlockArtist
+                                        ? {
+                                            artist: primaryArtist,
+                                            disabled: isBusy,
+                                            onBlock: () => void handleBlockCandidateArtist(item, idx),
+                                          }
+                                        : undefined,
+                                    )}
 
                                     {cand.reason && (
                                       <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
@@ -1716,23 +1761,6 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                                     </Button>
                                   )}
                                   <TrackOpenLinks track={cand.track} />
-                                  {canBlockArtist && (
-                                    <Button
-                                      variant="ghost"
-                                      size="xs"
-                                      disabled={isBusy}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void handleBlockCandidateArtist(item, idx);
-                                      }}
-                                      title={t('reviews.blockArtistTooltip', {
-                                        artist: cand.track.artists[0] ?? '',
-                                      })}
-                                      className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                                    >
-                                      <Ban className="size-3.5" />
-                                    </Button>
-                                  )}
                                   {!isResolvedBucket && (
                                     <Button
                                       variant="secondary"

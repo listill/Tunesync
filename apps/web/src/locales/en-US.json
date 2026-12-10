@@ -1606,6 +1606,7 @@
   "reviews.batchApproveSuccess": "Approved and added top candidate for {{count}} track(s)",
   "reviews.batchIgnorePartial": "Batch ignore finished: {{ok}} succeeded, {{fail}} failed{{errPart}}",
   "reviews.batchIgnoreSuccess": "Ignored {{count}} track(s)",
+  "reviews.blockArtistButton": "Block artist",
   "reviews.blockArtistTooltip": "Block knockoff/cover artist \"{{artist}}\" and ignore item",
   "reviews.blockedArtistToast": "Blocked \"{{artist}}\" and ignored this review item",
   "reviews.bucket.actionable": "Actionable",

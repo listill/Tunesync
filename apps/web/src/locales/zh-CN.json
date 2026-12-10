@@ -1606,6 +1606,7 @@
   "reviews.batchApproveSuccess": "已批量采纳首选并写入 {{count}} 首曲目",
   "reviews.batchIgnorePartial": "批量忽略完成：成功 {{ok}} 首，失败 {{fail}} 首{{errPart}}",
   "reviews.batchIgnoreSuccess": "已批量忽略 {{count}} 首曲目",
+  "reviews.blockArtistButton": "拉黑该歌手",
   "reviews.blockArtistTooltip": "拉黑山寨/翻唱歌手「{{artist}}」并忽略此条",
   "reviews.blockedArtistToast": "已将「{{artist}}」加入山寨歌手黑名单并忽略此项",
   "reviews.bucket.actionable": "待人工决策",
