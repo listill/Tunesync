@@ -97,6 +97,72 @@ export function makeTrackCacheKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
 }
 
+/**
+ * Only platforms with true multi-ISRC batch endpoints (20-25 ISRCs per single HTTP call)
+ * should run upfront batch ISRC prefetch before the per-track sync loop.
+ * 1-by-1 ISRC platforms (Spotify, Deezer, Qobuz) must resolve ISRCs inline per-track inside
+ * Step 4 so live progress, abort signals, rate-limit cooldowns, and incremental flushes work smoothly.
+ */
+export function supportsTrueBatchIsrc(platform: Platform): boolean {
+  return platform === 'apple_music' || platform === 'tidal';
+}
+
+async function prefetchBatchIsrcsSafe(params: {
+  adapter: MusicPlatformAdapter<PlatformCredentials>;
+  account: AccountContext<PlatformCredentials>;
+  isrcs: string[];
+  ruleId?: string;
+  runId?: string;
+  dryRun?: boolean;
+  signal?: AbortSignal;
+}): Promise<Map<string, CanonicalTrack[]> | undefined> {
+  const { adapter, account, isrcs, ruleId, runId, dryRun, signal } = params;
+  if (!supportsTrueBatchIsrc(account.platform)) return undefined;
+  const unique = [...new Set(isrcs.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  if (unique.length === 0 || signal?.aborted) return undefined;
+
+  if (ruleId) {
+    syncEventBus.emit({
+      type: 'track_processed',
+      ruleId,
+      ...(runId ? { runId } : {}),
+      ...(dryRun !== undefined ? { dryRun } : {}),
+      message: `正在批量预查 ${unique.length} 首曲目的 ISRC...`,
+      timestamp: Date.now(),
+    });
+  }
+
+  try {
+    const fetched = await adapter.searchByIsrc(account, unique);
+    const normalized = new Map<string, CanonicalTrack[]>();
+    for (const [k, v] of fetched.entries()) {
+      normalized.set(k.trim().toUpperCase(), v);
+    }
+    // Mark queried-but-unmatched ISRCs as empty arrays so matcher skips redundant 1-by-1 retries
+    for (const key of unique) {
+      if (!normalized.has(key)) {
+        normalized.set(key, []);
+      }
+    }
+    return normalized;
+  } catch (err) {
+    if (err instanceof RateLimitError) {
+      if (ruleId) {
+        syncEventBus.emit({
+          type: 'track_processed',
+          ruleId,
+          ...(runId ? { runId } : {}),
+          ...(dryRun !== undefined ? { dryRun } : {}),
+          message: `批量预查 ISRC 触发限流，已自动降级为逐曲匹配`,
+          timestamp: Date.now(),
+        });
+      }
+      return undefined;
+    }
+    throw err;
+  }
+}
+
 function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: string }): boolean {
   return (
     (account.platform === 'qqmusic' ||
@@ -1464,15 +1530,22 @@ export class SyncService {
 
     const slice = pendingTracks.slice(0, maxTracks);
 
-    // Batch prefetch ISRCs for tracks that don't require cross-version switching
+    // Batch prefetch ISRCs ONLY for platforms with true batch ISRC endpoints (Apple Music / Tidal)
     const batchIsrcs: string[] = [];
-    for (const t of slice) {
-      const srcCls = classifyTrackByRules(t);
-      const dec = resolveVersionPolicy(policy, srcCls.versionType);
-      if (!dec.needsCrossVersion && t.isrc) batchIsrcs.push(t.isrc);
+    if (supportsTrueBatchIsrc(targetAccount.platform)) {
+      for (const t of slice) {
+        const srcCls = classifyTrackByRules(t);
+        const dec = resolveVersionPolicy(policy, srcCls.versionType);
+        if (!dec.needsCrossVersion && t.isrc) batchIsrcs.push(t.isrc);
+      }
     }
-    const prefetchedIsrcMap =
-      batchIsrcs.length > 0 ? await targetAdapter.searchByIsrc(targetAccount, batchIsrcs) : undefined;
+    const prefetchedIsrcMap = await prefetchBatchIsrcsSafe({
+      adapter: targetAdapter,
+      account: targetAccount,
+      isrcs: batchIsrcs,
+      ruleId: rule.id,
+      dryRun: true,
+    });
 
     const items: DryRunTrackPreview[] = [];
     let synced = 0;
@@ -1926,6 +1999,14 @@ export class SyncService {
         }
       }
 
+      syncEventBus.emit({
+        type: 'track_processed',
+        ruleId: rule.id,
+        runId,
+        dryRun: false,
+        message: `正在读取目标歌单「${rule.targetPlaylistName || rule.targetPlaylistId}」...`,
+        timestamp: Date.now(),
+      });
       const existingTargetTracksInitial = await targetAdapter.getPlaylistTracks(
         targetAccount,
         rule.targetPlaylistId,
@@ -2180,11 +2261,11 @@ export class SyncService {
         }
       }
 
-      // Step 3: Batch ISRC prefetch ONLY for platforms with true batch ISRC endpoints (not Spotify 1-by-1 /search)
-      // and skip any ISRC already cached in local SQLite!
+      // Step 3: Batch ISRC prefetch ONLY for platforms with true multi-ISRC batch endpoints
+      // (Apple Music / Tidal) and skip any ISRC already cached in local SQLite!
       const lookupCachedTargetByIsrc = this.makeCachedIsrcLookup(targetAccount.platform);
       const batchIsrcs: string[] = [];
-      if (targetAccount.platform !== 'spotify') {
+      if (supportsTrueBatchIsrc(targetAccount.platform)) {
         for (const t of pendingTracks) {
           const srcCls = classifyTrackByRules(t);
           const dec = resolveVersionPolicy(policy, srcCls.versionType);
@@ -2193,10 +2274,15 @@ export class SyncService {
           }
         }
       }
-      const prefetchedIsrcMap =
-        batchIsrcs.length > 0
-          ? await targetAdapter.searchByIsrc(targetAccount, batchIsrcs)
-          : undefined;
+      const prefetchedIsrcMap = await prefetchBatchIsrcsSafe({
+        adapter: targetAdapter,
+        account: targetAccount,
+        isrcs: batchIsrcs,
+        ruleId: rule.id,
+        runId,
+        dryRun: false,
+        signal: abortController.signal,
+      });
 
       // Step 4: Match each pending track and flush target writes in batches (so rate limits / network blips never lose progress)
       let stopNotice: string | null = null;
@@ -2887,15 +2973,22 @@ export class SyncService {
             });
 
             const reverseBatchIsrcs: string[] = [];
-            for (const t of pendingReverseTracks) {
-              const cls = classifyTrackByRules(t);
-              const dec = resolveVersionPolicy(policy, cls.versionType);
-              if (!dec.needsCrossVersion && t.isrc) reverseBatchIsrcs.push(t.isrc);
+            if (supportsTrueBatchIsrc(sourceAccount.platform)) {
+              for (const t of pendingReverseTracks) {
+                const cls = classifyTrackByRules(t);
+                const dec = resolveVersionPolicy(policy, cls.versionType);
+                if (!dec.needsCrossVersion && t.isrc) reverseBatchIsrcs.push(t.isrc);
+              }
             }
-            const reverseIsrcMap =
-              reverseBatchIsrcs.length > 0
-                ? await sourceAdapter.searchByIsrc(sourceAccount, reverseBatchIsrcs)
-                : undefined;
+            const reverseIsrcMap = await prefetchBatchIsrcsSafe({
+              adapter: sourceAdapter,
+              account: sourceAccount,
+              isrcs: reverseBatchIsrcs,
+              ruleId: rule.id,
+              runId,
+              dryRun: false,
+              signal: abortController.signal,
+            });
 
             const toWriteSourceIds: string[] = [];
             const reversePrematchEnricher = this.shouldUseFreePrematch(sourceAccount)
@@ -4673,13 +4766,16 @@ export class SyncService {
         ? prematchFreeMetadata
         : undefined;
 
-      const batchIsrcs = crossPlatformTracks
-        .map((t) => t.isrc)
-        .filter((x): x is string => Boolean(x));
-      const prefetchedIsrcMap =
-        batchIsrcs.length > 0
-          ? await destAdapter.searchByIsrc(destAccount, batchIsrcs)
-          : undefined;
+      const batchIsrcs = supportsTrueBatchIsrc(destAccount.platform)
+        ? crossPlatformTracks
+            .map((t) => t.isrc)
+            .filter((x): x is string => Boolean(x))
+        : [];
+      const prefetchedIsrcMap = await prefetchBatchIsrcsSafe({
+        adapter: destAdapter,
+        account: destAccount,
+        isrcs: batchIsrcs,
+      });
 
       const ruleVideoOptions = this.parseRuleVideoOptions(rule);
       for (const track of crossPlatformTracks) {

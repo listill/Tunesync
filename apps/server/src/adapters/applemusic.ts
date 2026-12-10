@@ -11,6 +11,7 @@ import {
   type MusicPlatformAdapter,
   type SearchQuery,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const AM_API_BASE = 'https://api.music.apple.com/v1';
 const AM_AMP_API_BASE = 'https://amp-api.music.apple.com/v1';
@@ -161,9 +162,16 @@ export class AppleMusicAdapter implements MusicPlatformAdapter<AppleMusicCredent
       const retryAfterSec =
         Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
           ? retryAfterHeader
-          : Math.min(3 * Math.pow(2, attempt), 15);
-      if (retries > 0 && retryAfterSec <= 15) {
-        await new Promise((r) => setTimeout(r, retryAfterSec * 1000));
+          : Math.min(3 * Math.pow(2, attempt), 20);
+      if (retries > 0 && retryAfterSec <= 30) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `Apple Music 触发限流 (HTTP 429)，等待 ${retryAfterSec} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 20 : retryAfterSec * 1000));
         return this.request<T>(account, pathOrUrl, init, retries - 1, attempt + 1);
       }
       this.catalogSearchCooldownUntil = Date.now() + 90_000;

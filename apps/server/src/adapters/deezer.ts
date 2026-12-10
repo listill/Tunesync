@@ -11,6 +11,7 @@ import {
   type MusicPlatformAdapter,
   type SearchQuery,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const DEFAULT_DEEZER_API_BASE = 'https://api.deezer.com';
 const DEFAULT_DEEZER_GW_BASE = 'https://www.deezer.com/ajax/gw-light.php';
@@ -360,16 +361,52 @@ function hasGwError(errorField: unknown): boolean {
 
 export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
   readonly platform = 'deezer' as const;
-  private readonly limiter = new MinIntervalLimiter(220, 80);
+  private readonly limiter = new MinIntervalLimiter(240, 80);
   private readonly gwSessionCache = new Map<string, DeezerGwSession>();
+  private cooldownUntil = 0;
 
   private async throttle(): Promise<void> {
+    if (this.cooldownUntil > Date.now()) {
+      const remainingMs = this.cooldownUntil - Date.now();
+      if (remainingMs > 45_000) {
+        const waitSec = Math.ceil(remainingMs / 1000);
+        throw new RateLimitError('deezer', waitSec, `Deezer 仍在限流冷却期，需等待约 ${waitSec} 秒`);
+      }
+      await new Promise((r) => setTimeout(r, process.env.VITEST ? Math.min(remainingMs, 25) : remainingMs));
+    }
     if (!process.env.VITEST) {
       await this.limiter.wait();
     }
   }
 
-  private async getGwSession(rawArl: string, forceRefresh = false): Promise<DeezerGwSession> {
+  private async handleRateLimitRetry(params: {
+    attempt: number;
+    maxRetries: number;
+    retryAfterSec: number;
+    reasonTag: string;
+  }): Promise<boolean> {
+    const { attempt, maxRetries, retryAfterSec, reasonTag } = params;
+    const waitSec = Math.max(2, Math.min(retryAfterSec, 45));
+    this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + waitSec * 1000);
+    if (attempt >= maxRetries || retryAfterSec > 45) {
+      return false;
+    }
+    if (!process.env.VITEST) {
+      syncEventBus.emit({
+        type: 'track_processed',
+        message: `Deezer 触发限流 (${reasonTag})，等待 ${waitSec} 秒后自动重试...`,
+        timestamp: Date.now(),
+      });
+    }
+    await new Promise((r) => setTimeout(r, process.env.VITEST ? 25 : waitSec * 1000));
+    return true;
+  }
+
+  private async getGwSession(
+    rawArl: string,
+    forceRefresh = false,
+    rateLimitAttempt = 0,
+  ): Promise<DeezerGwSession> {
     const arl = extractDeezerArl(rawArl);
     if (!arl) {
       throw new DeezerApiError('缺少 Deezer arl Cookie', 300, 'ArlAuthException');
@@ -400,7 +437,22 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     );
 
     if (res.status === 429) {
-      throw new RateLimitError('deezer', 5, 'Deezer 触发限流 (HTTP 429)');
+      const retryHeader = Number(res.headers.get('retry-after') ?? '');
+      const sec =
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader
+          : Math.min(3 * Math.pow(2, rateLimitAttempt), 15);
+      if (
+        await this.handleRateLimitRetry({
+          attempt: rateLimitAttempt,
+          maxRetries: 3,
+          retryAfterSec: sec,
+          reasonTag: 'HTTP 429',
+        })
+      ) {
+        return this.getGwSession(rawArl, forceRefresh, rateLimitAttempt + 1);
+      }
+      throw new RateLimitError('deezer', sec, `Deezer 触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -464,6 +516,7 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     method: string,
     body: Record<string, unknown> = {},
     allowRetry = true,
+    rateLimitAttempt = 0,
   ): Promise<T> {
     const session = await this.getGwSession(rawArl);
     await this.throttle();
@@ -486,7 +539,22 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     );
 
     if (res.status === 429) {
-      throw new RateLimitError('deezer', 5, 'Deezer 触发限流 (HTTP 429)');
+      const retryHeader = Number(res.headers.get('retry-after') ?? '');
+      const sec =
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader
+          : Math.min(3 * Math.pow(2, rateLimitAttempt), 15);
+      if (
+        await this.handleRateLimitRetry({
+          attempt: rateLimitAttempt,
+          maxRetries: 3,
+          retryAfterSec: sec,
+          reasonTag: 'HTTP 429',
+        })
+      ) {
+        return this.gwRequest<T>(rawArl, method, body, allowRetry, rateLimitAttempt + 1);
+      }
+      throw new RateLimitError('deezer', sec, `Deezer 触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -511,7 +579,11 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     return payload.results as T;
   }
 
-  private async requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  private async requestJson<T>(
+    url: string,
+    init: RequestInit = {},
+    rateLimitAttempt = 0,
+  ): Promise<T> {
     await this.throttle();
     const res = await fetchWithRetry(
       url,
@@ -526,8 +598,21 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     );
 
     if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after') ?? 5);
-      const sec = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5;
+      const retryAfter = Number(res.headers.get('retry-after') ?? '');
+      const sec =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter
+          : Math.min(3 * Math.pow(2, rateLimitAttempt), 15);
+      if (
+        await this.handleRateLimitRetry({
+          attempt: rateLimitAttempt,
+          maxRetries: 3,
+          retryAfterSec: sec,
+          reasonTag: 'HTTP 429',
+        })
+      ) {
+        return this.requestJson<T>(url, init, rateLimitAttempt + 1);
+      }
       throw new RateLimitError('deezer', sec, `Deezer 触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
     }
 
@@ -546,7 +631,18 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
       const type = parsed.error.type;
       const msg = parsed.error.message || 'Deezer API 返回错误';
       if (code === 4) {
-        throw new RateLimitError('deezer', 5, `Deezer 触发限流 (code 4): ${msg}`);
+        const sec = Math.min(3 * Math.pow(2, rateLimitAttempt), 15);
+        if (
+          await this.handleRateLimitRetry({
+            attempt: rateLimitAttempt,
+            maxRetries: 3,
+            retryAfterSec: sec,
+            reasonTag: 'code 4',
+          })
+        ) {
+          return this.requestJson<T>(url, init, rateLimitAttempt + 1);
+        }
+        throw new RateLimitError('deezer', sec, `Deezer 触发限流 (code 4): ${msg}`);
       }
       if (code === 200 || code === 300) {
         throw new DeezerApiError(`Deezer Access Token 无效或已过期 (code ${code}): ${msg}`, code, type);
@@ -748,7 +844,9 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
       `${getDeezerApiBase()}/user/me/playlists?access_token=${encodeURIComponent(token)}&limit=100`;
     let pages = 0;
 
-    while (nextUrl && pages < 50) {
+    const seenUrls = new Set<string>();
+    while (nextUrl && pages < 50 && !seenUrls.has(nextUrl)) {
+      seenUrls.add(nextUrl);
       pages++;
       const data: DeezerPagedResponse<DeezerPlaylistItem> =
         await this.requestJson<DeezerPagedResponse<DeezerPlaylistItem>>(nextUrl);
@@ -879,7 +977,9 @@ export class DeezerAdapter implements MusicPlatformAdapter<DeezerCredentials> {
     );
     let pages = 0;
 
-    while (nextUrl && pages < 50) {
+    const seenTrackUrls = new Set<string>();
+    while (nextUrl && pages < 50 && !seenTrackUrls.has(nextUrl)) {
+      seenTrackUrls.add(nextUrl);
       pages++;
       const data: DeezerPagedResponse<DeezerRawTrack> =
         await this.requestJson<DeezerPagedResponse<DeezerRawTrack>>(nextUrl);

@@ -23,6 +23,7 @@ import {
   isInnerTubeLoggedOut,
   parseYouTubeMusicCurlOrCookie,
 } from './youtubemusic.js';
+import { syncEventBus } from '../core/events.js';
 import { isOfficialMusicChannel } from '../core/video-matcher.js';
 import {
   extractYouTubeChannelFromInput,
@@ -558,6 +559,7 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     endpoint: string,
     payload: Record<string, unknown>,
     options: { requireAuth?: boolean; queryParams?: Record<string, string> } = {},
+    rateLimitAttempt = 0,
   ): Promise<T> {
     const blockedUntil = this.rateLimitedUntil.get(account.id);
     if (blockedUntil && Date.now() < blockedUntil) {
@@ -637,8 +639,19 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     }
 
     if (res.status === 429) {
-      const retryHeader = res.headers.get('Retry-After');
-      const retryAfterSec = Math.max(30, Number(retryHeader ?? '60') || 60);
+      const retryHeader = Number(res.headers.get('Retry-After') ?? '');
+      if (rateLimitAttempt < 1 && Number.isFinite(retryHeader) && retryHeader > 0 && retryHeader <= 30) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `YouTube 触发限流 (HTTP 429)，等待 ${retryHeader} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 20 : retryHeader * 1000));
+        return this.requestInnerTube<T>(account, endpoint, payload, options, rateLimitAttempt + 1);
+      }
+      const retryAfterSec = Math.max(30, Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60);
       this.rateLimitedUntil.set(account.id, Date.now() + (retryAfterSec + 5) * 1000);
       throw new RateLimitError(
         'youtube',

@@ -1538,8 +1538,9 @@ export async function matchTrackAcrossPlatforms(params: {
       usedIsrcExactHit = true;
       candidateMap.set(cachedHit.trackId, cachedHit);
     } else if (targetAdapter.searchByIsrc) {
-      let isrcHits = prefetchedIsrcMap?.get(isrcKey);
-      if (!isrcHits) {
+      const hasPrefetched = prefetchedIsrcMap?.has(isrcKey) ?? false;
+      let isrcHits = hasPrefetched ? prefetchedIsrcMap!.get(isrcKey) : undefined;
+      if (!hasPrefetched) {
         const map = await targetAdapter.searchByIsrc(targetAccount, [effectiveIsrc]);
         isrcHits = map.get(isrcKey);
       }

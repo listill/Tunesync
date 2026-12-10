@@ -13,6 +13,7 @@ import {
   type NetEaseCredentials,
   type SearchQuery,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const NETEASE_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -239,6 +240,7 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     creds: NetEaseCredentials,
     path: string,
     payload: Record<string, unknown>,
+    rateLimitAttempt = 0,
   ): Promise<T> {
     await this.limiter.wait();
     const csrf =
@@ -258,7 +260,22 @@ export class NetEaseAdapter implements MusicPlatformAdapter<NetEaseCredentials> 
     });
 
     if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after') ?? '30') || 30;
+      const retryHeader = Number(res.headers.get('retry-after') ?? '');
+      const retryAfter =
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader
+          : Math.min(4 * Math.pow(2, rateLimitAttempt), 20);
+      if (rateLimitAttempt < 2 && retryAfter <= 30) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `网易云音乐触发限流 (HTTP 429)，等待 ${retryAfter} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 20 : retryAfter * 1000));
+        return this.postWeapi<T>(creds, path, payload, rateLimitAttempt + 1);
+      }
       throw new RateLimitError('netease', retryAfter);
     }
     if (!res.ok) {

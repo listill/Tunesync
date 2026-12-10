@@ -20,6 +20,7 @@ import {
   persistRotatedYouTubeCookies,
   removeYouTubeOAuthTracks,
 } from './youtube-oauth.js';
+import { syncEventBus } from '../core/events.js';
 
 const YTM_ORIGIN = 'https://music.youtube.com';
 const YTM_API_BASE = 'https://music.youtube.com/youtubei/v1';
@@ -650,6 +651,7 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
     endpoint: string,
     payload: Record<string, unknown>,
     options: { requireAuth?: boolean; queryParams?: Record<string, string> } = {},
+    rateLimitAttempt = 0,
   ): Promise<T> {
     const remainingCooldown = this.getRateLimitRemainingSec(account.id);
     if (remainingCooldown > 0) {
@@ -728,8 +730,19 @@ export class YouTubeMusicAdapter implements MusicPlatformAdapter<YouTubeMusicCre
     }
 
     if (res.status === 429) {
-      const retryHeader = res.headers.get('Retry-After');
-      const retryAfterSec = Math.max(30, Number(retryHeader ?? '60') || 60);
+      const retryHeader = Number(res.headers.get('Retry-After') ?? '');
+      if (rateLimitAttempt < 1 && Number.isFinite(retryHeader) && retryHeader > 0 && retryHeader <= 30) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `YouTube Music 触发限流 (HTTP 429)，等待 ${retryHeader} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 20 : retryHeader * 1000));
+        return this.requestInnerTube<T>(account, endpoint, payload, options, rateLimitAttempt + 1);
+      }
+      const retryAfterSec = Math.max(30, Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 60);
       this.rateLimitedUntil.set(account.id, Date.now() + (retryAfterSec + 5) * 1000);
       throw new RateLimitError(
         'youtube_music',

@@ -12,6 +12,7 @@ import {
   type QobuzCredentials,
   type SearchQuery,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const DEFAULT_QOBUZ_API_BASE = 'https://www.qobuz.com/api.json/0.2';
 
@@ -232,10 +233,19 @@ export async function loginQobuzWithPassword(
 
 export class QobuzAdapter implements MusicPlatformAdapter<QobuzCredentials> {
   readonly platform = 'qobuz' as const;
-  private readonly limiter = new MinIntervalLimiter(220, 80);
+  private readonly limiter = new MinIntervalLimiter(240, 80);
   private readonly playlistTrackIdCache = new Map<string, string[]>();
+  private cooldownUntil = 0;
 
   private async throttle(): Promise<void> {
+    if (this.cooldownUntil > Date.now()) {
+      const remainingMs = this.cooldownUntil - Date.now();
+      if (remainingMs > 45_000) {
+        const waitSec = Math.ceil(remainingMs / 1000);
+        throw new RateLimitError('qobuz', waitSec, `Qobuz 仍在限流冷却期，需等待约 ${waitSec} 秒`);
+      }
+      await new Promise((r) => setTimeout(r, process.env.VITEST ? Math.min(remainingMs, 25) : remainingMs));
+    }
     if (!process.env.VITEST) {
       await this.limiter.wait();
     }
@@ -244,6 +254,7 @@ export class QobuzAdapter implements MusicPlatformAdapter<QobuzCredentials> {
   private async apiGet<T>(
     account: AccountContext<QobuzCredentials>,
     pathAndQuery: string,
+    rateLimitAttempt = 0,
   ): Promise<T> {
     const appId = account.credentials.appId?.trim();
     const userAuthToken = account.credentials.userAuthToken?.trim();
@@ -269,8 +280,24 @@ export class QobuzAdapter implements MusicPlatformAdapter<QobuzCredentials> {
     );
 
     if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after') ?? 5);
-      const sec = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5;
+      const retryAfter = Number(res.headers.get('retry-after') ?? '');
+      const sec =
+        Number.isFinite(retryAfter) && retryAfter > 0
+          ? retryAfter
+          : Math.min(3 * Math.pow(2, rateLimitAttempt), 15);
+      const waitSec = Math.max(2, Math.min(sec, 45));
+      this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + waitSec * 1000);
+      if (rateLimitAttempt < 3 && sec <= 45) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `Qobuz 触发限流 (HTTP 429)，等待 ${waitSec} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 25 : waitSec * 1000));
+        return this.apiGet<T>(account, pathAndQuery, rateLimitAttempt + 1);
+      }
       throw new RateLimitError('qobuz', sec, `Qobuz 触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
     }
 

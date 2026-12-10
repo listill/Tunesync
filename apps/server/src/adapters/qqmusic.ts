@@ -5,12 +5,14 @@ import {
   computeTrackListFingerprint,
   fetchWithRetry,
   MinIntervalLimiter,
+  RateLimitError,
   type AccountContext,
   type AuthHealth,
   type MusicPlatformAdapter,
   type QQMusicCredentials,
   type SearchQuery,
 } from './base.js';
+import { syncEventBus } from '../core/events.js';
 
 const QQ_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -206,6 +208,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     creds: QQMusicCredentials,
     payload: Record<string, unknown>,
     signed = false,
+    rateLimitAttempt = 0,
   ): Promise<T> {
     await this.limiter.wait();
     const authst =
@@ -234,6 +237,26 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       },
       body,
     });
+
+    if (res.status === 429) {
+      const retryHeader = Number(res.headers.get('retry-after') ?? '');
+      const sec =
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader
+          : Math.min(4 * Math.pow(2, rateLimitAttempt), 20);
+      if (rateLimitAttempt < 2 && sec <= 30) {
+        if (!process.env.VITEST) {
+          syncEventBus.emit({
+            type: 'track_processed',
+            message: `QQ 音乐触发限流 (HTTP 429)，等待 ${sec} 秒后自动重试...`,
+            timestamp: Date.now(),
+          });
+        }
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 20 : sec * 1000));
+        return this.postMusicu<T>(creds, payload, signed, rateLimitAttempt + 1);
+      }
+      throw new RateLimitError('qqmusic', sec, `QQ 音乐触发限流 (HTTP 429)，需等待约 ${sec} 秒`);
+    }
 
     if (!res.ok) {
       throw new Error(`QQ Music API HTTP ${res.status}`);

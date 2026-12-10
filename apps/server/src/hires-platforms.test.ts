@@ -29,7 +29,9 @@ import {
 } from './adapters/index.js';
 import { buildServer } from './app.js';
 import { exportBackupData } from './core/backup.js';
+import { matchTrackAcrossPlatforms } from './core/matcher.js';
 import { detectShareLinkPlatform } from './core/share-link-parser.js';
+import { supportsTrueBatchIsrc } from './core/sync-engine.js';
 import { decryptJson, platformAccounts } from './db/index.js';
 
 // =============================================================================
@@ -580,6 +582,7 @@ interface MockDeezerServer {
   url: string;
   validToken: string;
   rateLimitNext: boolean;
+  rateLimitCount: number;
   playlists: Map<string, MockDeezerPlaylist>;
   catalog: MockDeezerTrack[];
   searchQueries: string[];
@@ -650,6 +653,7 @@ async function startMockDeezerServer(options?: { validToken?: string }): Promise
     url: '',
     validToken,
     rateLimitNext: false,
+    rateLimitCount: 0,
     playlists: new Map([
       [
         '908622995',
@@ -693,8 +697,8 @@ async function startMockDeezerServer(options?: { validToken?: string }): Promise
       res.end(JSON.stringify(body));
     };
 
-    if (state.rateLimitNext) {
-      state.rateLimitNext = false;
+    if (state.rateLimitNext || state.rateLimitCount > 0) {
+      if (state.rateLimitCount > 0) state.rateLimitCount -= 1;
       sendJson({ error: { type: 'Exception', message: 'Quota limit exceeded', code: 4 } });
       return;
     }
@@ -892,6 +896,7 @@ interface MockQobuzServer {
   validEmail: string;
   validPasswordPlain: string;
   rateLimitNext: boolean;
+  rateLimitCount: number;
   playlists: Map<string, MockQobuzPlaylist>;
   catalog: MockQobuzTrack[];
   loginCalls: Array<{ email: string; password: string; appId: string }>;
@@ -964,6 +969,7 @@ async function startMockQobuzServer(options?: {
     validEmail,
     validPasswordPlain,
     rateLimitNext: false,
+    rateLimitCount: 0,
     playlists: new Map([
       [
         '18842001',
@@ -1004,8 +1010,8 @@ async function startMockQobuzServer(options?: {
       res.end(JSON.stringify(body));
     };
 
-    if (state.rateLimitNext) {
-      state.rateLimitNext = false;
+    if (state.rateLimitNext || state.rateLimitCount > 0) {
+      if (state.rateLimitCount > 0) state.rateLimitCount -= 1;
       sendJson({ message: 'Too many requests' }, 429, { 'Retry-After': '2' });
       return;
     }
@@ -1452,9 +1458,15 @@ describe('DeezerAdapter', () => {
     };
     expect((await adapter.checkAuthHealth(expiredAcc)).status).toBe('EXPIRED');
 
-    // Deezer HTTP 200 with { error: { code: 4 } } -> RATE_LIMITED
+    // Transient Deezer quota limit (2x code 4) auto-recovers transparently
+    mock.rateLimitCount = 2;
+    expect((await adapter.checkAuthHealth(tokenAcc)).status).toBe('ACTIVE');
+    expect(mock.rateLimitCount).toBe(0);
+
+    // Persistent Deezer HTTP 200 with { error: { code: 4 } } -> RATE_LIMITED
     mock.rateLimitNext = true;
     expect((await adapter.checkAuthHealth(tokenAcc)).status).toBe('RATE_LIMITED');
+    mock.rateLimitNext = false;
   });
 
   it('supports listUserPlaylists, getPlaylistTracks (readable=false & 30s previewUrl), searchByIsrc, searchTracks (structured + plain fallback), createPlaylist, addTracks, removeTracks', async () => {
@@ -1651,8 +1663,15 @@ describe('QobuzAdapter', () => {
       credentials: { mode: 'token', appId: mock.validAppId, userAuthToken: 'wrong-token' },
     };
     expect((await adapter.checkAuthHealth(badAcc)).status).toBe('EXPIRED');
+    // Transient Qobuz HTTP 429 (2x) auto-recovers transparently
+    mock.rateLimitCount = 2;
+    expect((await adapter.checkAuthHealth(account)).status).toBe('ACTIVE');
+    expect(mock.rateLimitCount).toBe(0);
+
+    // Persistent Qobuz HTTP 429 -> RATE_LIMITED
     mock.rateLimitNext = true;
     expect((await adapter.checkAuthHealth(account)).status).toBe('RATE_LIMITED');
+    mock.rateLimitNext = false;
 
     // Paginated listUserPlaylists
     const playlists = await adapter.listUserPlaylists(account);
@@ -2207,5 +2226,68 @@ describe('Phase 3.3A E2E API, Share Links & Backup Redaction', () => {
     expect(expAcc.hasCredentials).toBe(false);
     expect(expAcc.credentials).not.toHaveProperty('arl');
     expect(JSON.stringify(redacted)).not.toContain(validArl);
+  });
+
+  it('restricts upfront batch ISRC prefetch to true batch platforms and skips redundant ISRC retries on prefetched misses', async () => {
+    expect(supportsTrueBatchIsrc('apple_music')).toBe(true);
+    expect(supportsTrueBatchIsrc('tidal')).toBe(true);
+
+    expect(supportsTrueBatchIsrc('deezer')).toBe(false);
+    expect(supportsTrueBatchIsrc('qobuz')).toBe(false);
+    expect(supportsTrueBatchIsrc('spotify')).toBe(false);
+    expect(supportsTrueBatchIsrc('qqmusic')).toBe(false);
+    expect(supportsTrueBatchIsrc('netease')).toBe(false);
+    expect(supportsTrueBatchIsrc('youtube_music')).toBe(false);
+    expect(supportsTrueBatchIsrc('youtube')).toBe(false);
+    expect(supportsTrueBatchIsrc('bilibili')).toBe(false);
+    expect(supportsTrueBatchIsrc('navidrome')).toBe(false);
+    expect(supportsTrueBatchIsrc('jellyfin')).toBe(false);
+    expect(supportsTrueBatchIsrc('plex')).toBe(false);
+
+    let isrcCalls = 0;
+    const fakeAdapter = {
+      platform: 'tidal' as const,
+      checkAuthHealth: async () => ({ status: 'ACTIVE' as const, message: 'ok' }),
+      listUserPlaylists: async () => [],
+      getPlaylistTracks: async () => [],
+      getPlaylistFingerprint: async () => null,
+      searchByIsrc: async () => {
+        isrcCalls++;
+        return new Map();
+      },
+      searchTracks: async () => [],
+      addTracks: async () => {},
+    };
+    const fakeAccount = {
+      id: 'acc-tidal-pref',
+      platform: 'tidal' as const,
+      displayName: 'Tidal Prefetch Test',
+      storefront: 'US',
+      authMode: 'token',
+      credentials: { mode: 'token' as const, accessToken: 'tok' },
+    };
+
+    await matchTrackAcrossPlatforms({
+      sourceTrack: {
+        platform: 'qqmusic',
+        trackId: 'qq-1',
+        title: 'Some Rare Song',
+        artists: ['Rare Artist'],
+        isrc: 'CNTEST9900001',
+        durationMs: 210_000,
+      },
+      targetAdapter: fakeAdapter,
+      targetAccount: fakeAccount,
+      policy: 'PREFER_STUDIO',
+      aiSettings: {
+        mode: 'disabled',
+        model: 'qwen2.5:7b',
+        baseUrl: 'http://127.0.0.1:11434',
+        apiKey: '',
+      },
+      prefetchedIsrcMap: new Map([['CNTEST9900001', []]]),
+    });
+
+    expect(isrcCalls).toBe(0);
   });
 });
