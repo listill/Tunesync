@@ -14,6 +14,7 @@ import type {
   MatchCandidate,
   ParsedTransferTrack,
   Platform,
+  ReviewBucket,
   ReviewReason,
   SyncMode,
   SyncRunStatus,
@@ -21,6 +22,7 @@ import type {
   TrackLanguage,
   TrackVersionType,
   VersionPolicy,
+  VersionPriorityType,
   VideoMatchOptions,
 } from './schemas.js';
 
@@ -79,6 +81,9 @@ export interface SyncRuleDto {
   targetPlaylistName: string | null;
   syncMode: SyncMode;
   versionPolicy: VersionPolicy;
+  versionPriorities?: VersionPriorityType[] | null;
+  strictVersionOnly?: boolean;
+  reviewOnVersionFallback?: boolean;
   pollIntervalMinutes: number;
   enabled: boolean;
   notes?: string | null;
@@ -110,8 +115,62 @@ export interface ReviewItemDto {
   candidates: MatchCandidate[];
   reason: ReviewReason;
   matchReason: string | null;
+  matchScore?: number;
+  bucket?: ReviewBucket;
   resolved: boolean;
   createdAt: number;
+}
+
+export interface ReviewListResponseDto {
+  items: ReviewItemDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  bucket: ReviewBucket;
+  counts: {
+    actionable: number;
+    unmatched: number;
+    resolved: number;
+  };
+}
+
+export type ReviewTriageDecision =
+  | 'AUTO_APPROVE'
+  | 'AUTO_RESOLVE_DEGRADED'
+  | 'AUTO_ARCHIVE_UNMATCHED'
+  | 'KEEP_FOR_HUMAN';
+
+export interface ReviewAiTriageItemDto {
+  reviewId: string;
+  ruleName: string;
+  sourceTitle: string;
+  sourceArtists: string[];
+  decision: ReviewTriageDecision;
+  candidateIndex: number | null;
+  candidateTitle?: string;
+  candidateArtists?: string[];
+  confidence: number;
+  usedAi: boolean;
+  reason: string;
+  applied?: boolean;
+  error?: string;
+}
+
+export interface ReviewAiTriageResultDto {
+  dryRun: boolean;
+  aiAvailable: boolean;
+  aiUsed: boolean;
+  aiModel?: string;
+  scanned: number;
+  autoApproveCount: number;
+  autoResolveDegradedCount: number;
+  autoArchiveUnmatchedCount: number;
+  keepForHumanCount: number;
+  appliedApprovedCount: number;
+  appliedArchivedCount: number;
+  failedCount: number;
+  items: ReviewAiTriageItemDto[];
 }
 
 export interface SyncRunDto {

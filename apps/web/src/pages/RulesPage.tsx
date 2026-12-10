@@ -29,6 +29,7 @@ import {
 import {
   isLocalMediaPlatform,
   isVideoPlatform,
+  resolveRuleVersionPreferences,
   resolveVideoContentPriorities,
   type CanonicalTrack,
   type DryRunResultDto,
@@ -39,7 +40,6 @@ import {
   type RuleSourceInput,
   type SyncMode,
   type SyncRuleDto,
-  type VersionPolicy,
   type VideoMatchOptions,
 } from '@tunesync/shared';
 import { api } from '../api';
@@ -47,6 +47,12 @@ import {
   DEFAULT_VIDEO_MATCH_OPTIONS,
   VideoMatchOptionsPanel,
 } from '../components/VideoMatchOptionsPanel';
+import {
+  DEFAULT_VERSION_PRIORITY_VALUE,
+  toVersionPriorityValue,
+  VersionPriorityPicker,
+  type VersionPriorityValue,
+} from '../components/VersionPriorityPicker';
 import { SmartPlaylistsPanel } from '../components/SmartPlaylistsPanel';
 import { EphemeralArchivePanel } from '../components/EphemeralArchivePanel';
 import {
@@ -58,8 +64,6 @@ import {
   SYNC_MODE_LABELS,
   SYNC_MODE_LABELS_EN,
   SyncModeBadge,
-  VERSION_POLICY_LABELS,
-  VERSION_POLICY_LABELS_EN,
   VersionBadge,
 } from '../components/Badges';
 import { localizeMatchReason, useI18n, type TranslationKey } from '../lib/i18n';
@@ -205,7 +209,6 @@ export function RulesPage({
 }: Props) {
   const { t, isEn, locale } = useI18n();
   const syncModeLabels = isEn ? SYNC_MODE_LABELS_EN : SYNC_MODE_LABELS;
-  const versionPolicyLabels = isEn ? VERSION_POLICY_LABELS_EN : VERSION_POLICY_LABELS;
 
   const [rulesTab, setRulesTab] = useState<'standard' | 'smart' | 'ephemeral'>(() => {
     try {
@@ -349,7 +352,9 @@ export function RulesPage({
   const [creatingPlaylistKey, setCreatingPlaylistKey] = useState<string | null>(null);
 
   const [syncMode, setSyncMode] = useState<SyncMode>('APPEND_ONLY');
-  const [versionPolicy, setVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
+  const [versionPref, setVersionPref] = useState<VersionPriorityValue>(
+    DEFAULT_VERSION_PRIORITY_VALUE,
+  );
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState(30);
   const [skipNonMusic, setSkipNonMusic] = useState(false);
   const [videoOptions, setVideoOptions] = useState<VideoMatchOptions>(DEFAULT_VIDEO_MATCH_OPTIONS);
@@ -415,7 +420,9 @@ export function RulesPage({
   const [editName, setEditName] = useState('');
   const [editEnabled, setEditEnabled] = useState(true);
   const [editSyncMode, setEditSyncMode] = useState<SyncMode>('APPEND_ONLY');
-  const [editVersionPolicy, setEditVersionPolicy] = useState<VersionPolicy>('PREFER_STUDIO');
+  const [editVersionPref, setEditVersionPref] = useState<VersionPriorityValue>(
+    DEFAULT_VERSION_PRIORITY_VALUE,
+  );
   const [editPollInterval, setEditPollInterval] = useState(30);
   const [editNotes, setEditNotes] = useState('');
   const [editSourceAccountId, setEditSourceAccountId] = useState('');
@@ -731,7 +738,10 @@ export function RulesPage({
           targetPlaylistId: slot.playlistId.trim(),
           targetPlaylistName: dstName,
           syncMode,
-          versionPolicy,
+          versionPolicy: versionPref.versionPolicy,
+          versionPriorities: versionPref.versionPriorities,
+          strictVersionOnly: versionPref.strictVersionOnly,
+          reviewOnVersionFallback: versionPref.reviewOnVersionFallback,
           pollIntervalMinutes,
           enabled: true,
           skipNonMusic,
@@ -743,6 +753,7 @@ export function RulesPage({
       setSourcePlaylistId('');
       setExtraSourceSlots([]);
       setTargets([{ key: `target-${Date.now()}`, accountId: '', playlistId: '' }]);
+      setVersionPref(DEFAULT_VERSION_PRIORITY_VALUE);
       setSkipNonMusic(false);
       setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
       userToggledCreateRef.current = true;
@@ -768,7 +779,7 @@ export function RulesPage({
     setEditName(rule.name);
     setEditEnabled(rule.enabled);
     setEditSyncMode(rule.syncMode);
-    setEditVersionPolicy(rule.versionPolicy);
+    setEditVersionPref(toVersionPriorityValue(rule));
     setEditPollInterval(rule.pollIntervalMinutes);
     setEditNotes(rule.notes ?? '');
     setEditSourceAccountId(rule.sourceAccountId);
@@ -901,7 +912,7 @@ export function RulesPage({
     ]);
     ensureTargetPlaylists(rule.targetAccountId);
     setSyncMode(rule.syncMode);
-    setVersionPolicy(rule.versionPolicy);
+    setVersionPref(toVersionPriorityValue(rule));
     setPollIntervalMinutes(rule.pollIntervalMinutes);
     setVideoOptions(rule.videoOptions ?? DEFAULT_VIDEO_MATCH_OPTIONS);
     onNotify(
@@ -991,7 +1002,10 @@ export function RulesPage({
         targetPlaylistId: trimmedDstPl,
         targetPlaylistName: editTargetPlaylistName.trim() || null,
         syncMode: editSyncMode,
-        versionPolicy: editVersionPolicy,
+        versionPolicy: editVersionPref.versionPolicy,
+        versionPriorities: editVersionPref.versionPriorities,
+        strictVersionOnly: editVersionPref.strictVersionOnly,
+        reviewOnVersionFallback: editVersionPref.reviewOnVersionFallback,
         pollIntervalMinutes: Math.min(Math.max(Number(editPollInterval) || 30, 5), 1440),
         notes: editNotes.trim() || null,
         skipInstrumental: editSkipInstrumental,
@@ -2059,7 +2073,7 @@ export function RulesPage({
               />
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
               <FormField
                 label={t('rules.ruleNameOptional')}
                 htmlFor="rule-name"
@@ -2071,24 +2085,6 @@ export function RulesPage({
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('rules.eGDailyFavorites')}
                 />
-              </FormField>
-
-              <FormField
-                label={t('rules.versionPolicyLiveStudio')}
-                htmlFor="rule-version-policy"
-                help={versionPolicyLabels[versionPolicy].desc}
-              >
-                <Select
-                  id="rule-version-policy"
-                  value={versionPolicy}
-                  onChange={(e) => setVersionPolicy(e.target.value as VersionPolicy)}
-                >
-                  {(Object.keys(VERSION_POLICY_LABELS) as VersionPolicy[]).map((k) => (
-                    <option key={k} value={k}>
-                      {getVersionPolicyLabel(k, isEn)}
-                    </option>
-                  ))}
-                </Select>
               </FormField>
 
               <FormField
@@ -2107,6 +2103,8 @@ export function RulesPage({
                 />
               </FormField>
             </div>
+
+            <VersionPriorityPicker value={versionPref} onChange={setVersionPref} />
 
             {(() => {
               const videoTargetAcc = targets
@@ -2245,7 +2243,20 @@ export function RulesPage({
                         <PlatformBadge platform={rule.targetPlatform} />
                       </span>
                       <SyncModeBadge mode={rule.syncMode} />
-                      <Pill tone="info">{getVersionPolicyLabel(rule.versionPolicy, isEn)}</Pill>
+                      {(() => {
+                        const resolved = resolveRuleVersionPreferences(rule);
+                        const hasCustomPriorities =
+                          Array.isArray(rule.versionPriorities) && rule.versionPriorities.length > 0;
+                        const label = hasCustomPriorities
+                          ? `${resolved.followSourceFirst ? `${t('rules.versionPriority.badgeFollow')} · ` : ''}${resolved.priorities
+                              .slice(0, 3)
+                              .map((p) => t(`rules.versionPriority.short.${p}` as TranslationKey))
+                              .join(' > ')}${resolved.priorities.length > 3 ? '…' : ''}${
+                              resolved.strictOnly ? ` (${t('rules.versionPriority.badgeStrict')})` : ''
+                            }`
+                          : getVersionPolicyLabel(rule.versionPolicy, isEn);
+                        return <Pill tone="info">{label}</Pill>;
+                      })()}
                       {isVideoPlatform(rule.targetPlatform) && rule.videoOptions && (() => {
                         const priorities = resolveVideoContentPriorities(rule.videoOptions);
                         const modeLabel =
@@ -2650,23 +2661,7 @@ export function RulesPage({
                       {renderSyncModeCards(editSyncMode, handleEditSyncModeChange)}
                     </FormField>
 
-                    <FormField
-                      label={t('rules.versionPolicyLiveStudio')}
-                      htmlFor="edit-rule-version-policy"
-                      help={versionPolicyLabels[editVersionPolicy].desc}
-                    >
-                      <Select
-                        id="edit-rule-version-policy"
-                        value={editVersionPolicy}
-                        onChange={(e) => setEditVersionPolicy(e.target.value as VersionPolicy)}
-                      >
-                        {(Object.keys(VERSION_POLICY_LABELS) as VersionPolicy[]).map((k) => (
-                          <option key={k} value={k}>
-                            {getVersionPolicyLabel(k, isEn)}
-                          </option>
-                        ))}
-                      </Select>
-                    </FormField>
+                    <VersionPriorityPicker value={editVersionPref} onChange={setEditVersionPref} />
 
                     {editDstAcc && isVideoPlatform(editDstAcc.platform) && (
                       <VideoMatchOptionsPanel

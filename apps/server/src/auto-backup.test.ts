@@ -378,6 +378,8 @@ function buildSamplePayload(): TunesyncBackupPayload {
         targetPlaylistName: 'Favorites',
         syncMode: 'MIRROR',
         versionPolicy: 'PREFER_STUDIO',
+        strictVersionOnly: false,
+        reviewOnVersionFallback: false,
         pollIntervalMinutes: 30,
         enabled: true,
         notes: 'auto backup test',

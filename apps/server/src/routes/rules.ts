@@ -9,6 +9,7 @@ import {
   ResyncMissingTracksSchema,
   RetryNotFoundRequestSchema,
   UpdateSyncRuleSchema,
+  VersionPriorityTypeSchema,
   VideoMatchOptionsSchema,
   type CanonicalTrack,
   type MappingStatus,
@@ -22,6 +23,7 @@ import {
   type TrackMappingDto,
   type TrackVersionType,
   type VersionPolicy,
+  type VersionPriorityType,
   type VideoMatchOptions,
 } from '@tunesync/shared';
 import {
@@ -56,6 +58,22 @@ function parseVideoOptionsJson(raw: string | null | undefined): VideoMatchOption
   try {
     const parsed = VideoMatchOptionsSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseVersionPrioritiesJson(raw: string | null | undefined): VersionPriorityType[] | null {
+  if (!raw) return null;
+  try {
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return null;
+    const valid: VersionPriorityType[] = [];
+    for (const item of arr) {
+      const p = VersionPriorityTypeSchema.safeParse(item);
+      if (p.success && !valid.includes(p.data)) valid.push(p.data);
+    }
+    return valid.length > 0 ? valid : null;
   } catch {
     return null;
   }
@@ -335,6 +353,9 @@ export function registerRuleRoutes(
             ? 'MIRROR'
             : 'APPEND_ONLY') as SyncMode,
         versionPolicy: r.versionPolicy as VersionPolicy,
+        versionPriorities: parseVersionPrioritiesJson(r.versionPrioritiesJson),
+        strictVersionOnly: Boolean(r.strictVersionOnly),
+        reviewOnVersionFallback: Boolean(r.reviewOnVersionFallback),
         pollIntervalMinutes: r.pollIntervalMinutes,
         enabled: r.enabled,
         notes: r.notes ?? null,
@@ -395,6 +416,12 @@ export function registerRuleRoutes(
         targetPlaylistName: data.targetPlaylistName ?? null,
         syncMode: data.syncMode,
         versionPolicy: data.versionPolicy,
+        versionPrioritiesJson:
+          data.versionPriorities && data.versionPriorities.length > 0
+            ? JSON.stringify(data.versionPriorities)
+            : null,
+        strictVersionOnly: Boolean(data.strictVersionOnly),
+        reviewOnVersionFallback: Boolean(data.reviewOnVersionFallback),
         pollIntervalMinutes: data.pollIntervalMinutes,
         enabled: data.enabled,
         notes: data.notes?.trim() || null,
@@ -423,6 +450,9 @@ export function registerRuleRoutes(
       ...created,
       extraSources,
       sources,
+      versionPriorities: parseVersionPrioritiesJson(created.versionPrioritiesJson),
+      strictVersionOnly: Boolean(created.strictVersionOnly),
+      reviewOnVersionFallback: Boolean(created.reviewOnVersionFallback),
       videoOptions: parseVideoOptionsJson(created.videoOptionsJson),
     });
   });
@@ -464,6 +494,7 @@ export function registerRuleRoutes(
       resetMappingsOnEndpointChange,
       extraSources: _extraSources,
       videoOptions: patchVideoOptions,
+      versionPriorities: patchVersionPriorities,
       ...patchFields
     } = parsed.data;
     if (patchFields.notes !== undefined) {
@@ -503,6 +534,14 @@ export function registerRuleRoutes(
       ...(patchVideoOptions !== undefined
         ? { videoOptionsJson: patchVideoOptions ? JSON.stringify(patchVideoOptions) : null }
         : {}),
+      ...(patchVersionPriorities !== undefined
+        ? {
+            versionPrioritiesJson:
+              patchVersionPriorities && patchVersionPriorities.length > 0
+                ? JSON.stringify(patchVersionPriorities)
+                : null,
+          }
+        : {}),
     };
     ctx.db.update(syncRules).set(updateValues).where(eq(syncRules.id, id)).run();
 
@@ -529,6 +568,9 @@ export function registerRuleRoutes(
       ...updated,
       extraSources,
       sources,
+      versionPriorities: parseVersionPrioritiesJson(updated.versionPrioritiesJson),
+      strictVersionOnly: Boolean(updated.strictVersionOnly),
+      reviewOnVersionFallback: Boolean(updated.reviewOnVersionFallback),
       videoOptions: parseVideoOptionsJson(updated.videoOptionsJson),
     };
   });

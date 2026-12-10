@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   target_playlist_name TEXT,
   sync_mode TEXT NOT NULL DEFAULT 'APPEND_ONLY',
   version_policy TEXT NOT NULL DEFAULT 'PREFER_STUDIO',
+  version_priorities_json TEXT,
+  strict_version_only INTEGER NOT NULL DEFAULT 0,
+  review_on_version_fallback INTEGER NOT NULL DEFAULT 0,
   poll_interval_minutes INTEGER NOT NULL DEFAULT 30,
   enabled INTEGER NOT NULL DEFAULT 1,
   notes TEXT,
@@ -302,6 +305,17 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
   if (!ruleColNames.has('video_options_json')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN video_options_json TEXT');
+  }
+  if (!ruleColNames.has('version_priorities_json')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN version_priorities_json TEXT');
+  }
+  if (!ruleColNames.has('strict_version_only')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN strict_version_only INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ruleColNames.has('review_on_version_fallback')) {
+    sqlite.exec(
+      'ALTER TABLE sync_rules ADD COLUMN review_on_version_fallback INTEGER NOT NULL DEFAULT 0',
+    );
   }
 
   const db = drizzle(sqlite, { schema });

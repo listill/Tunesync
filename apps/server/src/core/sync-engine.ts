@@ -3,6 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import {
   isLocalMediaPlatform,
   isVideoPlatform,
+  VersionPriorityTypeSchema,
   VideoMatchOptionsSchema,
   type AccountRetryNotFoundResultDto,
   type AiSettings,
@@ -25,6 +26,7 @@ import {
   type SyncRunDto,
   type VersionClassification,
   type VersionPolicy,
+  type VersionPriorityType,
   type VideoMatchOptions,
 } from '@tunesync/shared';
 import {
@@ -49,7 +51,11 @@ import {
   type PlatformCredentials,
   type SpotifyCredentials,
 } from '../adapters/index.js';
-import { classifyTrackByRules, resolveVersionPolicy } from './classifier/rules.js';
+import {
+  classifyTrackByRules,
+  normalizeComparable,
+  resolveVersionPolicy,
+} from './classifier/rules.js';
 import { resolveArtistAliasesWithLlm } from './classifier/llm.js';
 import { lookupMusicBrainzRecording } from './classifier/musicbrainz.js';
 import {
@@ -57,9 +63,11 @@ import {
   artistSimilarity,
   buildArtistAliasLookup,
   hasCjkChars,
+  isCrossScriptArtistPair,
   matchTrackAcrossPlatforms,
   titleSimilarity,
 } from './matcher.js';
+import { findBlockedCoverArtist } from './artist-guard.js';
 import { prematchFreeMetadata } from './prematch.js';
 import { syncEventBus } from './events.js';
 import {
@@ -135,6 +143,7 @@ export class SyncService {
     { sourceCount: number; targetCount: number; updatedAt: number }
   >();
   private artistAliasCache: Record<string, string[]> | null = null;
+  private blockedCoverArtistsCache: string[] | null = null;
 
   constructor(
     private readonly ctx: DbContext,
@@ -221,6 +230,24 @@ export class SyncService {
     try {
       const parsed = VideoMatchOptionsSchema.safeParse(JSON.parse(rule.videoOptionsJson));
       return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private parseRuleVersionPriorities(rule: {
+    versionPrioritiesJson?: string | null;
+  }): VersionPriorityType[] | null {
+    if (!rule.versionPrioritiesJson) return null;
+    try {
+      const arr = JSON.parse(rule.versionPrioritiesJson) as unknown;
+      if (!Array.isArray(arr)) return null;
+      const valid: VersionPriorityType[] = [];
+      for (const item of arr) {
+        const p = VersionPriorityTypeSchema.safeParse(item);
+        if (p.success && !valid.includes(p.data)) valid.push(p.data);
+      }
+      return valid.length > 0 ? valid : null;
     } catch {
       return null;
     }
@@ -318,8 +345,62 @@ export class SyncService {
 
   reloadAfterBackupRestore(): void {
     this.artistAliasCache = null;
+    this.blockedCoverArtistsCache = null;
     this.liveRuleCounts.clear();
     this.persistLiveRuleCounts();
+  }
+
+  getBlockedCoverArtists(): string[] {
+    if (this.blockedCoverArtistsCache) return [...this.blockedCoverArtistsCache];
+    const row = this.ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, 'blocked_cover_artists'))
+      .get();
+    if (!row) {
+      this.blockedCoverArtistsCache = [];
+      return [];
+    }
+    try {
+      const arr = decryptJson<unknown>(row.valueEncrypted, this.ctx.dataDir);
+      this.blockedCoverArtistsCache = Array.isArray(arr)
+        ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+    } catch {
+      this.blockedCoverArtistsCache = [];
+    }
+    return [...this.blockedCoverArtistsCache];
+  }
+
+  getBlockedCoverArtistsSet(): Set<string> {
+    return new Set(
+      this.getBlockedCoverArtists()
+        .map((n) => normalizeComparable(n))
+        .filter(Boolean),
+    );
+  }
+
+  addBlockedCoverArtist(artistName: string): string[] {
+    const trimmed = artistName.trim();
+    if (!trimmed) return this.getBlockedCoverArtists();
+    const current = this.getBlockedCoverArtists();
+    const norm = normalizeComparable(trimmed);
+    if (!current.some((x) => normalizeComparable(x) === norm)) {
+      const next = [...current, trimmed].slice(-500);
+      this.blockedCoverArtistsCache = next;
+      const encrypted = encryptJson(next, this.ctx.dataDir);
+      const now = Date.now();
+      this.ctx.db
+        .insert(appSettings)
+        .values({ key: 'blocked_cover_artists', valueEncrypted: encrypted, updatedAt: now })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { valueEncrypted: encrypted, updatedAt: now },
+        })
+        .run();
+      return [...next];
+    }
+    return current;
   }
 
   private loadArtistAliasCache(): Record<string, string[]> {
@@ -1413,6 +1494,8 @@ export class SyncService {
       : undefined;
 
     const ruleVideoOptions = this.parseRuleVideoOptions(rule);
+    const ruleVersionPriorities = this.parseRuleVersionPriorities(rule);
+    const blockedArtistsSet = this.getBlockedCoverArtistsSet();
     for (let i = 0; i < slice.length; i++) {
       const track = slice[i]!;
       const outcome = await matchTrackAcrossPlatforms({
@@ -1420,10 +1503,13 @@ export class SyncService {
         targetAdapter,
         targetAccount,
         policy,
+        versionPriorities: ruleVersionPriorities,
+        strictVersionOnly: Boolean(rule.strictVersionOnly),
         aiSettings,
         prefetchedIsrcMap,
         resolveArtistAliases,
         customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
+        blockedArtists: blockedArtistsSet,
         prematchEnricher,
         lookupCachedTargetByIsrc,
         videoOptions: ruleVideoOptions,
@@ -1527,9 +1613,12 @@ export class SyncService {
           targetAdapter: sourceAdapter,
           targetAccount: sourceAccount,
           policy,
+          versionPriorities: ruleVersionPriorities,
+          strictVersionOnly: Boolean(rule.strictVersionOnly),
           aiSettings,
           resolveArtistAliases,
           customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
+          blockedArtists: blockedArtistsSet,
           prematchEnricher: reversePrematchEnricher,
           lookupCachedTargetByIsrc: reverseIsrcLookup,
           videoOptions: ruleVideoOptions,
@@ -2205,10 +2294,13 @@ export class SyncService {
             targetAdapter,
             targetAccount,
             policy,
+            versionPriorities: this.parseRuleVersionPriorities(rule),
+            strictVersionOnly: Boolean(rule.strictVersionOnly),
             aiSettings,
             prefetchedIsrcMap,
             resolveArtistAliases,
             customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
+            blockedArtists: this.getBlockedCoverArtistsSet(),
             prematchEnricher,
             lookupCachedTargetByIsrc,
             quotaSaverMode: useFreePrematch,
@@ -2359,8 +2451,14 @@ export class SyncService {
             })
             .run();
 
-          // Enqueue into review_queue for degraded / needs_review / not_found
-          if (outcome.status === 'SYNCED') {
+          // Enqueue into review_queue only when human action is needed or explicitly requested:
+          // - SYNCED: auto-resolve prior reviews
+          // - DEGRADED: resolved quietly by default when user allowed fallback priority;
+          //   only enqueue VERSION_DEGRADED if rule.reviewOnVersionFallback is explicitly enabled!
+          if (
+            outcome.status === 'SYNCED' ||
+            (outcome.status === 'DEGRADED' && !rule.reviewOnVersionFallback)
+          ) {
             this.ctx.db
               .update(reviewQueue)
               .set({ resolved: true })
@@ -2787,10 +2885,13 @@ export class SyncService {
                   targetAdapter: sourceAdapter,
                   targetAccount: sourceAccount,
                   policy,
+                  versionPriorities: this.parseRuleVersionPriorities(rule),
+                  strictVersionOnly: Boolean(rule.strictVersionOnly),
                   aiSettings,
                   prefetchedIsrcMap: reverseIsrcMap,
                   resolveArtistAliases,
                   customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
+                  blockedArtists: this.getBlockedCoverArtistsSet(),
                   prematchEnricher: reversePrematchEnricher,
                   lookupCachedTargetByIsrc: reverseIsrcLookup,
                   videoOptions: ruleVideoOptions,
@@ -2894,23 +2995,25 @@ export class SyncService {
                 if (outcome.status === 'DEGRADED') {
                   addedCount++;
                   degradedCount++;
-                  const savedRow = this.ctx.db
-                    .select()
-                    .from(syncTrackMappings)
-                    .where(
-                      and(
-                        eq(syncTrackMappings.ruleId, rule.id),
-                        eq(syncTrackMappings.sourceTrackKey, aKey),
-                      ),
-                    )
-                    .get();
-                  if (savedRow) {
-                    this.upsertUnresolvedReviewRow(
-                      savedRow.id,
-                      JSON.stringify(outcome.candidates),
-                      'VERSION_DEGRADED',
-                      ts,
-                    );
+                  if (rule.reviewOnVersionFallback) {
+                    const savedRow = this.ctx.db
+                      .select()
+                      .from(syncTrackMappings)
+                      .where(
+                        and(
+                          eq(syncTrackMappings.ruleId, rule.id),
+                          eq(syncTrackMappings.sourceTrackKey, aKey),
+                        ),
+                      )
+                      .get();
+                    if (savedRow) {
+                      this.upsertUnresolvedReviewRow(
+                        savedRow.id,
+                        JSON.stringify(outcome.candidates),
+                        'VERSION_DEGRADED',
+                        ts,
+                      );
+                    }
                   }
                 } else {
                   addedCount++;
@@ -3289,11 +3392,17 @@ export class SyncService {
   async resolveReview(
     reviewId: string,
     payload: {
-      action: 'select_candidate' | 'manual_track' | 'ignore';
+      action: 'select_candidate' | 'manual_track' | 'ignore' | 'block_artist';
       candidateIndex?: number;
       customTrack?: CanonicalTrack;
+      blockArtistName?: string;
     },
-  ): Promise<{ status: MappingStatus; addedTrackId?: string; alreadyExisted?: boolean }> {
+  ): Promise<{
+    status: MappingStatus;
+    addedTrackId?: string;
+    alreadyExisted?: boolean;
+    blockedArtist?: string;
+  }> {
     const item = this.ctx.db
       .select()
       .from(reviewQueue)
@@ -3327,6 +3436,52 @@ export class SyncService {
         .where(eq(reviewQueue.id, reviewId))
         .run();
       return { status: 'IGNORED' };
+    }
+
+    if (payload.action === 'block_artist') {
+      const candidates = JSON.parse(item.candidatesJson) as MatchCandidate[];
+      const targetCand = candidates[payload.candidateIndex ?? 0];
+      const artistToBlock =
+        payload.blockArtistName?.trim() ||
+        targetCand?.track.artists[0]?.trim() ||
+        targetCand?.track.channelName?.trim() ||
+        '';
+      if (!artistToBlock) {
+        throw new Error('未指定要拉黑的山寨/翻唱歌手名');
+      }
+      this.addBlockedCoverArtist(artistToBlock);
+      const blockedSet = this.getBlockedCoverArtistsSet();
+      const remaining = candidates.filter(
+        (c) =>
+          !findBlockedCoverArtist(
+            [...c.track.artists, ...(c.track.channelName ? [c.track.channelName] : [])],
+            blockedSet,
+          ),
+      );
+      if (remaining.length === 0) {
+        this.ctx.db
+          .update(syncTrackMappings)
+          .set({
+            status: 'NOT_FOUND',
+            matchScore: 0,
+            matchReason: `已拉黑山寨/翻唱歌手「${artistToBlock}」，无其他可用候选`,
+            lastSyncedAt: Date.now(),
+          })
+          .where(eq(syncTrackMappings.id, mapping.id))
+          .run();
+        this.ctx.db
+          .update(reviewQueue)
+          .set({ candidatesJson: '[]', reason: 'NOT_FOUND', resolved: false })
+          .where(eq(reviewQueue.id, reviewId))
+          .run();
+        return { status: 'NOT_FOUND', blockedArtist: artistToBlock };
+      }
+      this.ctx.db
+        .update(reviewQueue)
+        .set({ candidatesJson: JSON.stringify(remaining) })
+        .where(eq(reviewQueue.id, reviewId))
+        .run();
+      return { status: 'NEEDS_REVIEW', blockedArtist: artistToBlock };
     }
 
     let chosenTrack: CanonicalTrack | null = null;
@@ -3421,6 +3576,38 @@ export class SyncService {
         .set({ resolved: true })
         .where(eq(reviewQueue.id, reviewId))
         .run();
+    }
+
+    // Self-learning: if user manually confirmed a cross-script artist pair (e.g. 陈势安 <-> Andrew Tan),
+    // automatically persist the alias so future syncs pass without human review!
+    try {
+      const srcRow = this.ctx.db
+        .select({ artistsJson: trackCatalogCache.artistsJson })
+        .from(trackCatalogCache)
+        .where(eq(trackCatalogCache.cacheKey, mapping.sourceTrackKey))
+        .get();
+      if (srcRow && chosenTrack.artists.length > 0) {
+        const srcArtists = JSON.parse(srcRow.artistsJson) as string[];
+        if (
+          srcArtists.length > 0 &&
+          isCrossScriptArtistPair(srcArtists, chosenTrack.artists)
+        ) {
+          const sa = srcArtists[0]!.trim();
+          const ca = chosenTrack.artists[0]!.trim();
+          if (sa && ca) {
+            const cache = this.loadArtistAliasCache();
+            const existing = cache[sa] ?? [];
+            if (!existing.some((x) => normalizeComparable(x) === normalizeComparable(ca))) {
+              this.saveArtistAliasCache({
+                ...cache,
+                [sa]: [...existing, ca].slice(0, 6),
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal alias learning
     }
 
     return { status: 'SYNCED', addedTrackId: chosenTrack.trackId, alreadyExisted };
@@ -4390,10 +4577,13 @@ export class SyncService {
             targetAdapter: destAdapter,
             targetAccount: destAccount,
             policy,
+            versionPriorities: this.parseRuleVersionPriorities(rule),
+            strictVersionOnly: Boolean(rule.strictVersionOnly),
             aiSettings,
             prefetchedIsrcMap,
             resolveArtistAliases,
             customAliasLookup: buildArtistAliasLookup(this.loadArtistAliasCache()),
+            blockedArtists: this.getBlockedCoverArtistsSet(),
             prematchEnricher,
             lookupCachedTargetByIsrc,
             videoOptions: ruleVideoOptions,

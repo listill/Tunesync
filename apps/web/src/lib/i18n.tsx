@@ -299,6 +299,14 @@ export function localizeMatchReason(
       'AI candidate "$1" is an instrumental/cover/remix version; blocked to prevent mismatch',
     )
     .replace(
+      /防偏差拦截[：:]\s*命中已屏蔽山寨\/翻唱歌手[（(](.+?)[）)][，,]\s*已转入待审核/g,
+      'Mismatch guard blocked auto-sync: artist is on the knockoff/cover blocklist ($1); moved to review',
+    )
+    .replace(
+      /防偏差拦截[：:]\s*疑似山寨\/翻唱歌手[（(](.+?)[）)][，,]\s*已转入待审核/g,
+      'Mismatch guard blocked auto-sync: suspected knockoff/cover artist ($1); moved to review',
+    )
+    .replace(
       /防偏差拦截[：:]\s*歌手不一致[（(]源曲[：:]\s*(.+?)[，,]\s*候选[：:]\s*(.+?)[）)][，,]\s*已转入待审核/g,
       'Mismatch guard blocked auto-sync: artist mismatch (source: $1, candidate: $2); moved to review',
     )
@@ -306,6 +314,23 @@ export function localizeMatchReason(
       /防偏差拦截[：:]\s*时长与源曲偏差过大[（(]相差\s*(\d+)\s*秒[）)][，,]\s*已转入待审核/g,
       'Mismatch guard blocked auto-sync: duration differs by $1s; moved to review',
     )
+    .replace(/命中山寨\/翻唱歌手黑名单\(([^)]+)\)/g, 'Blocked knockoff/cover artist ($1)')
+    .replace(/疑似同音山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected homophone knockoff artist ($1)')
+    .replace(/疑似增减字山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected extra/missing-char knockoff artist ($1)')
+    .replace(/疑似形近\/差一字翻唱歌手\(([^)]+)\)/g, 'Suspected lookalike cover artist ($1)')
+    .replace(/专辑吻合/g, 'Album match')
+    .replace(/发行年一致/g, 'Release year match')
+    .replace(/按版本优先级顺位命中\s*([A-Z_]+)（/g, 'Matched via ranked version fallback $1 (')
+    .replace(/顺位降级匹配为\s*([A-Z_]+)（/g, 'Ranked fallback matched $1 (')
+    .replace(/已按顺位降级匹配为\s*([A-Z_]+)（/g, 'Matched by ranked fallback $1 (')
+    .replace(/已将「([^」]+)」加入翻唱\/山寨歌手黑名单并忽略/g, 'Blocked knockoff/cover artist "$1" and ignored')
+    .replace(/候选均为山寨\/翻唱或被拒收，已自动归档/g, 'All candidates were knockoff/cover or rejected; auto-archived')
+    .replace(/目标平台无版权或无有效候选，已自动归档/g, 'No copyright or valid candidates on target platform; auto-archived')
+    .replace(/已按版本顺位降级写入目标歌单，自动关闭历史降级提醒/g, 'Already synced via ranked version fallback; auto-closed legacy notice')
+    .replace(/高置信度且通过防偏差校验/g, 'High confidence and passed anti-mismatch guard')
+    .replace(/AI 批量复审确认匹配/g, 'AI batch triage confirmed match')
+    .replace(/AI 批量复审判定无有效匹配/g, 'AI batch triage rejected all candidates')
+    .replace(/AI 批量复审建议保留人工决策/g, 'AI batch triage kept for manual review')
     .replace(/AI 认为候选均不匹配：请人工核对/g, 'AI rejected all candidates: manual review needed')
     .replace(/AI 认为候选均不匹配：/g, 'AI rejected all candidates: ')
     .replace(/AI 判定为翻唱\/伴奏/g, 'AI flagged as cover/instrumental')

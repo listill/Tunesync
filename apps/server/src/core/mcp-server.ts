@@ -22,7 +22,7 @@ import {
 } from '@tunesync/shared';
 import { getAppVersion, getSystemVersionStatus } from './version.js';
 
-export const MCP_TOOL_COUNT = 61;
+export const MCP_TOOL_COUNT = 62;
 
 export interface McpRuntimeDeps {
   app: FastifyInstance;
@@ -797,6 +797,29 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
           action,
         }),
       );
+    },
+  );
+
+  server.registerTool(
+    'ai_triage_review_queue',
+    {
+      title: 'AI Batch Triage Review Queue',
+      description:
+        'Runs deterministic knockoff/degraded cleanup + optional batch AI review across unresolved review queue items. Default dryRun=true previews auto-approvals and unmatched archives before applying.',
+      inputSchema: {
+        ruleId: z.string().optional().describe('Optional rule ID filter'),
+        bucket: z.enum(['actionable', 'unmatched', 'all_unresolved']).default('all_unresolved'),
+        dryRun: z.boolean().default(true).describe('When true, previews decisions without modifying playlists or DB'),
+        useAi: z.boolean().default(true).describe('Use configured AI model for borderline items'),
+        autoApproveThreshold: z.number().min(0.75).max(0.99).default(0.85),
+        archiveUnmatched: z.boolean().default(true),
+        maxAiItems: z.number().int().min(1).max(500).default(200),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async (args) => {
+      if (!args.dryRun && deps.isReadOnly()) return readOnlyBlockedResult();
+      return toToolResponse(await callInternalApi(deps, 'POST', '/api/reviews/ai-triage', args));
     },
   );
 

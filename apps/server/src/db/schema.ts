@@ -29,6 +29,11 @@ export const syncRules = sqliteTable('sync_rules', {
   targetPlaylistName: text('target_playlist_name'),
   syncMode: text('sync_mode').notNull().default('APPEND_ONLY'),
   versionPolicy: text('version_policy').notNull().default('PREFER_STUDIO'),
+  versionPrioritiesJson: text('version_priorities_json'),
+  strictVersionOnly: integer('strict_version_only', { mode: 'boolean' }).notNull().default(false),
+  reviewOnVersionFallback: integer('review_on_version_fallback', { mode: 'boolean' })
+    .notNull()
+    .default(false),
   pollIntervalMinutes: integer('poll_interval_minutes').notNull().default(30),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   notes: text('notes'),

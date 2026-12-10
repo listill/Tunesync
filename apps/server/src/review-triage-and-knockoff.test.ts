@@ -1,0 +1,845 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type {
+  AiSettings,
+  CanonicalTrack,
+  Platform,
+  PlaylistSummary,
+  ReviewAiTriageResultDto,
+  ReviewListResponseDto,
+} from '@tunesync/shared';
+import { buildServer } from './app.js';
+import {
+  AdapterRegistry,
+  type AccountContext,
+  type MusicPlatformAdapter,
+  type PlatformCredentials,
+  type SearchQuery,
+} from './adapters/index.js';
+import {
+  detectCjkTokenKnockoff,
+  findBlockedCoverArtist,
+  stripBenignArtistDecorations,
+} from './core/artist-guard.js';
+import {
+  artistSimilarity,
+  detectArtistKnockoffPair,
+  evaluatePreSyncSanityGuard,
+  matchTrackAcrossPlatforms,
+  scoreCandidates,
+} from './core/matcher.js';
+import { classifyReviewBucket } from './core/review-triage.js';
+import { encryptJson } from './db/crypto.js';
+import {
+  platformAccounts,
+  reviewQueue,
+  syncRules,
+  syncTrackMappings,
+  trackCatalogCache,
+} from './db/index.js';
+
+function makeTrack(
+  partial: Partial<CanonicalTrack> & Pick<CanonicalTrack, 'platform' | 'trackId' | 'title' | 'artists'>,
+): CanonicalTrack {
+  return {
+    versionType: 'STUDIO',
+    versionConfidence: 0.9,
+    durationMs: 240_000,
+    ...partial,
+  };
+}
+
+class MemoryAdapter implements MusicPlatformAdapter {
+  readonly platform: Platform;
+  readonly playlists: PlaylistSummary[];
+  readonly playlistTracks: Map<string, CanonicalTrack[]>;
+  readonly searchCatalog: CanonicalTrack[];
+  readonly addedIds: string[] = [];
+
+  constructor(
+    platform: Platform,
+    playlists: PlaylistSummary[],
+    playlistTracks: Record<string, CanonicalTrack[]>,
+    searchCatalog: CanonicalTrack[],
+  ) {
+    this.platform = platform;
+    this.playlists = playlists;
+    this.playlistTracks = new Map(Object.entries(playlistTracks));
+    this.searchCatalog = searchCatalog;
+  }
+
+  async checkAuthHealth(): Promise<{ status: 'ACTIVE' | 'EXPIRED'; message: string }> {
+    return { status: 'ACTIVE', message: 'mock ok' };
+  }
+
+  async listUserPlaylists(): Promise<PlaylistSummary[]> {
+    return this.playlists;
+  }
+
+  async getPlaylistFingerprint(_ctx: AccountContext, playlistId: string): Promise<string> {
+    const list = this.playlistTracks.get(playlistId) ?? [];
+    return `${playlistId}:${list.map((t) => t.trackId).join(',')}`;
+  }
+
+  async getPlaylistTracks(_ctx: AccountContext, playlistId: string): Promise<CanonicalTrack[]> {
+    return [...(this.playlistTracks.get(playlistId) ?? [])];
+  }
+
+  async searchByIsrc(): Promise<Map<string, CanonicalTrack[]>> {
+    return new Map();
+  }
+
+  async searchTracks(_ctx: AccountContext, query: SearchQuery): Promise<CanonicalTrack[]> {
+    const q = (query.title || '').toLowerCase();
+    return this.searchCatalog.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        q.includes(t.title.toLowerCase()) ||
+        t.artists.some((a) => query.artists.some((qa) => a.toLowerCase().includes(qa.toLowerCase()))),
+    );
+  }
+
+  async addTracks(_ctx: AccountContext, playlistId: string, trackIds: string[]): Promise<void> {
+    this.addedIds.push(...trackIds);
+    const list = this.playlistTracks.get(playlistId) ?? [];
+    for (const id of trackIds) {
+      const found = this.searchCatalog.find((t) => t.trackId === id);
+      if (found && !list.some((t) => t.trackId === id)) {
+        list.push(found);
+      }
+    }
+    this.playlistTracks.set(playlistId, list);
+  }
+}
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+});
+
+describe('Anti-Knockoff Artist Guard & Full-Metadata Matching', () => {
+  const NO_AI: AiSettings = {
+    mode: 'disabled',
+    baseUrl: '',
+    model: '',
+  };
+
+  it('flags homophone, extra/missing char, and lookalike CJK cover artists', () => {
+    expect(detectCjkTokenKnockoff('姜姜', '蒋蒋').kind).toBe('HOMOPHONE');
+    expect(detectCjkTokenKnockoff('陈奕迅', '陈一迅').kind).toBe('HOMOPHONE');
+    expect(detectCjkTokenKnockoff('周杰伦', '周杰轮').kind).toBe('HOMOPHONE');
+    expect(detectCjkTokenKnockoff('王菲', '王菲菲').kind).toBe('EXTRA_OR_MISSING_CHAR');
+    expect(detectCjkTokenKnockoff('林俊杰', '小林俊杰').kind).toBe('EXTRA_OR_MISSING_CHAR');
+    expect(detectCjkTokenKnockoff('陈雪凝', '陈雪').kind).toBe('EXTRA_OR_MISSING_CHAR');
+    expect(detectCjkTokenKnockoff('毛不易', '毛不二').kind).toBe('LOOKALIKE_CHAR');
+  });
+
+  it('does NOT falsely flag legitimate traditional/simplified, benign studio prefixes, or aliases', () => {
+    expect(stripBenignArtistDecorations('摩登兄弟刘宇宁')).toBe('刘宇宁');
+    expect(detectArtistKnockoffPair(['周杰伦'], ['周杰倫']).isKnockoff).toBe(false);
+    expect(detectArtistKnockoffPair(['摩登兄弟刘宇宁'], ['刘宇宁']).isKnockoff).toBe(false);
+    expect(detectArtistKnockoffPair(['陈势安'], ['Andrew Tan']).isKnockoff).toBe(false);
+    expect(detectArtistKnockoffPair(['阿涵'], ['周思涵']).isKnockoff).toBe(false);
+    expect(detectArtistKnockoffPair(['陈奕迅'], ['陈奕迅']).isKnockoff).toBe(false);
+  });
+
+  it('heavily penalizes knockoff artist similarity and blocks auto-sync in sanity guard', () => {
+    expect(artistSimilarity(['姜姜'], ['蒋蒋'])).toBeLessThan(0.2);
+    expect(artistSimilarity(['王菲'], ['王菲菲'])).toBeLessThan(0.2);
+    expect(artistSimilarity(['林俊杰'], ['小林俊杰'])).toBeLessThan(0.2);
+
+    const src = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'q1',
+      title: '红豆',
+      artists: ['王菲'],
+      album: '唱游',
+      releaseDate: '1998-10-02',
+    });
+    const knockoff = makeTrack({
+      platform: 'netease',
+      trackId: 'n1',
+      title: '红豆',
+      artists: ['王菲菲'],
+      album: '红豆',
+    });
+    const guardReason = evaluatePreSyncSanityGuard({
+      sourceTrack: src,
+      sourceVersion: 'STUDIO',
+      candidate: {
+        track: knockoff,
+        score: 0.78,
+        versionType: 'STUDIO',
+        classifierSource: 'RULE',
+        reason: 'test',
+      },
+      isrcMatched: false,
+      dynamicAliases: [],
+      targetIsVideo: false,
+    });
+    expect(guardReason).toBeTruthy();
+    expect(guardReason).toContain('山寨');
+
+    // Blocked artist blacklist also works
+    const blockedSet = new Set(['翻唱大王']);
+    expect(findBlockedCoverArtist(['翻唱大王'], blockedSet)).toBe('翻唱大王');
+    const blacklistedCand = makeTrack({
+      platform: 'netease',
+      trackId: 'n2',
+      title: '红豆',
+      artists: ['翻唱大王'],
+    });
+    const guardReason2 = evaluatePreSyncSanityGuard({
+      sourceTrack: src,
+      sourceVersion: 'STUDIO',
+      candidate: {
+        track: blacklistedCand,
+        score: 0.9,
+        versionType: 'STUDIO',
+        classifierSource: 'RULE',
+        reason: 'test',
+      },
+      isrcMatched: false,
+      dynamicAliases: [],
+      blockedArtists: blockedSet,
+      targetIsVideo: false,
+    });
+    expect(guardReason2).toBeTruthy();
+    expect(guardReason2).toContain('拉黑');
+  });
+
+  it('uses album and release year bonus to prefer the official original release', () => {
+    const src = makeTrack({
+      platform: 'qqmusic',
+      trackId: 'src-1',
+      title: '七里香',
+      artists: ['周杰伦'],
+      album: '七里香',
+      releaseDate: '2004-08-03',
+      durationMs: 299_000,
+    });
+    const wrongCover = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-cover',
+      title: '七里香',
+      artists: ['周杰轮'],
+      album: '精选合辑',
+      releaseDate: '2022-01-01',
+      durationMs: 298_000,
+    });
+    const official = makeTrack({
+      platform: 'spotify',
+      trackId: 'sp-real',
+      title: '七里香',
+      artists: ['周杰伦'],
+      album: '七里香',
+      releaseDate: '2004-08-03',
+      durationMs: 299_500,
+    });
+
+    const scored = scoreCandidates({
+      rawCandidates: [wrongCover, official],
+      sourceTrack: src,
+      desiredVersion: 'STUDIO',
+      effectivePriorities: ['STUDIO', 'LIVE'],
+      needsCrossVersion: false,
+      usedIsrcExactHit: false,
+      dynamicAliases: [],
+      llmEnabled: false,
+    });
+    expect(scored[0]?.track.trackId).toBe('sp-real');
+    expect(scored[0]?.reason).toContain('专辑吻合');
+    expect(scored[0]!.score).toBeGreaterThan(scored[1]!.score + 0.25);
+  });
+
+  it('supports coexisting ranked versionPriorities and strictVersionOnly', async () => {
+    const src = makeTrack({
+      platform: 'qqmusic',
+      trackId: 's-live-fallback',
+      title: '富士山下',
+      artists: ['陈奕迅'],
+      album: 'What’s Going On...?',
+      durationMs: 259_000,
+      versionType: 'STUDIO',
+    });
+    const liveOnly = makeTrack({
+      platform: 'netease',
+      trackId: 'n-live',
+      title: '富士山下 (Live)',
+      artists: ['陈奕迅'],
+      durationMs: 263_000,
+      versionType: 'LIVE',
+    });
+
+    const mockAdapter = new MemoryAdapter('netease', [], {}, [liveOnly]);
+    const mockAccount: AccountContext<PlatformCredentials> = {
+      id: 'acc-ne-unit',
+      platform: 'netease',
+      displayName: 'NetEase Unit',
+      credentials: { cookie: 'mock' } as PlatformCredentials,
+      storefront: 'cn',
+      authMode: 'cookie',
+    };
+
+    // Ranked fallback STUDIO > LIVE accepts LIVE as DEGRADED
+    const resFallback = await matchTrackAcrossPlatforms({
+      sourceTrack: src,
+      targetAdapter: mockAdapter,
+      targetAccount: mockAccount,
+      policy: 'PREFER_STUDIO',
+      versionPriorities: ['STUDIO', 'LIVE'],
+      strictVersionOnly: false,
+      aiSettings: NO_AI,
+    });
+    expect(resFallback.status).toBe('DEGRADED');
+    expect(resFallback.selectedCandidate?.track.trackId).toBe('n-live');
+
+    // Strict STUDIO only rejects LIVE
+    const resStrict = await matchTrackAcrossPlatforms({
+      sourceTrack: src,
+      targetAdapter: mockAdapter,
+      targetAccount: mockAccount,
+      policy: 'STRICT_STUDIO',
+      versionPriorities: ['STUDIO'],
+      strictVersionOnly: true,
+      aiSettings: NO_AI,
+    });
+    expect(resStrict.status).toBe('NEEDS_REVIEW');
+  });
+});
+
+describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Triage E2E', () => {
+  it('classifies reviews into actionable / unmatched / resolved buckets accurately', () => {
+    expect(
+      classifyReviewBucket({
+        resolved: true,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0.7,
+        matchReason: null,
+        candidates: [],
+      }),
+    ).toBe('resolved');
+
+    expect(
+      classifyReviewBucket({
+        resolved: false,
+        reason: 'NOT_FOUND',
+        matchScore: 0,
+        matchReason: '目标平台未检索到相关曲目',
+        candidates: [],
+      }),
+    ).toBe('unmatched');
+
+    expect(
+      classifyReviewBucket({
+        resolved: false,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0.35,
+        matchReason: 'AI 认为候选均不匹配：歌手不同',
+        candidates: [
+          {
+            track: makeTrack({ platform: 'netease', trackId: 'c1', title: 'X', artists: ['Y'] }),
+            score: 0.35,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            reason: 'test',
+          },
+        ],
+      }),
+    ).toBe('unmatched');
+
+    expect(
+      classifyReviewBucket({
+        resolved: false,
+        reason: 'LOW_CONFIDENCE',
+        matchScore: 0.72,
+        matchReason: '中等置信度',
+        candidates: [
+          {
+            track: makeTrack({ platform: 'netease', trackId: 'c2', title: 'X', artists: ['Z'] }),
+            score: 0.72,
+            versionType: 'STUDIO',
+            classifierSource: 'RULE',
+            reason: 'test',
+          },
+        ],
+      }),
+    ).toBe('actionable');
+  });
+
+  it('paginates /api/reviews/list, blocks knockoff artists, suppresses version fallback reviews, and previews/applies AI triage', async () => {
+    // 1. Start a lightweight local mock OpenAI server
+    const mockOpenAiServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        if (req.url?.includes('/chat/completions')) {
+          const parsed = JSON.parse(body || '{}') as { messages?: Array<{ content?: string }> };
+          const userPayload = JSON.parse(parsed.messages?.[1]?.content || '{}') as {
+            items?: Array<{ index: number; source?: { title?: string } }>;
+          };
+          const results = (userPayload.items ?? []).map((it) =>
+            it.source?.title === '十年'
+              ? {
+                  index: it.index,
+                  selectedCandidateIndex: 0,
+                  confidence: 0.94,
+                  reason: '同曲同歌手专辑一致',
+                }
+              : {
+                  index: it.index,
+                  selectedCandidateIndex: -1,
+                  confidence: 0.55,
+                  reason: '需人工核对',
+                },
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              id: 'chatcmpl-test',
+              object: 'chat.completion',
+              created: Math.floor(Date.now() / 1000),
+              model: 'mock-triage-model',
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: 'assistant',
+                    content: JSON.stringify({ results }),
+                  },
+                  finish_reason: 'stop',
+                },
+              ],
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise<void>((resolve) => mockOpenAiServer.listen(0, '127.0.0.1', () => resolve()));
+    const aiPort = (mockOpenAiServer.address() as { port: number }).port;
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          mockOpenAiServer.close(() => resolve());
+        }),
+    );
+
+    // 2. Setup isolated Tunesync server with memory adapters
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-triage-test-'));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    const targetCatalog: CanonicalTrack[] = [
+      makeTrack({
+        platform: 'netease',
+        trackId: 'nt-high',
+        title: '晴天',
+        artists: ['周杰伦'],
+        album: '叶惠美',
+        durationMs: 269_000,
+      }),
+      makeTrack({
+        platform: 'netease',
+        trackId: 'nt-borderline',
+        title: '十年',
+        artists: ['陈奕迅'],
+        album: '黑·白·灰',
+        durationMs: 205_000,
+      }),
+      makeTrack({
+        platform: 'netease',
+        trackId: 'nt-knockoff',
+        title: '红豆',
+        artists: ['王菲菲'],
+        album: '红豆翻唱',
+        durationMs: 255_000,
+      }),
+      makeTrack({
+        platform: 'netease',
+        trackId: 'nt-live-only',
+        title: '孤勇者 (Live)',
+        artists: ['陈奕迅'],
+        durationMs: 256_000,
+        versionType: 'LIVE',
+      }),
+    ];
+
+    const srcAdapter = new MemoryAdapter(
+      'qqmusic',
+      [{ id: 'pl-src', name: 'Source PL', trackCount: 1, editable: true }],
+      {
+        'pl-src': [
+          makeTrack({
+            platform: 'qqmusic',
+            trackId: 'qq-live-fallback',
+            title: '孤勇者',
+            artists: ['陈奕迅'],
+            durationMs: 256_000,
+            versionType: 'STUDIO',
+          }),
+        ],
+      },
+      [],
+    );
+    const dstAdapter = new MemoryAdapter(
+      'netease',
+      [{ id: 'pl-dst', name: 'Target PL', trackCount: 0, editable: true }],
+      { 'pl-dst': [] },
+      targetCatalog,
+    );
+
+    const registry = new AdapterRegistry({
+      qqmusic: srcAdapter,
+      netease: dstAdapter,
+    });
+
+    const { app, ctx } = await buildServer({
+      dataDir: tmpDir,
+      adapters: registry,
+    });
+    cleanups.push(async () => {
+      await app.close();
+      ctx.sqlite.close();
+    });
+
+    // Enable mock OpenAI provider
+    const aiSaveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/settings/ai',
+      payload: {
+        mode: 'openai_compatible',
+        baseUrl: `http://127.0.0.1:${aiPort}/v1`,
+        apiKey: 'sk-test-key',
+        model: 'mock-triage-model',
+        timeoutMs: 10000,
+        minConfidence: 0.7,
+        maxCandidates: 5,
+      },
+    });
+    expect(aiSaveRes.statusCode).toBe(200);
+
+    // Seed accounts & rule with coexisting versionPriorities and reviewOnVersionFallback = false
+    const now = Date.now();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-qq',
+        platform: 'qqmusic',
+        displayName: 'QQ Test',
+        credentialsEncrypted: encryptJson({ cookie: 'mock' } as PlatformCredentials, tmpDir),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+    ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-ne',
+        platform: 'netease',
+        displayName: 'NetEase Test',
+        credentialsEncrypted: encryptJson({ cookie: 'mock' } as PlatformCredentials, tmpDir),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+
+    const createRuleRes = await app.inject({
+      method: 'POST',
+      url: '/api/rules',
+      payload: {
+        name: 'QQ -> NetEase Ranked',
+        sourceAccountId: 'acc-qq',
+        sourcePlaylistId: 'pl-src',
+        sourcePlaylistName: 'Source PL',
+        targetAccountId: 'acc-ne',
+        targetPlaylistId: 'pl-dst',
+        targetPlaylistName: 'Target PL',
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: 'PREFER_STUDIO',
+        versionPriorities: ['STUDIO', 'LIVE'],
+        strictVersionOnly: false,
+        reviewOnVersionFallback: false,
+        pollIntervalMinutes: 60,
+        enabled: true,
+      },
+    });
+    expect(createRuleRes.statusCode).toBe(201);
+    const createdRule = createRuleRes.json() as { id: string; versionPriorities: string[] };
+    expect(createdRule.versionPriorities).toEqual(['STUDIO', 'LIVE']);
+
+    // Run sync: 孤勇者 only has LIVE on target -> should silently sync as DEGRADED with 0 review_queue entries!
+    const syncRes = await app.inject({
+      method: 'POST',
+      url: `/api/rules/${createdRule.id}/sync`,
+    });
+    expect(syncRes.statusCode).toBe(200);
+    expect(dstAdapter.addedIds).toContain('nt-live-only');
+    const reviewsAfterFallbackSync = ctx.db.select().from(reviewQueue).all();
+    expect(reviewsAfterFallbackSync).toHaveLength(0);
+
+    // Seed 5 varied review items to test bucketing, pagination, block_artist, and AI triage
+    const seedTrackCache = (t: CanonicalTrack) => {
+      const key = `${t.platform}:${t.trackId}`;
+      ctx.db
+        .insert(trackCatalogCache)
+        .values({
+          cacheKey: key,
+          platform: t.platform,
+          trackId: t.trackId,
+          title: t.title,
+          artistsJson: JSON.stringify(t.artists),
+          album: t.album ?? null,
+          durationMs: t.durationMs ?? null,
+          versionType: t.versionType,
+          versionConfidence: t.versionConfidence,
+          classifierSource: 'RULE',
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .run();
+      return key;
+    };
+
+    const seedReview = (params: {
+      reviewId: string;
+      mappingId: string;
+      source: CanonicalTrack;
+      target?: CanonicalTrack;
+      status: string;
+      reason: string;
+      matchScore: number;
+      matchReason: string;
+      candidates: Array<{ track: CanonicalTrack; score: number; reason: string }>;
+      resolved?: boolean;
+      createdAtOffset?: number;
+    }) => {
+      const srcKey = seedTrackCache(params.source);
+      const dstKey = params.target ? seedTrackCache(params.target) : null;
+      ctx.db
+        .insert(syncTrackMappings)
+        .values({
+          id: params.mappingId,
+          ruleId: createdRule.id,
+          direction: 'FORWARD',
+          sourceTrackKey: srcKey,
+          targetTrackKey: dstKey,
+          status: params.status,
+          matchScore: params.matchScore,
+          matchReason: params.matchReason,
+          lastSyncedAt: now,
+        })
+        .run();
+      ctx.db
+        .insert(reviewQueue)
+        .values({
+          id: params.reviewId,
+          mappingId: params.mappingId,
+          candidatesJson: JSON.stringify(
+            params.candidates.map((c) => ({
+              track: c.track,
+              score: c.score,
+              versionType: c.track.versionType,
+              versionConfidence: 0.9,
+              reason: c.reason,
+            })),
+          ),
+          reason: params.reason,
+          resolved: Boolean(params.resolved),
+          createdAt: now + (params.createdAtOffset ?? 0),
+        })
+        .run();
+    };
+
+    // (1) High-confidence actionable item -> Stage 1 auto-approve
+    seedReview({
+      reviewId: 'rev-high-auto',
+      mappingId: 'map-high-auto',
+      source: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'qq-high',
+        title: '晴天',
+        artists: ['周杰伦'],
+        album: '叶惠美',
+        durationMs: 269_000,
+      }),
+      status: 'NEEDS_REVIEW',
+      reason: 'LOW_CONFIDENCE',
+      matchScore: 0.91,
+      matchReason: '高置信度候选',
+      candidates: [{ track: targetCatalog[0]!, score: 0.91, reason: '标题 100% / 歌手 100%' }],
+      createdAtOffset: 100,
+    });
+
+    // (2) Legacy already-synced VERSION_DEGRADED -> Stage 1 auto-resolve degraded
+    seedReview({
+      reviewId: 'rev-legacy-degraded',
+      mappingId: 'map-legacy-degraded',
+      source: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'qq-deg',
+        title: '孤勇者',
+        artists: ['陈奕迅'],
+        durationMs: 256_000,
+      }),
+      target: targetCatalog[3]!,
+      status: 'DEGRADED',
+      reason: 'VERSION_DEGRADED',
+      matchScore: 0.9,
+      matchReason: '未找到 STUDIO 版本，已降级匹配为 LIVE',
+      candidates: [{ track: targetCatalog[3]!, score: 0.9, reason: '现场降级' }],
+      createdAtOffset: 200,
+    });
+
+    // (3) Borderline actionable item -> Stage 2 AI approves via mock OpenAI
+    seedReview({
+      reviewId: 'rev-borderline-ai',
+      mappingId: 'map-borderline-ai',
+      source: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'qq-borderline',
+        title: '十年',
+        artists: ['陈奕迅'],
+        album: '黑·白·灰',
+        durationMs: 205_000,
+      }),
+      status: 'NEEDS_REVIEW',
+      reason: 'LOW_CONFIDENCE',
+      matchScore: 0.74,
+      matchReason: '匹配置信度中等 (74%)',
+      candidates: [{ track: targetCatalog[1]!, score: 0.74, reason: '标题 100% / 歌手 100%' }],
+      createdAtOffset: 300,
+    });
+
+    // (4) Knockoff candidate item -> we'll test manual block_artist on this one
+    seedReview({
+      reviewId: 'rev-knockoff',
+      mappingId: 'map-knockoff',
+      source: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'qq-knockoff',
+        title: '红豆',
+        artists: ['王菲'],
+        durationMs: 255_000,
+      }),
+      status: 'NEEDS_REVIEW',
+      reason: 'LOW_CONFIDENCE',
+      matchScore: 0.62,
+      matchReason: '疑似山寨歌手',
+      candidates: [{ track: targetCatalog[2]!, score: 0.62, reason: '疑似增减字山寨/翻唱歌手(王菲 vs 王菲菲)' }],
+      createdAtOffset: 400,
+    });
+
+    // (5) Unmatched NOT_FOUND item -> lands in unmatched bucket & auto-archived by triage
+    seedReview({
+      reviewId: 'rev-notfound',
+      mappingId: 'map-notfound',
+      source: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'qq-missing',
+        title: '绝版无版权单曲',
+        artists: ['神秘歌手'],
+      }),
+      status: 'NOT_FOUND',
+      reason: 'NOT_FOUND',
+      matchScore: 0,
+      matchReason: '目标平台未检索到相关曲目',
+      candidates: [],
+      createdAtOffset: 500,
+    });
+
+    // Check /api/reviews/list bucketing + pagination (pageSize=10 clamped min, check total & counts)
+    const listActionableRes = await app.inject({
+      method: 'GET',
+      url: '/api/reviews/list?bucket=actionable&page=1&pageSize=10&sort=score_desc',
+    });
+    expect(listActionableRes.statusCode).toBe(200);
+    const listActionable = listActionableRes.json() as ReviewListResponseDto;
+    expect(listActionable.counts).toEqual({ actionable: 4, unmatched: 1, resolved: 0 });
+    expect(listActionable.items).toHaveLength(4);
+    expect(listActionable.items[0]?.id).toBe('rev-high-auto');
+
+    // Test score_asc sort
+    const listAscRes = await app.inject({
+      method: 'GET',
+      url: '/api/reviews/list?bucket=actionable&page=1&pageSize=10&sort=score_asc',
+    });
+    const listAsc = listAscRes.json() as ReviewListResponseDto;
+    expect(listAsc.items[0]?.id).toBe('rev-knockoff');
+
+    // Test block_artist on rev-knockoff: removes the blocked knockoff candidate and moves item to unmatched archive
+    const blockRes = await app.inject({
+      method: 'POST',
+      url: '/api/reviews/rev-knockoff/resolve',
+      payload: { action: 'block_artist', candidateIndex: 0 },
+    });
+    expect(blockRes.statusCode).toBe(200);
+    const afterBlockList = (
+      await app.inject({ method: 'GET', url: '/api/reviews/list?bucket=actionable' })
+    ).json() as ReviewListResponseDto;
+    expect(afterBlockList.counts).toEqual({ actionable: 3, unmatched: 2, resolved: 0 });
+
+    // Dry-run AI batch triage preview
+    const previewRes = await app.inject({
+      method: 'POST',
+      url: '/api/reviews/ai-triage',
+      payload: {
+        dryRun: true,
+        bucket: 'all_unresolved',
+        useAi: true,
+        autoApproveThreshold: 0.85,
+        archiveUnmatched: true,
+      },
+    });
+    expect(previewRes.statusCode).toBe(200);
+    const preview = previewRes.json() as ReviewAiTriageResultDto;
+    expect(preview.dryRun).toBe(true);
+    expect(preview.aiUsed).toBe(true);
+    expect(preview.scanned).toBe(5);
+    expect(preview.autoApproveCount).toBe(2); // rev-high-auto (Stage 1) + rev-borderline-ai (Stage 2 AI)
+    expect(preview.autoResolveDegradedCount).toBe(1); // rev-legacy-degraded
+    expect(preview.autoArchiveUnmatchedCount).toBe(2); // rev-notfound + rev-knockoff (now 0 candidates)
+    expect(preview.keepForHumanCount).toBe(0);
+    expect(preview.appliedApprovedCount).toBe(0); // dryRun does NOT write!
+
+    // Apply AI batch triage
+    const applyRes = await app.inject({
+      method: 'POST',
+      url: '/api/reviews/ai-triage',
+      payload: {
+        dryRun: false,
+        bucket: 'all_unresolved',
+        useAi: true,
+        autoApproveThreshold: 0.85,
+        archiveUnmatched: true,
+      },
+    });
+    expect(applyRes.statusCode).toBe(200);
+    const applied = applyRes.json() as ReviewAiTriageResultDto;
+    expect(applied.dryRun).toBe(false);
+    expect(applied.appliedApprovedCount).toBe(2);
+    expect(applied.appliedArchivedCount).toBe(3); // 1 degraded + 2 unmatched
+    expect(applied.failedCount).toBe(0);
+    expect(dstAdapter.addedIds).toContain('nt-high');
+    expect(dstAdapter.addedIds).toContain('nt-borderline');
+
+    // Verify actionable & unmatched buckets are now completely cleared and all 5 are resolved!
+    const afterListRes = await app.inject({
+      method: 'GET',
+      url: '/api/reviews/list?bucket=actionable',
+    });
+    const afterList = afterListRes.json() as ReviewListResponseDto;
+    expect(afterList.counts).toEqual({ actionable: 0, unmatched: 0, resolved: 5 });
+  });
+});

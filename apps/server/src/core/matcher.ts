@@ -1,5 +1,6 @@
 import {
   isVideoPlatform,
+  resolveRuleVersionPreferences,
   resolveVideoContentPriorities,
   type AiSettings,
   type CanonicalTrack,
@@ -8,6 +9,7 @@ import {
   type MatchCandidate,
   type TrackVersionType,
   type VersionPolicy,
+  type VersionPriorityType,
   type VideoMatchOptions,
 } from '@tunesync/shared';
 import type { AccountContext, MusicPlatformAdapter, PlatformCredentials } from '../adapters/base.js';
@@ -26,6 +28,12 @@ import {
   cleanVideoTrackForMusicSync,
   evaluateVideoCandidate,
 } from './video-matcher.js';
+import {
+  detectCjkTokenKnockoff,
+  findBlockedCoverArtist,
+  stripBenignArtistDecorations,
+  type ArtistKnockoffCheckResult,
+} from './artist-guard.js';
 
 // High-frequency C-pop / HK / TW / MY / SG / JP / KR artist alias groups for Spotify & Apple Music matching
 const ARTIST_ALIAS_GROUPS: string[][] = [
@@ -443,6 +451,57 @@ export function areTitlesMutuallyExclusive(
   return false;
 }
 
+export function detectArtistKnockoffPair(
+  sourceArtists: string[],
+  candArtists: string[],
+  dynamicAliases: string[] = [],
+  customAliasLookup?: Map<string, Set<string>>,
+): ArtistKnockoffCheckResult {
+  if (sourceArtists.length === 0 || candArtists.length === 0) return { isKnockoff: false };
+
+  const expand = (artist: string, extra: string[] = []): string[] => {
+    const base = getArtistAliases(artist, extra);
+    if (!customAliasLookup || customAliasLookup.size === 0) return base;
+    const set = new Set<string>(base);
+    for (const item of base) {
+      const norm = normalizeComparable(item);
+      if (!norm) continue;
+      const customGroup = customAliasLookup.get(norm);
+      if (customGroup) {
+        for (const alias of customGroup) set.add(alias);
+      }
+    }
+    return [...set];
+  };
+
+  // If ANY source artist matches ANY candidate artist exactly (including aliases & benign wrappers), NOT a knockoff!
+  for (const sa of sourceArtists) {
+    const saAliases = expand(sa, dynamicAliases);
+    for (const ca of candArtists) {
+      const caAliases = expand(ca);
+      for (const a1 of saAliases) {
+        const n1 = normalizeComparable(a1);
+        const s1 = stripBenignArtistDecorations(a1);
+        for (const a2 of caAliases) {
+          const n2 = normalizeComparable(a2);
+          const s2 = stripBenignArtistDecorations(a2);
+          if ((n1 && n1 === n2) || (s1 && s1 === s2)) {
+            return { isKnockoff: false };
+          }
+        }
+      }
+    }
+  }
+
+  for (const sa of sourceArtists) {
+    for (const ca of candArtists) {
+      const check = detectCjkTokenKnockoff(sa, ca);
+      if (check.isKnockoff) return check;
+    }
+  }
+  return { isKnockoff: false };
+}
+
 export function artistSimilarity(
   sourceArtists: string[],
   candArtists: string[],
@@ -472,10 +531,32 @@ export function artistSimilarity(
     for (const ca of candArtists) {
       const caAliases = expandWithLookup(ca);
       for (const a1 of saAliases) {
+        const n1 = normalizeComparable(a1);
+        const s1 = stripBenignArtistDecorations(a1);
         for (const a2 of caAliases) {
-          if (normalizeComparable(a1) === normalizeComparable(a2)) {
+          const n2 = normalizeComparable(a2);
+          const s2 = stripBenignArtistDecorations(a2);
+          if ((n1 && n1 === n2) || (s1 && s1 === s2)) {
             return 1.0;
           }
+
+          // Strict CJK artist comparison: NEVER let substring/1-char overlap inflate knockoffs
+          // (e.g. 王菲 vs 王菲菲, 林俊杰 vs 小林俊杰, 姜姜 vs 蒋蒋, 毛不易 vs 毛不二).
+          if (hasCjkChars(s1) && hasCjkChars(s2)) {
+            const knockoff = detectCjkTokenKnockoff(a1, a2);
+            if (knockoff.isKnockoff) {
+              best = Math.max(best, 0.08);
+              continue;
+            }
+            const c1 = s1.replace(/\s+/g, '');
+            const c2 = s2.replace(/\s+/g, '');
+            if (Math.max(c1.length, c2.length) <= 5) {
+              // Distinct short Chinese artist names are almost always different people
+              best = Math.max(best, 0.12);
+              continue;
+            }
+          }
+
           const sim = stringSimilarity(a1, a2);
           if (sim > best) best = sim;
         }
@@ -483,6 +564,25 @@ export function artistSimilarity(
     }
   }
   return best;
+}
+
+export function albumSimilarity(source: CanonicalTrack, candidate: CanonicalTrack): number {
+  const sa = source.album?.trim() ?? '';
+  const ca = candidate.album?.trim() ?? '';
+  if (!sa || !ca) return 0;
+  const na = normalizeComparable(sa);
+  const nb = normalizeComparable(ca);
+  if (na.length < 2 || nb.length < 2) return 0;
+  if (na === nb) return 1;
+  return stringSimilarity(na, nb);
+}
+
+function parseReleaseYear(dateStr?: string): number | null {
+  if (!dateStr) return null;
+  const m = /(\d{4})/.exec(dateStr);
+  if (!m?.[1]) return null;
+  const y = Number.parseInt(m[1], 10);
+  return y >= 1900 && y <= 2100 ? y : null;
 }
 
 function durationSimilarity(
@@ -506,7 +606,17 @@ function durationSimilarity(
 function versionPreferenceScore(
   desired: TrackVersionType | 'ANY',
   actual: TrackVersionType,
+  effectivePriorities?: VersionPriorityType[],
 ): number {
+  if (effectivePriorities && effectivePriorities.length > 0) {
+    const idx = effectivePriorities.indexOf(actual as VersionPriorityType);
+    if (idx === 0) return 1.0;
+    if (idx === 1) return 0.62;
+    if (idx === 2) return 0.48;
+    if (idx >= 3) return 0.36;
+    if (actual === 'UNKNOWN') return 0.5;
+    return 0.15;
+  }
   if (desired === 'ANY') return 0.85;
   if (actual === desired) return 1.0;
   if (desired === 'STUDIO' && actual === 'ACOUSTIC') return 0.55;
@@ -541,14 +651,16 @@ export interface TrackMatchOutcome {
   zeroRawCandidates?: boolean;
 }
 
-function scoreCandidates(params: {
+export function scoreCandidates(params: {
   rawCandidates: CanonicalTrack[];
   sourceTrack: CanonicalTrack;
   desiredVersion: TrackVersionType | 'ANY';
+  effectivePriorities?: VersionPriorityType[];
   needsCrossVersion: boolean;
   usedIsrcExactHit: boolean;
   dynamicAliases: string[];
   customAliasLookup?: Map<string, Set<string>>;
+  blockedArtists?: Set<string> | null;
   llmEnabled: boolean;
   videoOptions?: VideoMatchOptions | null;
   videoRejectionReasons?: string[];
@@ -557,10 +669,12 @@ function scoreCandidates(params: {
     rawCandidates,
     sourceTrack,
     desiredVersion,
+    effectivePriorities,
     needsCrossVersion,
     usedIsrcExactHit,
     dynamicAliases,
     customAliasLookup,
+    blockedArtists,
     llmEnabled,
     videoOptions,
     videoRejectionReasons,
@@ -580,6 +694,13 @@ function scoreCandidates(params: {
   }> = [];
   for (const cand of rawCandidates) {
     if (cand.availability === 'UNAVAILABLE') {
+      continue;
+    }
+    const blockedArtistHit = findBlockedCoverArtist(
+      [...cand.artists, ...(cand.channelName ? [cand.channelName] : [])],
+      blockedArtists,
+    );
+    if (blockedArtistHit) {
       continue;
     }
     const candIsVideo = isVideoPlatform(cand.platform);
@@ -661,7 +782,34 @@ function scoreCandidates(params: {
       cand.durationMs,
       needsCrossVersion || candIsVideo,
     );
-    const sVer = versionPreferenceScore(desiredVersion, cls.versionType);
+    const sVer = versionPreferenceScore(desiredVersion, cls.versionType, effectivePriorities);
+
+    const knockoffCheck =
+      !isrcMatched && !candIsVideo
+        ? detectArtistKnockoffPair(
+            sourceTrack.artists,
+            cand.artists,
+            dynamicAliases,
+            customAliasLookup,
+          )
+        : { isKnockoff: false };
+
+    // Album & release year cross-verification bonus (helps cross-script titles & studio editions clear threshold).
+    // Do NOT grant album/year bonus to a non-preferred version when the user explicitly requested a cross-version switch
+    // (e.g. STUDIO -> PREFER_LIVE), otherwise the studio album name could override the requested Live recording.
+    const sAlbum = albumSimilarity(sourceTrack, cand);
+    const srcYear = parseReleaseYear(sourceTrack.releaseDate);
+    const candYear = parseReleaseYear(cand.releaseDate);
+    const yearClose = srcYear !== null && candYear !== null && Math.abs(srcYear - candYear) <= 1;
+    const allowAlbumYearBonus =
+      !needsCrossVersion || desiredVersion === 'ANY' || cls.versionType === desiredVersion;
+    const metadataBonus = !allowAlbumYearBonus
+      ? 0
+      : !knockoffCheck.isKnockoff && sArtist >= 0.35 && sAlbum >= 0.85
+        ? 0.07 + (yearClose ? 0.02 : 0)
+        : !knockoffCheck.isKnockoff && sArtist >= 0.8 && yearClose && sTitle >= 0.85
+          ? 0.02
+          : 0;
 
     // If one side's artist is CJK and the other is Latin (e.g. 陈势安 vs Andrew Tan, 万芳 vs Wanfang)
     // while title matches strongly and LLM is enabled, soften the raw string artist penalty so the
@@ -681,24 +829,41 @@ function scoreCandidates(params: {
       sTitle < 0.4 &&
       hasCjkChars(sourceTrack.title) !== hasCjkChars(cand.title);
 
-    const artistPenalty =
-      !isrcMatched && sArtist < 0.35 ? (crossScriptArtistSuspected ? 0.08 : 0.35) : 0;
+    const artistPenalty = !isrcMatched
+      ? knockoffCheck.isKnockoff
+        ? 0.45
+        : sArtist < 0.35
+          ? crossScriptArtistSuspected
+            ? 0.08
+            : 0.35
+          : 0
+      : 0;
 
     const effectiveTitleScore = crossScriptTitleSuspected ? 0.65 : sTitle;
     const baseScore =
-      0.35 * effectiveTitleScore + 0.3 * sArtist + 0.15 * sDur + 0.2 * sVer - artistPenalty;
+      0.35 * effectiveTitleScore +
+      0.3 * sArtist +
+      0.15 * sDur +
+      0.2 * sVer +
+      metadataBonus -
+      artistPenalty;
     const rawTotal = baseScore + (videoEval?.delta ?? 0);
     const totalScore = Math.max(0, Math.min(1, rawTotal));
 
     const reasonParts: string[] = [];
     if (isrcMatched) {
       reasonParts.push('ISRC 精确命中');
+    } else if (knockoffCheck.isKnockoff && knockoffCheck.reason) {
+      reasonParts.push(knockoffCheck.reason);
     } else if (crossScriptTitleSuspected) {
       reasonParts.push(`疑似中英译名（歌手 ${(sArtist * 100).toFixed(0)}% / 时长吻合）`);
     } else if (crossScriptArtistSuspected) {
       reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 疑似中英艺名差异`);
     } else {
       reasonParts.push(`标题 ${(sTitle * 100).toFixed(0)}% / 歌手 ${(sArtist * 100).toFixed(0)}%`);
+    }
+    if (sAlbum >= 0.85 && !knockoffCheck.isKnockoff) {
+      reasonParts.push('专辑吻合');
     }
     reasonParts.push(`版本判定=${cls.versionType}(${cls.reason})`);
     if (videoEval && videoEval.reasons.length > 0) {
@@ -761,13 +926,14 @@ function scoreCandidates(params: {
  * Prevents wrong-artist covers, LLM hallucinations, and severe duration drifts from being
  * auto-synced into target playlists, routing them to NEEDS_REVIEW instead.
  */
-function evaluatePreSyncSanityGuard(params: {
+export function evaluatePreSyncSanityGuard(params: {
   sourceTrack: CanonicalTrack;
   sourceVersion: TrackVersionType;
   candidate: MatchCandidate;
   isrcMatched: boolean;
   dynamicAliases: string[];
   customAliasLookup?: Map<string, Set<string>>;
+  blockedArtists?: Set<string> | null;
   targetIsVideo: boolean;
 }): string | null {
   const {
@@ -777,12 +943,20 @@ function evaluatePreSyncSanityGuard(params: {
     isrcMatched,
     dynamicAliases,
     customAliasLookup,
+    blockedArtists,
     targetIsVideo,
   } = params;
 
-  if (isrcMatched) return null;
-
   const targetTrack = candidate.track;
+  const blockedHit = findBlockedCoverArtist(
+    [...targetTrack.artists, ...(targetTrack.channelName ? [targetTrack.channelName] : [])],
+    blockedArtists,
+  );
+  if (blockedHit) {
+    return `防偏差拦截：命中已拉黑的山寨/翻唱歌手「${blockedHit}」`;
+  }
+
+  if (isrcMatched) return null;
   const cleanedTarget = targetIsVideo
     ? cleanVideoTrackForMusicSync(targetTrack, {
         isKnownArtist: (n) => isKnownArtistName(n, customAliasLookup),
@@ -834,6 +1008,17 @@ function evaluatePreSyncSanityGuard(params: {
     isCrossScriptArtistPair(sourceTrack.artists, cleanedTarget.artists) &&
     titleStrongMatch &&
     (durationTightMatch || albumStrongMatch);
+
+  // 0.5) Homophone / extra-or-missing-char knockoff artist guardrail (e.g. 姜姜 vs 蒋蒋, 王菲 vs 王菲菲)
+  const knockoff = detectArtistKnockoffPair(
+    sourceTrack.artists,
+    cleanedTarget.artists,
+    dynamicAliases,
+    customAliasLookup,
+  );
+  if (knockoff.isKnockoff && !videoArtistInTitle && !(albumStrongMatch && durationTightMatch)) {
+    return `防偏差拦截：${knockoff.reason ?? '疑似同音/增减字山寨翻唱歌手'}，已转入待审核`;
+  }
 
   // 1) Artist mismatch guardrail (blocks wrong-artist covers & LLM hallucinations while allowing cross-script stage names)
   if (
@@ -889,10 +1074,13 @@ export async function matchTrackAcrossPlatforms(params: {
   targetAdapter: MusicPlatformAdapter<PlatformCredentials>;
   targetAccount: AccountContext<PlatformCredentials>;
   policy: VersionPolicy;
+  versionPriorities?: VersionPriorityType[] | null;
+  strictVersionOnly?: boolean;
   aiSettings: AiSettings;
   prefetchedIsrcMap?: Map<string, CanonicalTrack[]>;
   resolveArtistAliases?: ArtistAliasResolver;
   customAliasLookup?: Map<string, Set<string>>;
+  blockedArtists?: Set<string> | null;
   prematchEnricher?: PrematchEnricher;
   lookupCachedTargetByIsrc?: CachedIsrcLookup;
   quotaSaverMode?: boolean;
@@ -903,10 +1091,13 @@ export async function matchTrackAcrossPlatforms(params: {
     targetAdapter,
     targetAccount,
     policy,
+    versionPriorities = null,
+    strictVersionOnly,
     aiSettings,
     prefetchedIsrcMap,
     resolveArtistAliases,
     customAliasLookup,
+    blockedArtists = null,
     prematchEnricher,
     lookupCachedTargetByIsrc,
     quotaSaverMode = false,
@@ -920,6 +1111,29 @@ export async function matchTrackAcrossPlatforms(params: {
 
   const sourceCls = classifyTrackByRules(matchingSourceTrack);
   const resolvedPolicy = resolveVersionPolicy(policy, sourceCls.versionType);
+  const versionPrefs = resolveRuleVersionPreferences({
+    versionPolicy: policy,
+    versionPriorities,
+    strictVersionOnly,
+  });
+  const effectivePriorities: VersionPriorityType[] = (() => {
+    const list = [...versionPrefs.priorities];
+    if (
+      versionPrefs.followSourceFirst &&
+      sourceCls.versionType !== 'UNKNOWN' &&
+      !list.includes(sourceCls.versionType as VersionPriorityType)
+    ) {
+      return [sourceCls.versionType as VersionPriorityType, ...list];
+    }
+    if (versionPrefs.followSourceFirst && sourceCls.versionType !== 'UNKNOWN') {
+      return [
+        sourceCls.versionType as VersionPriorityType,
+        ...list.filter((v) => v !== sourceCls.versionType),
+      ];
+    }
+    return list;
+  })();
+
   const videoPriorities = targetIsVideo ? resolveVideoContentPriorities(videoOptions) : [];
   const desiredVersion: TrackVersionType | 'ANY' =
     targetIsVideo && videoOptions
@@ -932,8 +1146,17 @@ export async function matchTrackAcrossPlatforms(params: {
           : !videoPriorities.includes('LIVE_PERFORMANCE')
             ? 'STUDIO'
             : 'ANY'
-      : resolvedPolicy.desiredVersion;
-  const { allowFallback, needsCrossVersion } = resolvedPolicy;
+      : versionPriorities && versionPriorities.length > 0
+        ? (effectivePriorities[0] ?? resolvedPolicy.desiredVersion)
+        : resolvedPolicy.desiredVersion;
+  const allowFallback =
+    versionPriorities && versionPriorities.length > 0
+      ? !versionPrefs.strictOnly || effectivePriorities.length > 1
+      : resolvedPolicy.allowFallback;
+  const needsCrossVersion =
+    desiredVersion !== 'ANY' &&
+    sourceCls.versionType !== 'UNKNOWN' &&
+    desiredVersion !== sourceCls.versionType;
   const llmEnabled = aiSettings.mode !== 'disabled';
   const cleanTitle = cleanTrackTitle(matchingSourceTrack.title);
   const primaryArtist = matchingSourceTrack.artists[0] ?? '';
@@ -1134,10 +1357,12 @@ export async function matchTrackAcrossPlatforms(params: {
           rawCandidates: [...candidateMap.values()],
           sourceTrack: matchingSourceTrack,
           desiredVersion,
+          effectivePriorities: targetIsVideo ? undefined : effectivePriorities,
           needsCrossVersion,
           usedIsrcExactHit,
           dynamicAliases,
           customAliasLookup,
+          blockedArtists,
           llmEnabled,
           videoOptions,
         });
@@ -1189,10 +1414,12 @@ export async function matchTrackAcrossPlatforms(params: {
     rawCandidates,
     sourceTrack: effectiveSourceForScoring,
     desiredVersion,
+    effectivePriorities: targetIsVideo ? undefined : effectivePriorities,
     needsCrossVersion,
     usedIsrcExactHit,
     dynamicAliases,
     customAliasLookup,
+    blockedArtists,
     llmEnabled,
     videoOptions,
     videoRejectionReasons,
@@ -1325,6 +1552,7 @@ export async function matchTrackAcrossPlatforms(params: {
       sourceTrack,
       policy,
       desiredVersion,
+      versionPriorities: targetIsVideo ? undefined : effectivePriorities,
       candidates: topCandidates.map((c) => c.track),
     });
 
@@ -1355,14 +1583,18 @@ export async function matchTrackAcrossPlatforms(params: {
     if (llmPickedIndex === -1) {
       // Do NOT let a small LLM veto an already strong, version-matching deterministic rule hit!
       if (!(topScore >= 0.82 && topMeetsDesiredVersion)) {
+        // When AI explicitly confirms NO candidate matches (covers/wrong songs) and rule score is not
+        // high-confidence (< 0.72), classify as NOT_FOUND so it lands in the Unmatched archive
+        // instead of flooding the human Review Queue!
+        const routeAsNotFound = topScore < 0.72;
         return {
           sourceTrack,
           sourceVersion: effectiveSourceVersion,
           desiredVersion,
-          status: 'NEEDS_REVIEW',
+          status: routeAsNotFound ? 'NOT_FOUND' : 'NEEDS_REVIEW',
           selectedCandidate: null,
           candidates: topCandidates,
-          reason: `AI 认为候选均不匹配：${llmReason ?? '请人工核对'}`,
+          reason: `AI 认为候选均不匹配：${llmReason ?? '疑似无版权或全为翻唱/非原版'}`,
         };
       }
     } else {
@@ -1419,6 +1651,10 @@ export async function matchTrackAcrossPlatforms(params: {
     }
   }
 
+  const bestInAllowedPriorities =
+    targetIsVideo ||
+    desiredVersion === 'ANY' ||
+    effectivePriorities.includes(best.versionType as VersionPriorityType);
   const meetsVersionPref = desiredVersion === 'ANY' || best.versionType === desiredVersion;
   const highConfidenceThreshold = usedIsrcExactHit ? 0.65 : 0.72;
   const bestIsIsrcMatched = Boolean(
@@ -1427,7 +1663,7 @@ export async function matchTrackAcrossPlatforms(params: {
       best.track.isrc?.toUpperCase() === effectiveIsrc.toUpperCase(),
   );
 
-  if (best.score < 0.45) {
+  if (best.score < 0.48) {
     return {
       sourceTrack,
       sourceVersion: effectiveSourceVersion,
@@ -1440,10 +1676,12 @@ export async function matchTrackAcrossPlatforms(params: {
   }
 
   // Final deterministic pre-sync sanity gate before auto-syncing (SYNCED / DEGRADED):
-  // Intercepts wrong-artist covers, LLM hallucinations, and severe duration mismatches into NEEDS_REVIEW.
-  const willAutoSync =
-    (meetsVersionPref && best.score >= highConfidenceThreshold) ||
-    (!meetsVersionPref && allowFallback && best.score >= 0.68);
+  // Intercepts wrong-artist covers, knockoff/homophone singers, LLM hallucinations, and severe duration drifts.
+  const canFallbackVersion =
+    !meetsVersionPref &&
+    best.score >= 0.68 &&
+    (versionPrefs.strictOnly ? bestInAllowedPriorities : allowFallback);
+  const willAutoSync = (meetsVersionPref && best.score >= highConfidenceThreshold) || canFallbackVersion;
   if (willAutoSync) {
     const sanityBlockReason = evaluatePreSyncSanityGuard({
       sourceTrack: matchingSourceTrack,
@@ -1452,6 +1690,7 @@ export async function matchTrackAcrossPlatforms(params: {
       isrcMatched: bestIsIsrcMatched,
       dynamicAliases,
       customAliasLookup,
+      blockedArtists,
       targetIsVideo,
     });
     if (sanityBlockReason) {
@@ -1480,7 +1719,7 @@ export async function matchTrackAcrossPlatforms(params: {
   }
 
   if (!meetsVersionPref) {
-    if (allowFallback && best.score >= 0.68) {
+    if (canFallbackVersion) {
       return {
         sourceTrack,
         sourceVersion: effectiveSourceVersion,
@@ -1488,7 +1727,7 @@ export async function matchTrackAcrossPlatforms(params: {
         status: 'DEGRADED',
         selectedCandidate: best,
         candidates: topCandidates,
-        reason: `未找到 ${desiredVersion} 版本，已降级匹配为 ${best.versionType}（${best.reason}）`,
+        reason: `未找到 ${desiredVersion} 版本，已按顺位降级匹配为 ${best.versionType}（${best.reason}）`,
       };
     }
     return {
@@ -1498,7 +1737,7 @@ export async function matchTrackAcrossPlatforms(params: {
       status: 'NEEDS_REVIEW',
       selectedCandidate: best,
       candidates: topCandidates,
-      reason: `严格模式要求 ${desiredVersion}，但最佳候选为 ${best.versionType}（${best.reason}）`,
+      reason: `严格模式要求 ${effectivePriorities.join(' / ') || desiredVersion}，但最佳候选为 ${best.versionType}（${best.reason}）`,
     };
   }
 

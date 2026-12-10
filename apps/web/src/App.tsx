@@ -159,6 +159,7 @@ export function App() {
   const [rules, setRules] = useState<SyncRuleDto[]>([]);
   const [runs, setRuns] = useState<SyncRunDto[]>([]);
   const [reviews, setReviews] = useState<ReviewItemDto[]>([]);
+  const [actionableReviewCount, setActionableReviewCount] = useState<number>(0);
   const [deadTrackStatus, setDeadTrackStatus] = useState<DeadTrackMonitorStatusDto | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
@@ -215,11 +216,11 @@ export function App() {
     async (options: { silent?: boolean } = {}) => {
       if (!options.silent) setRefreshing(true);
       try {
-        const [accs, rls, rns, revs, ai, notif, deadStatus] = await Promise.all([
+        const [accs, rls, rns, revList, ai, notif, deadStatus] = await Promise.all([
           api.getAccounts(),
           api.getRules(),
           api.getRuns(),
-          api.getReviews(false),
+          api.getReviewsList({ bucket: 'actionable', page: 1, pageSize: 20 }),
           api.getAiSettings().catch(() => null),
           api.getNotificationSettings().catch(() => null),
           api.getDeadTrackStatus().catch(() => null),
@@ -227,7 +228,8 @@ export function App() {
         setAccounts(accs);
         setRules(rls);
         setRuns(rns);
-        setReviews(revs);
+        setReviews(revList.items);
+        setActionableReviewCount(revList.counts.actionable);
         if (ai) setAiSettings(ai);
         if (notif) setNotificationSettings(notif);
         if (deadStatus) setDeadTrackStatus(deadStatus);
@@ -537,8 +539,8 @@ export function App() {
           id: 'reviews',
           label: t('common.reviewQueue'),
           icon: CheckSquare,
-          badge: reviews.length || undefined,
-          attention: reviews.length > 0,
+          badge: actionableReviewCount || undefined,
+          attention: actionableReviewCount > 0,
         },
       ],
     },

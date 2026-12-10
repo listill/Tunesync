@@ -77,7 +77,11 @@ import type {
   PlatformAccountDto,
   PlaylistSummary,
   RetryNotFoundRequest,
+  ReviewAiTriageRequest,
+  ReviewAiTriageResultDto,
+  ReviewBucket,
   ReviewItemDto,
+  ReviewListResponseDto,
   RuleDiffDto,
   RuleRetryNotFoundResultDto,
   RuleSourceInput,
@@ -125,6 +129,7 @@ import type {
   VideoCreatorUploadsResponseDto,
   UpdateMcpSettingsInput,
   VersionPolicy,
+  VersionPriorityType,
   PreferredCreator,
   VideoLibraryListResponseDto,
   VideoLibraryReplaceInput,
@@ -574,6 +579,9 @@ export const api = {
     targetPlaylistName?: string;
     syncMode?: SyncMode;
     versionPolicy: VersionPolicy;
+    versionPriorities?: VersionPriorityType[] | null;
+    strictVersionOnly?: boolean;
+    reviewOnVersionFallback?: boolean;
     pollIntervalMinutes: number;
     enabled: boolean;
     notes?: string | null;
@@ -707,6 +715,30 @@ export const api = {
   // Reviews
   getReviews: (resolved = false) =>
     request<ReviewItemDto[]>(`/api/reviews?resolved=${resolved}`),
+  getReviewsList: (params: {
+    bucket?: ReviewBucket;
+    ruleId?: string;
+    reason?: string;
+    search?: string;
+    sort?: 'score_desc' | 'score_asc' | 'newest' | 'oldest';
+    page?: number;
+    pageSize?: number;
+  } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.bucket) qs.set('bucket', params.bucket);
+    if (params.ruleId) qs.set('ruleId', params.ruleId);
+    if (params.reason) qs.set('reason', params.reason);
+    if (params.search?.trim()) qs.set('search', params.search.trim());
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    return request<ReviewListResponseDto>(`/api/reviews/list?${qs.toString()}`);
+  },
+  aiTriageReviews: (body: Partial<ReviewAiTriageRequest> = {}) =>
+    requestAsync<ReviewAiTriageResultDto>('/api/reviews/ai-triage', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   clearReviews: (mode: 'reset_for_resync' | 'ignore_all' = 'reset_for_resync', ruleId?: string) => {
     const params = new URLSearchParams({ mode });
     if (ruleId) params.set('ruleId', ruleId);
@@ -718,15 +750,19 @@ export const api = {
   resolveReview: (
     id: string,
     body: {
-      action: 'select_candidate' | 'manual_track' | 'ignore';
+      action: 'select_candidate' | 'manual_track' | 'ignore' | 'block_artist';
       candidateIndex?: number;
       customTrack?: CanonicalTrack;
+      blockArtistName?: string;
     },
   ) =>
-    request<{ status: string; addedTrackId?: string }>(`/api/reviews/${id}/resolve`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+    request<{ status: string; addedTrackId?: string; blockedArtist?: string }>(
+      `/api/reviews/${id}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   batchResolveReviews: (body: {
     reviewIds: string[];
     action: 'select_top_candidate' | 'ignore';

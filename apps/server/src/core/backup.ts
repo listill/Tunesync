@@ -138,6 +138,17 @@ export function exportBackupData(
       targetPlaylistName: r.targetPlaylistName,
       syncMode: r.syncMode as TunesyncBackupPayload['rules'][number]['syncMode'],
       versionPolicy: r.versionPolicy as TunesyncBackupPayload['rules'][number]['versionPolicy'],
+      versionPriorities: (() => {
+        if (!r.versionPrioritiesJson) return null;
+        try {
+          const arr = JSON.parse(r.versionPrioritiesJson) as unknown;
+          return Array.isArray(arr) ? arr : null;
+        } catch {
+          return null;
+        }
+      })() as TunesyncBackupPayload['rules'][number]['versionPriorities'],
+      strictVersionOnly: Boolean(r.strictVersionOnly),
+      reviewOnVersionFallback: Boolean(r.reviewOnVersionFallback),
       pollIntervalMinutes: r.pollIntervalMinutes,
       enabled: Boolean(r.enabled),
       notes: r.notes,
@@ -505,6 +516,12 @@ export function importBackupData(
           targetPlaylistName: rule.targetPlaylistName ?? null,
           syncMode: rule.syncMode,
           versionPolicy: rule.versionPolicy,
+          versionPrioritiesJson:
+            rule.versionPriorities && rule.versionPriorities.length > 0
+              ? JSON.stringify(rule.versionPriorities)
+              : null,
+          strictVersionOnly: rule.strictVersionOnly ?? false,
+          reviewOnVersionFallback: rule.reviewOnVersionFallback ?? false,
           pollIntervalMinutes: rule.pollIntervalMinutes,
           enabled: rule.enabled,
           notes: rule.notes ?? null,
@@ -531,6 +548,12 @@ export function importBackupData(
             videoOptionsJson: rule.videoOptions ? JSON.stringify(rule.videoOptions) : null,
             syncMode: rule.syncMode,
             versionPolicy: rule.versionPolicy,
+            versionPrioritiesJson:
+              rule.versionPriorities && rule.versionPriorities.length > 0
+                ? JSON.stringify(rule.versionPriorities)
+                : null,
+            strictVersionOnly: rule.strictVersionOnly ?? false,
+            reviewOnVersionFallback: rule.reviewOnVersionFallback ?? false,
             pollIntervalMinutes: rule.pollIntervalMinutes,
             enabled: rule.enabled,
             notes: rule.notes ?? null,

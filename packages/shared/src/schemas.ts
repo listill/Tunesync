@@ -139,6 +139,107 @@ export const VersionPolicySchema = z.enum([
 ]);
 export type VersionPolicy = z.infer<typeof VersionPolicySchema>;
 
+export const VERSION_PRIORITY_TYPES = [
+  'STUDIO',
+  'LIVE',
+  'ACOUSTIC',
+  'REMIX',
+  'INSTRUMENTAL',
+] as const;
+export const VersionPriorityTypeSchema = z.enum(VERSION_PRIORITY_TYPES);
+export type VersionPriorityType = z.infer<typeof VersionPriorityTypeSchema>;
+
+export const DEFAULT_VERSION_PRIORITIES: VersionPriorityType[] = [
+  'STUDIO',
+  'LIVE',
+  'ACOUSTIC',
+];
+
+export interface ResolvedVersionPreferences {
+  followSourceFirst: boolean;
+  priorities: VersionPriorityType[];
+  strictOnly: boolean;
+  reviewOnFallback: boolean;
+}
+
+export function resolveRuleVersionPreferences(input?: {
+  versionPolicy?: VersionPolicy | null;
+  versionPriorities?: VersionPriorityType[] | null;
+  strictVersionOnly?: boolean | null;
+  reviewOnVersionFallback?: boolean | null;
+}): ResolvedVersionPreferences {
+  const policy = input?.versionPolicy ?? 'PREFER_STUDIO';
+  const reviewOnFallback = Boolean(input?.reviewOnVersionFallback);
+
+  if (Array.isArray(input?.versionPriorities) && input.versionPriorities.length > 0) {
+    const seen = new Set<VersionPriorityType>();
+    const priorities: VersionPriorityType[] = [];
+    for (const item of input.versionPriorities) {
+      if (
+        (item === 'STUDIO' ||
+          item === 'LIVE' ||
+          item === 'ACOUSTIC' ||
+          item === 'REMIX' ||
+          item === 'INSTRUMENTAL') &&
+        !seen.has(item)
+      ) {
+        seen.add(item);
+        priorities.push(item);
+      }
+    }
+    if (priorities.length > 0) {
+      return {
+        followSourceFirst: policy === 'KEEP_ORIGINAL',
+        priorities,
+        strictOnly:
+          input?.strictVersionOnly !== undefined && input?.strictVersionOnly !== null
+            ? Boolean(input.strictVersionOnly)
+            : policy === 'STRICT_STUDIO' || policy === 'STRICT_LIVE',
+        reviewOnFallback,
+      };
+    }
+  }
+
+  if (policy === 'STRICT_STUDIO') {
+    return {
+      followSourceFirst: false,
+      priorities: ['STUDIO'],
+      strictOnly: true,
+      reviewOnFallback,
+    };
+  }
+  if (policy === 'STRICT_LIVE') {
+    return {
+      followSourceFirst: false,
+      priorities: ['LIVE'],
+      strictOnly: true,
+      reviewOnFallback,
+    };
+  }
+  if (policy === 'PREFER_LIVE') {
+    return {
+      followSourceFirst: false,
+      priorities: ['LIVE', 'STUDIO', 'ACOUSTIC'],
+      strictOnly: Boolean(input?.strictVersionOnly),
+      reviewOnFallback,
+    };
+  }
+  if (policy === 'KEEP_ORIGINAL') {
+    return {
+      followSourceFirst: true,
+      priorities: ['STUDIO', 'LIVE', 'ACOUSTIC'],
+      strictOnly: Boolean(input?.strictVersionOnly),
+      reviewOnFallback,
+    };
+  }
+  return {
+    followSourceFirst: false,
+    priorities: ['STUDIO', 'LIVE', 'ACOUSTIC'],
+    strictOnly: Boolean(input?.strictVersionOnly),
+    reviewOnFallback,
+  };
+}
+
 export const TrackVersionTypeSchema = z.enum([
   'STUDIO',
   'LIVE',
@@ -569,6 +670,9 @@ export const CreateSyncRuleSchema = z.object({
   targetPlaylistName: z.string().max(150).nullable().optional(),
   syncMode: SyncModeSchema.default('APPEND_ONLY'),
   versionPolicy: VersionPolicySchema.default('PREFER_STUDIO'),
+  versionPriorities: z.array(VersionPriorityTypeSchema).max(5).nullable().optional(),
+  strictVersionOnly: z.boolean().optional().default(false),
+  reviewOnVersionFallback: z.boolean().optional().default(false),
   pollIntervalMinutes: z.number().int().min(5).max(1440).default(30),
   enabled: z.boolean().default(true),
   notes: z.string().max(500).nullable().optional(),
@@ -609,17 +713,32 @@ export const CopyDiffTracksSchema = z.object({
   removeAfterCopy: z.boolean().optional().default(false),
 });
 
+export const ReviewBucketSchema = z.enum(['actionable', 'unmatched', 'resolved']);
+export type ReviewBucket = z.infer<typeof ReviewBucketSchema>;
+
 export const ResolveReviewSchema = z.object({
-  action: z.enum(['select_candidate', 'manual_track', 'ignore']),
+  action: z.enum(['select_candidate', 'manual_track', 'ignore', 'block_artist']),
   targetTrackId: z.string().optional(),
   candidateIndex: z.number().int().min(0).optional(),
   customTrack: CanonicalTrackSchema.optional(),
+  blockArtistName: z.string().trim().min(1).max(120).optional(),
 });
 
 export const BatchResolveReviewsSchema = z.object({
   reviewIds: z.array(z.string().min(1)).min(1).max(200),
   action: z.enum(['select_top_candidate', 'ignore']),
 });
+
+export const ReviewAiTriageRequestSchema = z.object({
+  ruleId: z.string().trim().optional(),
+  bucket: z.enum(['actionable', 'unmatched', 'all_unresolved']).optional().default('all_unresolved'),
+  dryRun: z.boolean().optional().default(true),
+  useAi: z.boolean().optional().default(true),
+  autoApproveThreshold: z.number().min(0.75).max(0.99).optional().default(0.85),
+  archiveUnmatched: z.boolean().optional().default(true),
+  maxAiItems: z.number().int().min(1).max(500).optional().default(200),
+});
+export type ReviewAiTriageRequest = z.infer<typeof ReviewAiTriageRequestSchema>;
 
 export const LlmRerankOutputSchema = z.object({
   sourceVersion: TrackVersionTypeSchema,
@@ -660,6 +779,9 @@ export const BackupRuleSchema = z.object({
   targetPlaylistName: z.string().nullable().optional(),
   syncMode: SyncModeSchema.default('APPEND_ONLY'),
   versionPolicy: VersionPolicySchema.default('PREFER_STUDIO'),
+  versionPriorities: z.array(VersionPriorityTypeSchema).max(5).nullable().optional(),
+  strictVersionOnly: z.boolean().optional().default(false),
+  reviewOnVersionFallback: z.boolean().optional().default(false),
   pollIntervalMinutes: z.number().int().min(5).max(1440).default(30),
   enabled: z.boolean().default(true),
   notes: z.string().nullable().optional(),
