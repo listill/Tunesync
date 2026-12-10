@@ -232,15 +232,19 @@ async function requestYouTubeDataApi<T>(
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const url = `${getYouTubeDataApiBase()}/${path.replace(/^\/+/, '')}${suffix}`;
 
-  const res = await fetchWithRetry(url, {
-    method: options.method ?? 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: options.method ?? 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
     },
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-  });
+    { timeoutMs: 25_000, retries: 3 },
+  );
 
   if (res.status === 204) {
     return undefined as T;
@@ -340,7 +344,7 @@ export async function listYouTubeOAuthPlaylists(
   const result: PlaylistSummary[] = [];
   let pageToken: string | undefined;
 
-  for (let page = 0; page < 10; page++) {
+  for (let page = 0; page < 25; page++) {
     const data = await requestYouTubeDataApi<{
       nextPageToken?: string;
       items?: Array<{
@@ -412,7 +416,7 @@ export async function getYouTubeOAuthPlaylistTracks(
   const rawItems: RawPlaylistItem[] = [];
   let pageToken: string | undefined;
 
-  for (let page = 0; page < 40; page++) {
+  for (let page = 0; page < 100; page++) {
     const data = await requestYouTubeDataApi<{
       nextPageToken?: string;
       items?: Array<{
@@ -462,7 +466,8 @@ export async function getYouTubeOAuthPlaylistTracks(
     if (!pageToken) break;
   }
 
-  // Batch enrich video details (duration, HD, views, tags) at 1 quota unit per 50 videos
+  // Batch enrich video details (duration, HD, views, tags) at 1 quota unit per 50 videos,
+  // running up to 5 chunks concurrently so large playlists (1,000-5,000 tracks) finish ~5x faster.
   const videoMetaMap = new Map<
     string,
     {
@@ -477,50 +482,62 @@ export async function getYouTubeOAuthPlaylistTracks(
     }
   >();
 
+  const idChunks: string[][] = [];
   for (let i = 0; i < rawItems.length; i += 50) {
     const chunkIds = Array.from(new Set(rawItems.slice(i, i + 50).map((x) => x.videoId)));
-    if (chunkIds.length === 0) continue;
-    try {
-      const vData = await requestYouTubeDataApi<{
-        items?: Array<{
-          id?: string;
-          snippet?: {
-            channelTitle?: string;
-            channelId?: string;
-            tags?: string[];
-            thumbnails?: DataApiThumbnailSet;
-            liveBroadcastContent?: string;
-          };
-          contentDetails?: { duration?: string; definition?: string };
-          statistics?: { viewCount?: string };
-        }>;
-      }>(account, 'videos', {
-        query: {
-          part: 'contentDetails,statistics,snippet',
-          id: chunkIds.join(','),
-          maxResults: '50',
-        },
-      });
-      for (const v of vData?.items ?? []) {
-        if (!v.id) continue;
-        const views = v.statistics?.viewCount ? Number.parseInt(v.statistics.viewCount, 10) : undefined;
-        videoMetaMap.set(v.id, {
-          durationMs: parseIso8601DurationMs(v.contentDetails?.duration),
-          videoHasHd: v.contentDetails?.definition
-            ? v.contentDetails.definition.toLowerCase() === 'hd'
-            : undefined,
-          videoViewCount: Number.isFinite(views) ? views : undefined,
-          videoTags: Array.isArray(v.snippet?.tags) ? v.snippet.tags.slice(0, 12) : undefined,
-          channelTitle: v.snippet?.channelTitle?.trim() || undefined,
-          channelId: v.snippet?.channelId?.trim() || undefined,
-          coverUrl: pickDataApiThumbnail(v.snippet?.thumbnails),
-          liveBroadcastContent: v.snippet?.liveBroadcastContent,
-        });
-      }
-    } catch {
-      // Non-fatal: still return playlist items even if video detail batch fails
-    }
+    if (chunkIds.length > 0) idChunks.push(chunkIds);
   }
+
+  const ENRICH_CONCURRENCY = 5;
+  let chunkCursor = 0;
+  const runEnrichWorker = async () => {
+    while (chunkCursor < idChunks.length) {
+      const chunkIds = idChunks[chunkCursor++]!;
+      try {
+        const vData = await requestYouTubeDataApi<{
+          items?: Array<{
+            id?: string;
+            snippet?: {
+              channelTitle?: string;
+              channelId?: string;
+              tags?: string[];
+              thumbnails?: DataApiThumbnailSet;
+              liveBroadcastContent?: string;
+            };
+            contentDetails?: { duration?: string; definition?: string };
+            statistics?: { viewCount?: string };
+          }>;
+        }>(account, 'videos', {
+          query: {
+            part: 'contentDetails,statistics,snippet',
+            id: chunkIds.join(','),
+            maxResults: '50',
+          },
+        });
+        for (const v of vData?.items ?? []) {
+          if (!v.id) continue;
+          const views = v.statistics?.viewCount ? Number.parseInt(v.statistics.viewCount, 10) : undefined;
+          videoMetaMap.set(v.id, {
+            durationMs: parseIso8601DurationMs(v.contentDetails?.duration),
+            videoHasHd: v.contentDetails?.definition
+              ? v.contentDetails.definition.toLowerCase() === 'hd'
+              : undefined,
+            videoViewCount: Number.isFinite(views) ? views : undefined,
+            videoTags: Array.isArray(v.snippet?.tags) ? v.snippet.tags.slice(0, 12) : undefined,
+            channelTitle: v.snippet?.channelTitle?.trim() || undefined,
+            channelId: v.snippet?.channelId?.trim() || undefined,
+            coverUrl: pickDataApiThumbnail(v.snippet?.thumbnails),
+            liveBroadcastContent: v.snippet?.liveBroadcastContent,
+          });
+        }
+      } catch {
+        // Non-fatal: still return playlist items even if video detail batch fails
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(ENRICH_CONCURRENCY, idChunks.length) }, () => runEnrichWorker()),
+  );
 
   return rawItems.map((item) => {
     const meta = videoMetaMap.get(item.videoId);

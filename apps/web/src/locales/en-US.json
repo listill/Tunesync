@@ -2710,5 +2710,7 @@
   "localFolders.exportWishlistCsvBtn": "Wishlist (.csv)",
   "localFolders.matchedBadge": "Owned Locally",
   "localFolders.missingBadge": "Missing",
-  "localFolders.storeLinks": "Find official release:"
+  "localFolders.storeLinks": "Find official release:",
+  "api.gatewayTimeout": "Gateway Timeout (HTTP 504): The upstream platform or reverse proxy timed out while processing a large library. Please retry or check your proxy timeout settings.",
+  "api.serviceUnavailable": "Upstream service temporarily unavailable (HTTP {{status}}). Please try again shortly."
 }

@@ -541,7 +541,12 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     process.env.VITEST ? 0 : 350,
     process.env.VITEST ? 0 : 300,
   );
+  private readonly browseLimiter = new MinIntervalLimiter(
+    process.env.VITEST ? 0 : 180,
+    process.env.VITEST ? 0 : 120,
+  );
   private readonly rateLimitedUntil = new Map<string, number>();
+  private readonly inflightPlaylistReads = new Map<string, Promise<CanonicalTrack[]>>();
 
   private async requestInnerTube<T>(
     account: AccountContext<YouTubeCredentials>,
@@ -567,7 +572,11 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       );
     }
 
-    await this.limiter.wait();
+    if (endpoint === 'browse') {
+      await this.browseLimiter.wait();
+    } else {
+      await this.limiter.wait();
+    }
 
     const headers: Record<string, string> = {
       'User-Agent': YT_USER_AGENT,
@@ -608,11 +617,15 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       ...payload,
     };
 
-    const res = await fetchWithRetry(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
+    const res = await fetchWithRetry(
+      url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      },
+      { timeoutMs: endpoint === 'browse' ? 25_000 : 20_000, retries: 3 },
+    );
 
     if (isCookieMode) {
       await persistRotatedYouTubeCookies(account, res, 'youtube');
@@ -636,6 +649,11 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
     }
 
     if (!res.ok) {
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error(
+          `YouTube 上游服务响应超时或暂不可用 (HTTP ${res.status})，列表较大时可能偶发，请稍后重试`,
+        );
+      }
       const errText = await res.text();
       throw new Error(`YouTube API HTTP ${res.status}: ${errText.slice(0, 240)}`);
     }
@@ -812,9 +830,18 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
 
     let continuation = extractContinuationToken(data);
     let pages = 0;
-    while (continuation && pages < 40 && (!maxItems || items.length < maxItems)) {
+    while (continuation && pages < 100 && (!maxItems || items.length < maxItems)) {
       pages++;
-      const nextData = await this.requestInnerTube<JsonObj>(account, 'browse', { continuation });
+      let nextData: JsonObj;
+      try {
+        nextData = await this.requestInnerTube<JsonObj>(account, 'browse', { continuation });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTransient = /(?:502|503|504|timeout|aborted|ECONNRESET|socket)/i.test(msg);
+        if (!isTransient) throw err;
+        await new Promise((r) => setTimeout(r, process.env.VITEST ? 10 : 2000));
+        nextData = await this.requestInnerTube<JsonObj>(account, 'browse', { continuation });
+      }
       const before = items.length;
       collectFromPayload(nextData);
       const nextToken = extractContinuationToken(nextData);
@@ -943,12 +970,27 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       return this.getChannelUploads(account, creatorFeed.creatorId, creatorFeed.limit);
     }
 
-    if (account.credentials.mode === 'oauth') {
-      const items = await getYouTubeOAuthPlaylistTracks(account, playlistId, 'youtube');
-      return items.map((item) => item.track);
+    const readKey = `${account.id}:${account.credentials.mode}:${extractYouTubePlaylistId(playlistId)}`;
+    const inflight = this.inflightPlaylistReads.get(readKey);
+    if (inflight) {
+      return inflight;
     }
-    const items = await this.fetchPlaylistItemsWithSetIds(account, playlistId);
-    return items.map((item) => item.track);
+
+    const promise = (async () => {
+      if (account.credentials.mode === 'oauth') {
+        const items = await getYouTubeOAuthPlaylistTracks(account, playlistId, 'youtube');
+        return items.map((item) => item.track);
+      }
+      const items = await this.fetchPlaylistItemsWithSetIds(account, playlistId);
+      return items.map((item) => item.track);
+    })().finally(() => {
+      if (this.inflightPlaylistReads.get(readKey) === promise) {
+        this.inflightPlaylistReads.delete(readKey);
+      }
+    });
+
+    this.inflightPlaylistReads.set(readKey, promise);
+    return promise;
   }
 
   async searchByIsrc(): Promise<Map<string, CanonicalTrack[]>> {

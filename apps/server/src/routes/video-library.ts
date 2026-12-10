@@ -50,6 +50,7 @@ import {
   scheduleCronToPollMinutes,
 } from '../core/video-creator-feed.js';
 import { parseVideoChapters } from '../core/video-chapters.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 function makeTrackKey(platform: Platform, trackId: string): string {
   return `${platform}:${trackId}`;
@@ -168,9 +169,9 @@ export function registerVideoLibraryRoutes(
 
     const platform = accountCtx.platform;
     const cacheKey = `${accountId}:${playlistId}`;
-    const nowMs = Date.now();
-    let videos: CanonicalTrack[];
-    try {
+    return runMaybeAsync(req, reply, `video-library-items:${accountId}:${playlistId}`, async () => {
+      const nowMs = Date.now();
+      let videos: CanonicalTrack[];
       const cached = !refresh ? playlistVideosCache.get(cacheKey) : undefined;
       const latestSyncAt = cached ? getLatestSyncFinishedAtForAccount(accountId) : 0;
       const isCacheFresh =
@@ -199,9 +200,6 @@ export function registerVideoLibraryRoutes(
         }
         videos = await fetchPromise;
       }
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
 
     const videoKeys = videos.map((v) => makeTrackKey(platform, v.trackId));
     const mappingsByVideoKey = new Map<
@@ -362,6 +360,7 @@ export function registerVideoLibraryRoutes(
     };
 
     return response;
+    });
   });
 
   app.post('/api/video-library/search-candidates', async (req, reply) => {
@@ -920,7 +919,7 @@ export function registerVideoLibraryRoutes(
       return reply.code(400).send({ error: parsed.error.issues[0]?.message || '视频链接参数无效' });
     }
     const { url, accountId, mode, collectionId, collectionType } = parsed.data;
-    try {
+    return runMaybeAsync(req, reply, 'video-parse-chapters', async () => {
       let bilibiliAccount: AccountContext<BilibiliCredentials> | undefined;
       if (accountId) {
         try {
@@ -948,9 +947,7 @@ export function registerVideoLibraryRoutes(
           }
         }
       }
-      return await parseVideoChapters(url, { mode, collectionId, collectionType, bilibiliAccount });
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+      return parseVideoChapters(url, { mode, collectionId, collectionType, bilibiliAccount });
+    });
   });
 }

@@ -75,6 +75,7 @@ import {
   type YouTubeMusicCredentials,
 } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 function toAccountDto(
   row: typeof platformAccounts.$inferSelect,
@@ -1738,13 +1739,10 @@ export function registerAccountRoutes(
 
   app.get('/api/accounts/:id/playlists', async (req, reply) => {
     const { id } = req.params as { id: string };
-    try {
+    return runMaybeAsync(req, reply, `account-playlists:${id}`, async () => {
       const accountCtx = syncService.loadAccountContext(id);
-      const list = await adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
-      return list;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+      return adapters.get(accountCtx.platform).listUserPlaylists(accountCtx);
+    });
   });
 
   app.post('/api/accounts/:id/playlists', async (req, reply) => {
@@ -1806,13 +1804,18 @@ export function registerAccountRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    try {
-      return await syncService.retryAccountNotFoundTracks(id, parsed.data);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const code = msg.includes('不存在') ? 404 : 400;
-      return reply.code(code).send({ error: msg });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `account-retry-not-found:${id}`,
+      () => syncService.retryAccountNotFoundTracks(id, parsed.data),
+      {
+        getErrorStatusCode: (err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          return msg.includes('不存在') ? 404 : 400;
+        },
+      },
+    );
   });
 
   app.post('/api/accounts/bilibili/connect', async (req, reply) => {

@@ -127,6 +127,7 @@ import type {
   VideoMatchOptions,
 } from '@tunesync/shared';
 import { getActiveLocale, localizeAlertMessage } from './lib/i18n';
+import { translateKey } from './locales';
 
 export interface UpdateAccountCredentialsPayload {
   displayName?: string;
@@ -162,6 +163,45 @@ export interface UpdateAccountCredentialsPayload {
   musicSectionId?: string;
 }
 
+function formatGatewayErrorMessage(status: number, rawText: string): string | null {
+  const looksLikeHtml = /<!doctype\s+html|<html[\s>]|<head[\s>]|<title[\s>]/i.test(rawText);
+  if (status === 504 || (looksLikeHtml && /504|gateway\s*time-?out/i.test(rawText))) {
+    return translateKey(getActiveLocale(), 'api.gatewayTimeout');
+  }
+  if (status === 502 || status === 503 || (looksLikeHtml && /502|503|bad\s*gateway|service\s*unavailable/i.test(rawText))) {
+    return translateKey(getActiveLocale(), 'api.serviceUnavailable', { status });
+  }
+  return null;
+}
+
+async function parseErrorResponse(res: Response): Promise<Error> {
+  const text = await res.text();
+  const isEn = getActiveLocale() === 'en-US';
+  const gatewayMsg = formatGatewayErrorMessage(res.status, text);
+  if (gatewayMsg) {
+    return new Error(gatewayMsg);
+  }
+  let msg = text;
+  let code: string | undefined;
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; code?: string };
+    code = parsed.code;
+    msg =
+      typeof parsed.error === 'string'
+        ? parsed.error
+        : typeof parsed.message === 'string'
+          ? parsed.message
+          : JSON.stringify(parsed.error ?? parsed);
+  } catch {
+    // keep raw text
+  }
+  if (res.status === 401 && code === 'AUTH_REQUIRED' && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tunesync:auth-required'));
+  }
+  const localizedMsg = localizeAlertMessage(msg, isEn);
+  return new Error(localizedMsg || `HTTP ${res.status}`);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
@@ -172,29 +212,118 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    const text = await res.text();
-    let msg = text;
-    let code: string | undefined;
-    try {
-      const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; code?: string };
-      code = parsed.code;
-      msg =
-        typeof parsed.error === 'string'
-          ? parsed.error
-          : typeof parsed.message === 'string'
-            ? parsed.message
-            : JSON.stringify(parsed.error ?? parsed);
-    } catch {
-      // keep raw text
-    }
-    if (res.status === 401 && code === 'AUTH_REQUIRED' && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('tunesync:auth-required'));
-    }
-    const localizedMsg = localizeAlertMessage(msg, getActiveLocale() === 'en-US');
-    throw new Error(localizedMsg || `HTTP ${res.status}`);
+    throw await parseErrorResponse(res);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+interface AsyncJobPollResponse<T> {
+  jobId: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  result?: T;
+  error?: string;
+}
+
+/**
+ * Executes a potentially long-running API endpoint using Tunesync's non-blocking
+ * HTTP 202 + `/api/jobs/:jobId` polling protocol so reverse proxies (Nginx /
+ * Cloudflare / Caddy / Synology) never return 504 Gateway Timeout on huge libraries.
+ */
+async function requestAsync<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      'X-Tunesync-Async': '1',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  if (res.status === 204) return undefined as T;
+  if (res.status !== 202) {
+    return (await res.json()) as T;
+  }
+
+  const started = (await res.json()) as { jobId?: string };
+  const jobId = started?.jobId;
+  if (!jobId) {
+    throw new Error('Missing async jobId from server');
+  }
+
+  const isEn = getActiveLocale() === 'en-US';
+  let pollDelayMs = 600;
+  let consecutivePollErrors = 0;
+
+  while (true) {
+    await sleepWithAbort(pollDelayMs, init?.signal);
+    pollDelayMs = Math.min(1500, Math.round(pollDelayMs * 1.25));
+
+    let pollRes: Response;
+    try {
+      pollRes = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+        credentials: 'same-origin',
+        signal: init?.signal,
+        cache: 'no-store',
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      consecutivePollErrors += 1;
+      if (consecutivePollErrors >= 6) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      await sleepWithAbort(1500, init?.signal);
+      continue;
+    }
+
+    if (pollRes.status === 502 || pollRes.status === 503 || pollRes.status === 504) {
+      consecutivePollErrors += 1;
+      if (consecutivePollErrors >= 6) {
+        throw await parseErrorResponse(pollRes);
+      }
+      await sleepWithAbort(1500, init?.signal);
+      continue;
+    }
+
+    if (!pollRes.ok) {
+      throw await parseErrorResponse(pollRes);
+    }
+
+    consecutivePollErrors = 0;
+    const job = (await pollRes.json()) as AsyncJobPollResponse<T>;
+    if (job.status === 'COMPLETED') {
+      return job.result as T;
+    }
+    if (job.status === 'FAILED') {
+      const localized = localizeAlertMessage(job.error || 'Task failed', isEn);
+      throw new Error(localized || 'Task failed');
+    }
+  }
 }
 
 export const api = {
@@ -355,7 +484,7 @@ export const api = {
       ...(params.playlistName ? { playlistName: params.playlistName } : {}),
       ...(params.refresh ? { refresh: 'true' } : {}),
     });
-    return request<VideoLibraryListResponseDto>(`/api/video-library/items?${qs.toString()}`, {
+    return requestAsync<VideoLibraryListResponseDto>(`/api/video-library/items?${qs.toString()}`, {
       signal: options?.signal,
     });
   },
@@ -384,7 +513,7 @@ export const api = {
       method: 'POST',
     }),
   retryAccountNotFound: (id: string, body?: RetryNotFoundRequest) =>
-    request<AccountRetryNotFoundResultDto>(`/api/accounts/${id}/retry-not-found`, {
+    requestAsync<AccountRetryNotFoundResultDto>(`/api/accounts/${id}/retry-not-found`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
@@ -410,7 +539,7 @@ export const api = {
     request<PlatformAccountDto>(`/api/accounts/${id}/check`, { method: 'POST' }),
   deleteAccount: (id: string) => request<void>(`/api/accounts/${id}`, { method: 'DELETE' }),
   getPlaylists: (accountId: string, options?: { signal?: AbortSignal }) =>
-    request<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`, {
+    requestAsync<PlaylistSummary[]>(`/api/accounts/${accountId}/playlists`, {
       signal: options?.signal,
     }),
   createPlaylist: (
@@ -464,16 +593,16 @@ export const api = {
     ),
   deleteRule: (id: string) => request<void>(`/api/rules/${id}`, { method: 'DELETE' }),
   dryRunRule: (id: string, maxTracks = 30) =>
-    request<DryRunResultDto>(`/api/rules/${id}/dry-run`, {
+    requestAsync<DryRunResultDto>(`/api/rules/${id}/dry-run`, {
       method: 'POST',
       body: JSON.stringify({ maxTracks }),
     }),
-  getRuleDiff: (id: string) => request<RuleDiffDto>(`/api/rules/${id}/diff`),
+  getRuleDiff: (id: string) => requestAsync<RuleDiffDto>(`/api/rules/${id}/diff`),
   resyncMissingDiffTracks: (
     id: string,
     body: { mode: 'restore_mapped' | 'reset_and_resync'; sourceTrackIds?: string[] },
   ) =>
-    request<{
+    requestAsync<{
       mode: 'restore_mapped' | 'reset_and_resync';
       restoredCount: number;
       resetCount: number;
@@ -520,12 +649,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   syncRule: (id: string, force = false) =>
-    request<SyncRunDto>(`/api/rules/${id}/sync`, {
+    requestAsync<SyncRunDto>(`/api/rules/${id}/sync`, {
       method: 'POST',
       body: JSON.stringify({ force }),
     }),
   retryRuleNotFound: (id: string, body?: RetryNotFoundRequest) =>
-    request<RuleRetryNotFoundResultDto>(`/api/rules/${id}/retry-not-found`, {
+    requestAsync<RuleRetryNotFoundResultDto>(`/api/rules/${id}/retry-not-found`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
@@ -534,7 +663,7 @@ export const api = {
       method: 'POST',
     }),
   syncAllRules: (ruleIds?: string[]) =>
-    request<{
+    requestAsync<{
       started: number;
       skipped: number;
       results: Array<{ ruleId: string; status: string; error?: string }>;
@@ -728,7 +857,7 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   runDeadTrackScan: (opts?: DeadTrackScanRequest) =>
-    request<{ scan: DeadTrackScanRecord; status: DeadTrackMonitorStatusDto }>(
+    requestAsync<{ scan: DeadTrackScanRecord; status: DeadTrackMonitorStatusDto }>(
       '/api/dead-tracks/scan',
       {
         method: 'POST',
@@ -796,7 +925,7 @@ export const api = {
       body: JSON.stringify(req),
     }),
   parseTransferLink: (url: string) =>
-    request<TransferParseResultDto>('/api/transfer/parse-link', {
+    requestAsync<TransferParseResultDto>('/api/transfer/parse-link', {
       method: 'POST',
       body: JSON.stringify({ url }),
     }),
@@ -808,22 +937,22 @@ export const api = {
   parseDiscogs: (
     body: Omit<TransferParseDiscogsRequest, 'maxReleases'> & { maxReleases?: number },
   ) =>
-    request<TransferParseResultDto>('/api/transfer/parse-discogs', {
+    requestAsync<TransferParseResultDto>('/api/transfer/parse-discogs', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   matchTransferTracks: (req: TransferMatchRequest) =>
-    request<TransferMatchResultDto>('/api/transfer/match', {
+    requestAsync<TransferMatchResultDto>('/api/transfer/match', {
       method: 'POST',
       body: JSON.stringify(req),
     }),
   commitTransferTracks: (req: TransferCommitRequest) =>
-    request<TransferCommitResultDto>('/api/transfer/commit', {
+    requestAsync<TransferCommitResultDto>('/api/transfer/commit', {
       method: 'POST',
       body: JSON.stringify(req),
     }),
   exportTransferPlaylist: (req: TransferExportRequest) =>
-    request<TransferExportResultDto>('/api/transfer/export', {
+    requestAsync<TransferExportResultDto>('/api/transfer/export', {
       method: 'POST',
       body: JSON.stringify(req),
     }),
@@ -942,12 +1071,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   autoTagLibraryTracks: (body?: LibraryAutoTagInput) =>
-    request<LibraryAutoTagResultDto>('/api/library/tracks/auto-tag', {
+    requestAsync<LibraryAutoTagResultDto>('/api/library/tracks/auto-tag', {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
   addLibraryTracksToPlaylist: (body: LibraryAddToPlaylistInput) =>
-    request<LibraryAddToPlaylistResultDto>('/api/library/tracks/add-to-playlist', {
+    requestAsync<LibraryAddToPlaylistResultDto>('/api/library/tracks/add-to-playlist', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -971,7 +1100,7 @@ export const api = {
     if (params?.category) qs.set('category', params.category);
     if (params?.q) qs.set('q', params.q);
     const query = qs.toString();
-    return request<LibraryAuditResponseDto>(`/api/library/audit${query ? `?${query}` : ''}`);
+    return requestAsync<LibraryAuditResponseDto>(`/api/library/audit${query ? `?${query}` : ''}`);
   },
   removeLibraryAuditItems: (payload: LibraryAuditRemoveInput) =>
     request<LibraryAuditRemoveResultDto>('/api/library/audit/remove', {
@@ -1099,7 +1228,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   parseVideoChapters: (body: VideoChaptersParseInput) =>
-    request<VideoChaptersParseResultDto>('/api/video-library/parse-chapters', {
+    requestAsync<VideoChaptersParseResultDto>('/api/video-library/parse-chapters', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -1126,7 +1255,7 @@ export const api = {
       method: 'DELETE',
     }),
   runSmartPlaylist: (id: string, dryRun = false) =>
-    request<SmartPlaylistRunResultDto>(`/api/smart-playlists/${encodeURIComponent(id)}/run`, {
+    requestAsync<SmartPlaylistRunResultDto>(`/api/smart-playlists/${encodeURIComponent(id)}/run`, {
       method: 'POST',
       body: JSON.stringify({ dryRun }),
     }),
@@ -1136,7 +1265,7 @@ export const api = {
     if (params?.scan === false) qs.set('scan', '0');
     if (params?.accountId) qs.set('accountId', params.accountId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<EphemeralArchiveOverviewDto>(`/api/ephemeral-archives${suffix}`);
+    return requestAsync<EphemeralArchiveOverviewDto>(`/api/ephemeral-archives${suffix}`);
   },
   createEphemeralArchive: (body: CreateEphemeralArchiveInput) =>
     request<EphemeralArchiveRuleDto>('/api/ephemeral-archives', {
@@ -1166,7 +1295,7 @@ export const api = {
       `/api/insights/scrobble?range=${encodeURIComponent(range)}&limit=${limit}`,
     ),
   syncScrobblePlaylist: (body: ScrobbleSyncPlaylistInput) =>
-    request<ScrobbleSyncPlaylistResultDto>('/api/insights/scrobble/sync-playlist', {
+    requestAsync<ScrobbleSyncPlaylistResultDto>('/api/insights/scrobble/sync-playlist', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -1186,7 +1315,7 @@ export const api = {
       method: 'DELETE',
     }),
   scanLocalFolder: (id: string) =>
-    request<LocalMusicScanResultDto>(`/api/local-folders/${encodeURIComponent(id)}/scan`, {
+    requestAsync<LocalMusicScanResultDto>(`/api/local-folders/${encodeURIComponent(id)}/scan`, {
       method: 'POST',
     }),
   getLocalFolderTracks: (
@@ -1208,7 +1337,7 @@ export const api = {
       `/api/local-folders/${encodeURIComponent(id)}/transfer-tracks`,
     ),
   matchPlaylistToLocalFolder: (id: string, body: MatchPlaylistToLocalFolderInput) =>
-    request<MatchPlaylistToLocalFolderResultDto>(
+    requestAsync<MatchPlaylistToLocalFolderResultDto>(
       `/api/local-folders/${encodeURIComponent(id)}/match-playlist`,
       {
         method: 'POST',

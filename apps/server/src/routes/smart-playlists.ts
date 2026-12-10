@@ -20,6 +20,7 @@ import {
 } from '../core/smart-playlists.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import type { SyncService } from '../core/sync-engine.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 export function registerSmartPlaylistRoutes(
   app: FastifyInstance,
@@ -109,34 +110,35 @@ export function registerSmartPlaylistRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await smartPlaylistService.runRule(id, {
-        dryRun: parsed.data.dryRun ?? false,
-      });
-    } catch (err) {
-      if (err instanceof SmartPlaylistError) {
-        return reply.code(err.statusCode).send({ error: err.message });
-      }
-      return reply.code(500).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `smart-playlist-run:${id}`,
+      () =>
+        smartPlaylistService.runRule(id, {
+          dryRun: parsed.data.dryRun ?? false,
+        }),
+      {
+        getErrorStatusCode: (err) => (err instanceof SmartPlaylistError ? err.statusCode : 500),
+      },
+    );
   });
 
   // 9.2 Ephemeral Official Playlist Auto-Archive
   app.get('/api/ephemeral-archives', async (req, reply) => {
     const query = req.query as { scan?: string; accountId?: string };
     const scanAccounts = query.scan !== '0' && query.scan !== 'false';
-    try {
-      return await discoverEphemeralOverview(ctx, adapters, syncService, {
-        scanAccounts,
-        ...(query.accountId?.trim() ? { accountId: query.accountId.trim() } : {}),
-      });
-    } catch (err) {
-      return reply.code(500).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'ephemeral-discover',
+      () =>
+        discoverEphemeralOverview(ctx, adapters, syncService, {
+          scanAccounts,
+          ...(query.accountId?.trim() ? { accountId: query.accountId.trim() } : {}),
+        }),
+      { getErrorStatusCode: () => 500 },
+    );
   });
 
   app.post('/api/ephemeral-archives', async (req, reply) => {

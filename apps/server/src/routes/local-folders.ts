@@ -8,6 +8,7 @@ import {
   LocalFolderError,
   type LocalMusicFolderService,
 } from '../core/local-folder.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 export function registerLocalFolderRoutes(
   app: FastifyInstance,
@@ -49,16 +50,9 @@ export function registerLocalFolderRoutes(
 
   app.post('/api/local-folders/:id/scan', async (req, reply) => {
     const { id } = req.params as { id: string };
-    try {
-      return await localFolderService.scanFolder(id);
-    } catch (err) {
-      if (err instanceof LocalFolderError) {
-        return reply.code(err.statusCode).send({ error: err.message });
-      }
-      return reply.code(500).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(req, reply, `local-folder-scan:${id}`, () => localFolderService.scanFolder(id), {
+      getErrorStatusCode: (err) => (err instanceof LocalFolderError ? err.statusCode : 500),
+    });
   });
 
   app.get('/api/local-folders/:id/tracks', async (req, reply) => {
@@ -105,15 +99,14 @@ export function registerLocalFolderRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await localFolderService.matchPlaylistToFolder(id, parsed.data);
-    } catch (err) {
-      if (err instanceof LocalFolderError) {
-        return reply.code(err.statusCode).send({ error: err.message });
-      }
-      return reply.code(500).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `local-folder-match:${id}`,
+      () => localFolderService.matchPlaylistToFolder(id, parsed.data),
+      {
+        getErrorStatusCode: (err) => (err instanceof LocalFolderError ? err.statusCode : 500),
+      },
+    );
   });
 }

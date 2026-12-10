@@ -12,6 +12,7 @@ import {
   PlaylistTransferError,
   type PlaylistTransferService,
 } from '../core/playlist-transfer.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 function getErrorStatusCode(err: unknown): number {
   if (err instanceof PlaylistTransferError) {
@@ -55,13 +56,13 @@ export function registerTransferRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await transferService.parseLink(parsed.data);
-    } catch (err) {
-      return reply.code(getErrorStatusCode(err)).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'transfer-parse-link',
+      () => transferService.parseLink(parsed.data),
+      { getErrorStatusCode },
+    );
   });
 
   app.post('/api/transfer/discogs-folders', async (req, reply) => {
@@ -92,13 +93,13 @@ export function registerTransferRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await transferService.parseDiscogs(parsed.data);
-    } catch (err) {
-      return reply.code(getErrorStatusCode(err)).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'transfer-parse-discogs',
+      () => transferService.parseDiscogs(parsed.data),
+      { getErrorStatusCode },
+    );
   });
 
   app.post('/api/transfer/match', async (req, reply) => {
@@ -110,13 +111,13 @@ export function registerTransferRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await transferService.matchTransferTracks(parsed.data);
-    } catch (err) {
-      return reply.code(getErrorStatusCode(err)).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'transfer-match',
+      () => transferService.matchTransferTracks(parsed.data),
+      { getErrorStatusCode },
+    );
   });
 
   app.post('/api/transfer/commit', async (req, reply) => {
@@ -128,13 +129,13 @@ export function registerTransferRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await transferService.commitTransferTracks(parsed.data);
-    } catch (err) {
-      return reply.code(getErrorStatusCode(err)).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'transfer-commit',
+      () => transferService.commitTransferTracks(parsed.data),
+      { getErrorStatusCode },
+    );
   });
 
   app.post(
@@ -149,13 +150,13 @@ export function registerTransferRoutes(
           details: parsed.error.flatten(),
         });
       }
-      try {
-        return await transferService.exportPlaylist(parsed.data);
-      } catch (err) {
-        return reply.code(getErrorStatusCode(err)).send({
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      return runMaybeAsync(
+        req,
+        reply,
+        'transfer-export',
+        () => transferService.exportPlaylist(parsed.data),
+        { getErrorStatusCode },
+      );
     },
   );
 }

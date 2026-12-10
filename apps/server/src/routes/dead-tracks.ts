@@ -16,6 +16,7 @@ import {
   type DeadTrackMonitorService,
 } from '../core/dead-track-monitor.js';
 import type { SyncScheduler } from '../core/scheduler.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 function getErrorStatusCode(err: unknown): number {
   if (err instanceof DeadTrackMonitorError) {
@@ -62,15 +63,17 @@ export function registerDeadTrackRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      const scan = await deadTrackMonitor.runScan('MANUAL', parsed.data);
-      const status = deadTrackMonitor.getStatus(scheduler.getNextDeadTrackScanAt());
-      return { scan, status };
-    } catch (err) {
-      return reply.code(getErrorStatusCode(err)).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'dead-tracks-scan',
+      async () => {
+        const scan = await deadTrackMonitor.runScan('MANUAL', parsed.data);
+        const status = deadTrackMonitor.getStatus(scheduler.getNextDeadTrackScanAt());
+        return { scan, status };
+      },
+      { getErrorStatusCode },
+    );
   });
 
   app.get('/api/dead-tracks', async (req, reply) => {

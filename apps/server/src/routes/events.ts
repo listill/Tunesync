@@ -7,6 +7,7 @@ export function registerEventRoutes(app: FastifyInstance): void {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
 
     const send = (payload: unknown) => {

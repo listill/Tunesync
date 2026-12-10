@@ -32,6 +32,7 @@ import {
   runLibraryAudit,
 } from '../core/library-audit.js';
 import { fetchTrackLyrics } from '../core/lyrics.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 function cleanQuery(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object') return {};
@@ -111,7 +112,9 @@ export function registerLibraryRoutes(
         details: parsed.error.flatten(),
       });
     }
-    return autoTagLibraryTracks(ctx, syncService, parsed.data);
+    return runMaybeAsync(req, reply, 'library-auto-tag', () =>
+      autoTagLibraryTracks(ctx, syncService, parsed.data),
+    );
   });
 
   app.post('/api/library/tracks/add-to-playlist', async (req, reply) => {
@@ -123,13 +126,9 @@ export function registerLibraryRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await addLibraryTracksToPlaylist(ctx, adapters, syncService, parsed.data);
-    } catch (err) {
-      return reply.code(400).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(req, reply, 'library-add-to-playlist', () =>
+      addLibraryTracksToPlaylist(ctx, adapters, syncService, parsed.data),
+    );
   });
 
   app.get('/api/library/audit', async (req, reply) => {
@@ -141,13 +140,9 @@ export function registerLibraryRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await runLibraryAudit(ctx, adapters, syncService, parsed.data);
-    } catch (err) {
-      return reply.code(400).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(req, reply, 'library-audit', () =>
+      runLibraryAudit(ctx, adapters, syncService, parsed.data),
+    );
   });
 
   app.post('/api/library/audit/remove', async (req, reply) => {

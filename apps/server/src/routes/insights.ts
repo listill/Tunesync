@@ -18,6 +18,7 @@ import {
 } from '../core/scrobble.js';
 import type { PlaylistTransferService } from '../core/playlist-transfer.js';
 import type { SyncService } from '../core/sync-engine.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 
 export function registerInsightsRoutes(
   app: FastifyInstance,
@@ -104,21 +105,21 @@ export function registerInsightsRoutes(
         details: parsed.error.flatten(),
       });
     }
-    try {
-      return await syncScrobblePlaylist(
-        ctx,
-        adapters,
-        syncService,
-        transferService,
-        parsed.data,
-      );
-    } catch (err) {
-      if (err instanceof ScrobbleError) {
-        return reply.code(err.statusCode).send({ error: err.message });
-      }
-      return reply.code(502).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      'scrobble-sync-playlist',
+      () =>
+        syncScrobblePlaylist(
+          ctx,
+          adapters,
+          syncService,
+          transferService,
+          parsed.data,
+        ),
+      {
+        getErrorStatusCode: (err) => (err instanceof ScrobbleError ? err.statusCode : 502),
+      },
+    );
   });
 }

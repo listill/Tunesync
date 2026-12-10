@@ -35,6 +35,7 @@ import {
 } from '../db/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
+import { runMaybeAsync } from '../core/async-jobs.js';
 import { parseExtraSources } from '../core/multi-source.js';
 import {
   extractBilibiliPlaylistId,
@@ -582,22 +583,14 @@ export function registerRuleRoutes(
   app.post('/api/rules/:id/dry-run', async (req, reply) => {
     const { id } = req.params as { id: string };
     const { maxTracks } = (req.body as { maxTracks?: number } | undefined) ?? {};
-    try {
-      const result = await syncService.runDryPreview(id, maxTracks ?? 50);
-      return result;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+    return runMaybeAsync(req, reply, `dry-run:${id}`, () =>
+      syncService.runDryPreview(id, maxTracks ?? 50),
+    );
   });
 
   app.get('/api/rules/:id/diff', async (req, reply) => {
     const { id } = req.params as { id: string };
-    try {
-      const diff = await syncService.getRuleDiff(id);
-      return diff;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+    return runMaybeAsync(req, reply, `diff:${id}`, () => syncService.getRuleDiff(id));
   });
 
   app.post('/api/rules/:id/diff/resync-missing', async (req, reply) => {
@@ -606,12 +599,9 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    try {
-      const result = await syncService.resyncMissingTracks(id, parsed.data);
-      return result;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+    return runMaybeAsync(req, reply, `resync-missing:${id}`, () =>
+      syncService.resyncMissingTracks(id, parsed.data),
+    );
   });
 
   app.post('/api/rules/:id/diff/remove-tracks', async (req, reply) => {
@@ -645,12 +635,9 @@ export function registerRuleRoutes(
   app.post('/api/rules/:id/sync', async (req, reply) => {
     const { id } = req.params as { id: string };
     const { force } = (req.body as { force?: boolean } | undefined) ?? {};
-    try {
-      const run = await syncService.runSyncRule(id, { force: Boolean(force) });
-      return run;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+    return runMaybeAsync(req, reply, `sync:${id}`, () =>
+      syncService.runSyncRule(id, { force: Boolean(force) }),
+    );
   });
 
   app.post('/api/rules/:id/retry-not-found', async (req, reply) => {
@@ -659,19 +646,23 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    try {
-      return await syncService.retryRuleNotFoundTracks(id, parsed.data);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const errStatus = (err as { statusCode?: number } | null)?.statusCode;
-      const code =
-        errStatus === 409 || msg.includes('正在同步中')
-          ? 409
-          : msg.includes('不存在')
-            ? 404
-            : 400;
-      return reply.code(code).send({ error: msg });
-    }
+    return runMaybeAsync(
+      req,
+      reply,
+      `retry-not-found:${id}`,
+      () => syncService.retryRuleNotFoundTracks(id, parsed.data),
+      {
+        getErrorStatusCode: (err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          const errStatus = (err as { statusCode?: number } | null)?.statusCode;
+          return errStatus === 409 || msg.includes('正在同步中')
+            ? 409
+            : msg.includes('不存在')
+              ? 404
+              : 400;
+        },
+      },
+    );
   });
 
   app.post('/api/rules/:id/cancel', async (req, reply) => {
@@ -685,14 +676,11 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/sync-all', async (req, reply) => {
     const { ruleIds } = (req.body as { ruleIds?: string[] } | undefined) ?? {};
-    try {
-      const summary = await syncService.runBatchRules(
+    return runMaybeAsync(req, reply, 'sync-all', () =>
+      syncService.runBatchRules(
         Array.isArray(ruleIds) && ruleIds.length > 0 ? ruleIds : undefined,
-      );
-      return summary;
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+      ),
+    );
   });
 
   app.get('/api/runs', async () => {

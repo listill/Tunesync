@@ -2710,5 +2710,7 @@
   "localFolders.exportWishlistCsvBtn": "导出待购清单 (.csv)",
   "localFolders.matchedBadge": "本地已有",
   "localFolders.missingBadge": "本地缺失",
-  "localFolders.storeLinks": "正版检索："
+  "localFolders.storeLinks": "正版检索：",
+  "api.gatewayTimeout": "请求网关超时 (HTTP 504)：曲库较大或上游/反向代理响应超时，请稍后重试或检查反代超时配置。",
+  "api.serviceUnavailable": "服务暂时不可用 (HTTP {{status}})，请稍后重试。"
 }

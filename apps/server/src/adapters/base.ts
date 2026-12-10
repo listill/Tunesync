@@ -270,9 +270,11 @@ function formatFetchError(err: unknown): Error {
   return err;
 }
 
+const RETRYABLE_GATEWAY_STATUSES = new Set([408, 500, 502, 503, 504, 520, 522, 524]);
+
 /**
- * Resilient fetch wrapper with per-attempt timeout and exponential backoff
- * for transient network errors (ECONNRESET / UND_ERR_SOCKET / timeout / HTTP 5xx).
+ * Resilient fetch wrapper with per-attempt timeout and jittered exponential backoff
+ * for transient network errors (ECONNRESET / UND_ERR_SOCKET / timeout / HTTP 408 & 5xx/52x).
  */
 export async function fetchWithRetry(
   input: string | URL,
@@ -280,8 +282,8 @@ export async function fetchWithRetry(
   options: { retries?: number; timeoutMs?: number; retryDelayMs?: number; retryOn5xx?: boolean } = {},
 ): Promise<Response> {
   const retries = options.retries ?? 3;
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const retryDelayMs = options.retryDelayMs ?? 1000;
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const retryDelayMs = options.retryDelayMs ?? (process.env.VITEST ? 10 : 1000);
   const retryOn5xx = options.retryOn5xx ?? true;
 
   let lastError: Error | null = null;
@@ -289,17 +291,19 @@ export async function fetchWithRetry(
     try {
       const signal = init.signal ?? AbortSignal.timeout(timeoutMs);
       const res = await fetch(input, { ...init, signal });
-      if (retryOn5xx && res.status >= 500 && res.status <= 504 && attempt < retries) {
+      if (retryOn5xx && RETRYABLE_GATEWAY_STATUSES.has(res.status) && attempt < retries) {
         // Consume body quietly so undici releases the connection cleanly
         await res.arrayBuffer().catch(() => {});
-        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt));
+        const jitter = process.env.VITEST ? 0 : Math.floor(Math.random() * 400);
+        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt + jitter));
         continue;
       }
       return res;
     } catch (err) {
       lastError = formatFetchError(err);
       if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt));
+        const jitter = process.env.VITEST ? 0 : Math.floor(Math.random() * 400);
+        await new Promise((r) => setTimeout(r, retryDelayMs * 2 ** attempt + jitter));
         continue;
       }
     }

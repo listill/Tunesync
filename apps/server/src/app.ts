@@ -26,6 +26,7 @@ import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
 import { registerInsightsRoutes } from './routes/insights.js';
+import { registerJobRoutes } from './routes/jobs.js';
 import { registerLibraryRoutes } from './routes/library.js';
 import { registerLocalFolderRoutes } from './routes/local-folders.js';
 import { registerVideoLibraryRoutes } from './routes/video-library.js';
@@ -113,7 +114,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     process.env.SPOTIFY_REDIRECT_URI ??
     `http://127.0.0.1:${port}/api/auth/spotify/callback`;
 
-  const app = Fastify({ logger: options.logger ?? false });
+  const app = Fastify({
+    logger: options.logger ?? false,
+    requestTimeout: 0,
+    keepAliveTimeout: 65_000,
+  });
+  app.server.headersTimeout = 66_000;
 
   await app.register(cors, { origin: true, credentials: true });
 
@@ -163,6 +169,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerSmartPlaylistRoutes(app, ctx, adapters, syncService, smartPlaylistService, scheduler);
   registerInsightsRoutes(app, ctx, adapters, syncService, playlistTransferService);
   registerTransferRoutes(app, playlistTransferService);
+  registerJobRoutes(app);
   registerEventRoutes(app);
 
   // Serve built local Web UI when present
