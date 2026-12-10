@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Archive,
@@ -1589,7 +1590,7 @@ export function LibraryPage({
       <Card padded className="space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Dimension Switcher: Tracks / Artists / Albums */}
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center">
             <SegmentedControl<LibraryDimension>
               value={dimension}
               onChange={(next) => {
@@ -1635,6 +1636,7 @@ export function LibraryPage({
               aria-hidden="true"
             />
             <Input
+              size="sm"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder={t('library.searchByTitleArtist')}
@@ -2217,18 +2219,18 @@ export function LibraryPage({
                         onClick={(e) => toggleTrackSelection(track.cacheKey, trackIdx, e)}
                         aria-label={t('library.selectPageAll')}
                         className={cn(
-                          'size-5 rounded-md flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer',
+                          'h-5 rounded-md flex items-center justify-center backdrop-blur-xs overflow-hidden transition-[width,margin,opacity] duration-150 cursor-pointer shrink-0',
                           isSelected
-                            ? 'bg-blue-600 text-white opacity-100'
+                            ? 'w-5 bg-blue-600 text-white opacity-100'
                             : selectedKeys.size > 0
-                              ? 'bg-slate-950/60 text-white/90 opacity-100 hover:bg-blue-600'
-                              : 'bg-slate-950/55 text-white/90 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-blue-600',
+                              ? 'w-5 bg-slate-950/60 text-white/90 opacity-100 hover:bg-blue-600'
+                              : 'w-0 -mr-1 opacity-0 bg-slate-950/55 text-white/90 group-hover:w-5 group-hover:mr-0 group-hover:opacity-100 focus-visible:w-5 focus-visible:mr-0 focus-visible:opacity-100 hover:bg-blue-600',
                         )}
                       >
                         {isSelected ? (
-                          <CheckSquare className="size-3.5" aria-hidden="true" />
+                          <CheckSquare className="size-3.5 shrink-0" aria-hidden="true" />
                         ) : (
-                          <Square className="size-3.5" aria-hidden="true" />
+                          <Square className="size-3.5 shrink-0" aria-hidden="true" />
                         )}
                       </button>
                       {track.isDead && (
@@ -2920,10 +2922,11 @@ export function LibraryPage({
         </div>
       )}
 
-      {/* Sticky Bottom 30s Audio Preview Mini-Player */}
-      {playerTrack && (
-        <div className="fixed bottom-4 left-4 right-4 lg:left-[268px] z-40 pointer-events-none flex justify-center">
-          <div className="pointer-events-auto w-full max-w-4xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200 dark:border-zinc-700 rounded-2xl shadow-xl px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4 animate-ts-player">
+      {/* Sticky Bottom 30s Audio Preview Mini-Player (portaled to body so fixed positioning is immune to any ancestor transform) */}
+      {playerTrack &&
+        createPortal(
+          <div className="fixed bottom-4 left-4 right-4 lg:left-[268px] z-40 pointer-events-none flex justify-center">
+            <div className="pointer-events-auto w-full max-w-4xl bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-slate-200 dark:border-zinc-700 rounded-2xl shadow-xl px-3.5 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4 animate-ts-player">
             <div
               key={playerTrack.cacheKey}
               className="flex items-center gap-3 min-w-0 sm:w-64 shrink-0 animate-ts-page"
@@ -3181,8 +3184,9 @@ export function LibraryPage({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
 
       {/* Synchronized Lyrics Modal */}
       <Modal

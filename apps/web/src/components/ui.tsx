@@ -928,7 +928,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="tablist"
       className={cn(
-        'inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-200/70 dark:bg-zinc-800',
+        'inline-flex items-center gap-0.5 h-8 p-0.5 rounded-full bg-slate-200/70 dark:bg-zinc-800',
         className,
       )}
     >
@@ -942,7 +942,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-transform duration-100 active:scale-[0.98]',
+              'inline-flex items-center justify-center h-7 px-2.5 text-xs leading-none rounded-full whitespace-nowrap transition-transform duration-100 active:scale-[0.98]',
               active
                 ? 'bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 font-medium shadow-xs'
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100',
@@ -1152,7 +1152,7 @@ export function Modal({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px] animate-ts-backdrop"
       onMouseDown={(e) => {
@@ -1199,7 +1199,8 @@ export function Modal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

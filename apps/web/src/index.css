@@ -200,11 +200,9 @@ html.theme-switching *::after {
 @keyframes ts-page-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -302,41 +300,41 @@ html.theme-switching *::after {
 }
 
 .animate-ts-page {
-  animation: ts-page-enter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-page-enter 150ms ease-out backwards;
 }
 
 .animate-ts-panel {
-  animation: ts-panel-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-panel-in 140ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-backdrop {
-  animation: ts-backdrop-in 140ms ease-out both;
+  animation: ts-backdrop-in 140ms ease-out backwards;
 }
 
 .animate-ts-modal {
-  animation: ts-modal-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-modal-in 160ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-drawer {
-  animation: ts-drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-popover-down {
   transform-origin: top center;
-  animation: ts-popover-down 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-popover-down 120ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-popover-up {
   transform-origin: bottom center;
-  animation: ts-popover-up 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-popover-up 120ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-toast {
-  animation: ts-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-player {
-  animation: ts-player-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ts-player-in 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-ts-eq-1 {
