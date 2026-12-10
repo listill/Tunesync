@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
-import type {
-  BilibiliCreatorSearchResultDto,
-  CanonicalTrack,
-  PlaylistSummary,
+import {
+  resolveVideoContentPriorities,
+  type BilibiliCreatorSearchResultDto,
+  type CanonicalTrack,
+  type PlaylistSummary,
 } from '@tunesync/shared';
 import {
   type AccountContext,
@@ -1265,11 +1266,16 @@ export class BilibiliAdapter implements MusicPlatformAdapter<BilibiliCredentials
       (c) => !c.platform || c.platform === 'bilibili',
     );
 
+    const priorities = resolveVideoContentPriorities(videoOpts);
     let searchKeyword = baseKeyword;
-    if (videoOpts?.contentMode === 'OFFICIAL_MV' && !/\bmv\b/i.test(searchKeyword)) {
+    if (
+      priorities.length === 1 &&
+      priorities[0] === 'OFFICIAL_MV' &&
+      !/\bmv\b/i.test(searchKeyword)
+    ) {
       searchKeyword = `${baseKeyword} MV`;
     } else if (
-      videoOpts?.contentMode === 'LIVE_PERFORMANCE' &&
+      priorities[0] === 'LIVE_PERFORMANCE' &&
       !/\blive\b|现场/i.test(searchKeyword)
     ) {
       searchKeyword = `${baseKeyword} Live`;

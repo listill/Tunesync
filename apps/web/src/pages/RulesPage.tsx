@@ -29,6 +29,7 @@ import {
 import {
   isLocalMediaPlatform,
   isVideoPlatform,
+  resolveVideoContentPriorities,
   type CanonicalTrack,
   type DryRunResultDto,
   type PlatformAccountDto,
@@ -2245,20 +2246,29 @@ export function RulesPage({
                       </span>
                       <SyncModeBadge mode={rule.syncMode} />
                       <Pill tone="info">{getVersionPolicyLabel(rule.versionPolicy, isEn)}</Pill>
-                      {isVideoPlatform(rule.targetPlatform) && rule.videoOptions && (
-                        <Pill tone="neutral">
-                          {t(`rules.videoOptions.modeBadge.${rule.videoOptions.contentMode}` as TranslationKey)}
-                          {(rule.videoOptions.minQuality ?? 'HD_720P') !== 'ANY'
-                            ? ` · ${t(`rules.videoOptions.qualityBadge.${rule.videoOptions.minQuality ?? 'HD_720P'}` as TranslationKey)}`
-                            : ''}
-                          {(rule.videoOptions.preferredCreators?.length ?? 0) > 0
-                            ? ` · ${t('rules.videoOptions.creatorCount', { count: rule.videoOptions.preferredCreators!.length })}`
-                            : ''}
-                          {(rule.videoOptions.blockedCreators?.length ?? 0) > 0
-                            ? ` · ${t('rules.videoOptions.blockedCount', { count: rule.videoOptions.blockedCreators!.length })}`
-                            : ''}
-                        </Pill>
-                      )}
+                      {isVideoPlatform(rule.targetPlatform) && rule.videoOptions && (() => {
+                        const priorities = resolveVideoContentPriorities(rule.videoOptions);
+                        const modeLabel =
+                          priorities.length > 0
+                            ? priorities
+                                .map((p) => t(`rules.videoOptions.modeBadge.${p}` as TranslationKey))
+                                .join(' > ')
+                            : t('rules.videoOptions.modeBadge.ANY');
+                        return (
+                          <Pill tone="neutral">
+                            {modeLabel}
+                            {(rule.videoOptions.minQuality ?? 'HD_720P') !== 'ANY'
+                              ? ` · ${t(`rules.videoOptions.qualityBadge.${rule.videoOptions.minQuality ?? 'HD_720P'}` as TranslationKey)}`
+                              : ''}
+                            {(rule.videoOptions.preferredCreators?.length ?? 0) > 0
+                              ? ` · ${t('rules.videoOptions.creatorCount', { count: rule.videoOptions.preferredCreators!.length })}`
+                              : ''}
+                            {(rule.videoOptions.blockedCreators?.length ?? 0) > 0
+                              ? ` · ${t('rules.videoOptions.blockedCount', { count: rule.videoOptions.blockedCreators!.length })}`
+                              : ''}
+                          </Pill>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-zinc-400">

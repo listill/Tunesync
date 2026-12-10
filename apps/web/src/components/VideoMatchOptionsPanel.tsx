@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   Ban,
+  Check,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -10,20 +11,24 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import type {
-  BilibiliCreatorSearchResultDto,
-  PreferredCreator,
-  VideoContentMode,
-  VideoMatchOptions,
-  VideoMinQuality,
-  VideoPlatform,
+import {
+  DEFAULT_VIDEO_CONTENT_PRIORITIES,
+  VIDEO_CONTENT_PRIORITIES,
+  resolveVideoContentPriorities,
+  type BilibiliCreatorSearchResultDto,
+  type PreferredCreator,
+  type VideoContentPriority,
+  type VideoMatchOptions,
+  type VideoMinQuality,
+  type VideoPlatform,
 } from '@tunesync/shared';
 import { api } from '../api';
 import { useI18n } from '../lib/i18n';
 import { Button, Input, SegmentedControl, Switch, cn } from './ui';
 
 export const DEFAULT_VIDEO_MATCH_OPTIONS: VideoMatchOptions = {
-  contentMode: 'STUDIO_AUDIO',
+  contentMode: 'OFFICIAL_MV',
+  contentPriorities: [...DEFAULT_VIDEO_CONTENT_PRIORITIES],
   preferOfficialLabels: true,
   preferredCreators: [],
   blockedCreators: [],
@@ -76,6 +81,8 @@ export function VideoMatchOptionsPanel({
   const [blockedSearchError, setBlockedSearchError] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [priorityDragIndex, setPriorityDragIndex] = useState<number | null>(null);
+  const [priorityDragOverIndex, setPriorityDragOverIndex] = useState<number | null>(null);
 
   useEffect(() => {
     setPresets(FALLBACK_PRESETS[targetPlatform]);
@@ -250,12 +257,66 @@ export function VideoMatchOptionsPanel({
     }
   };
 
-  const contentModeOptions: Array<{ value: VideoContentMode; label: string }> = [
-    { value: 'STUDIO_AUDIO', label: t('rules.videoOptions.modeStudioAudio') },
-    { value: 'OFFICIAL_MV', label: t('rules.videoOptions.modeOfficialMv') },
-    { value: 'LIVE_PERFORMANCE', label: t('rules.videoOptions.modeLive') },
-    { value: 'ANY', label: t('rules.videoOptions.modeAny') },
+  const activePriorities = resolveVideoContentPriorities(value);
+  const inactivePriorities = VIDEO_CONTENT_PRIORITIES.filter((p) => !activePriorities.includes(p));
+
+  const updatePriorities = (next: VideoContentPriority[]) => {
+    onChange({
+      ...value,
+      contentPriorities: next,
+      contentMode: next[0] ?? 'ANY',
+    });
+  };
+
+  const togglePriority = (item: VideoContentPriority) => {
+    if (activePriorities.includes(item)) {
+      updatePriorities(activePriorities.filter((p) => p !== item));
+    } else {
+      updatePriorities([...activePriorities, item]);
+    }
+  };
+
+  const movePriority = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= activePriorities.length ||
+      toIndex >= activePriorities.length
+    ) {
+      return;
+    }
+    const next = [...activePriorities];
+    const [moved] = next.splice(fromIndex, 1);
+    if (!moved) return;
+    next.splice(toIndex, 0, moved);
+    updatePriorities(next);
+  };
+
+  const priorityMeta: Record<VideoContentPriority, { label: string; desc: string }> = {
+    OFFICIAL_MV: {
+      label: t('rules.videoOptions.modeOfficialMv'),
+      desc: t('rules.videoOptions.modeOfficialMvDesc'),
+    },
+    STUDIO_AUDIO: {
+      label: t('rules.videoOptions.modeStudioAudio'),
+      desc: t('rules.videoOptions.modeStudioAudioDesc'),
+    },
+    LIVE_PERFORMANCE: {
+      label: t('rules.videoOptions.modeLive'),
+      desc: t('rules.videoOptions.modeLiveDesc'),
+    },
+  };
+
+  const priorityQuickPresets: Array<{ label: string; priorities: VideoContentPriority[] }> = [
+    { label: t('rules.videoOptions.presetMvThenStudio'), priorities: ['OFFICIAL_MV', 'STUDIO_AUDIO'] },
+    { label: t('rules.videoOptions.presetStudioThenMv'), priorities: ['STUDIO_AUDIO', 'OFFICIAL_MV'] },
+    { label: t('rules.videoOptions.presetLiveThenMv'), priorities: ['LIVE_PERFORMANCE', 'OFFICIAL_MV'] },
+    { label: t('rules.videoOptions.modeAny'), priorities: [] },
   ];
+
+  const isSamePriorityOrder = (a: VideoContentPriority[], b: VideoContentPriority[]) =>
+    a.length === b.length && a.every((item, idx) => item === b[idx]);
 
   const minQualityOptions: Array<{ value: VideoMinQuality; label: string }> = [
     { value: 'ANY', label: t('rules.videoOptions.qualityAny') },
@@ -279,16 +340,190 @@ export function VideoMatchOptionsPanel({
         </div>
       </div>
 
-      {/* Content Mode */}
-      <div className="space-y-1.5">
-        <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-          {t('rules.videoOptions.contentModeLabel')}
+      {/* Coexisting Ranked Content Priorities */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+            {t('rules.videoOptions.contentPrioritiesLabel')}
+          </span>
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.contentPrioritiesHint')}
+          </span>
         </div>
-        <SegmentedControl
-          value={value.contentMode ?? 'STUDIO_AUDIO'}
-          onChange={(mode) => onChange({ ...value, contentMode: mode })}
-          options={contentModeOptions}
-        />
+
+        <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-100 dark:divide-zinc-800/80 overflow-hidden">
+          {activePriorities.map((item, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === activePriorities.length - 1;
+            const isDragging = priorityDragIndex === idx;
+            const isDropTarget =
+              priorityDragOverIndex === idx &&
+              priorityDragIndex !== null &&
+              priorityDragIndex !== idx;
+            const meta = priorityMeta[item];
+
+            return (
+              <div
+                key={item}
+                draggable={activePriorities.length > 1}
+                onDragStart={(e) => {
+                  setPriorityDragIndex(idx);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(idx));
+                }}
+                onDragOver={(e) => {
+                  if (priorityDragIndex === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (priorityDragOverIndex !== idx) setPriorityDragOverIndex(idx);
+                }}
+                onDragLeave={() => {
+                  if (priorityDragOverIndex === idx) setPriorityDragOverIndex(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (priorityDragIndex !== null && priorityDragIndex !== idx) {
+                    movePriority(priorityDragIndex, idx);
+                  }
+                  setPriorityDragIndex(null);
+                  setPriorityDragOverIndex(null);
+                }}
+                onDragEnd={() => {
+                  setPriorityDragIndex(null);
+                  setPriorityDragOverIndex(null);
+                }}
+                className={cn(
+                  'flex items-center justify-between gap-2 px-2.5 py-2 text-xs transition-colors',
+                  activePriorities.length > 1 && 'cursor-grab active:cursor-grabbing',
+                  isDragging && 'opacity-40 bg-slate-50 dark:bg-zinc-800/50',
+                  isDropTarget && 'bg-sky-50/70 dark:bg-sky-950/40 ring-1 ring-inset ring-sky-400/60',
+                )}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {activePriorities.length > 1 && (
+                    <GripVertical
+                      className="size-3.5 text-slate-300 dark:text-zinc-600 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => togglePriority(item)}
+                    aria-label={meta.label}
+                    className="size-4 rounded border border-sky-500 bg-sky-500 text-white grid place-items-center shrink-0 hover:bg-sky-600 transition-colors cursor-pointer"
+                  >
+                    <Check className="size-3 stroke-[2.5]" />
+                  </button>
+                  <span
+                    className={cn(
+                      'inline-flex items-center justify-center min-w-[24px] h-5 px-1.5 rounded font-mono text-[10.5px] font-semibold tabular-nums shrink-0 border',
+                      isFirst
+                        ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70'
+                        : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-zinc-800/70 dark:text-zinc-400 dark:border-zinc-700',
+                    )}
+                  >
+                    #{idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-800 dark:text-zinc-100 truncate">
+                      {meta.label}
+                    </div>
+                    <div className="text-[10.5px] text-slate-400 dark:text-zinc-500 truncate">
+                      {meta.desc}
+                    </div>
+                  </div>
+                </div>
+
+                {activePriorities.length > 1 && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isFirst}
+                      onClick={() => movePriority(idx, idx - 1)}
+                      title={t('rules.videoOptions.moveUp')}
+                      aria-label={t('rules.videoOptions.moveUp')}
+                      className={cn(
+                        'size-6 rounded inline-grid place-items-center transition-colors',
+                        isFirst
+                          ? 'text-slate-200 dark:text-zinc-700 cursor-not-allowed'
+                          : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer',
+                      )}
+                    >
+                      <ChevronUp className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLast}
+                      onClick={() => movePriority(idx, idx + 1)}
+                      title={t('rules.videoOptions.moveDown')}
+                      aria-label={t('rules.videoOptions.moveDown')}
+                      className={cn(
+                        'size-6 rounded inline-grid place-items-center transition-colors',
+                        isLast
+                          ? 'text-slate-200 dark:text-zinc-700 cursor-not-allowed'
+                          : 'text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer',
+                      )}
+                    >
+                      <ChevronDown className="size-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {inactivePriorities.map((item) => {
+            const meta = priorityMeta[item];
+            return (
+              <div
+                key={item}
+                onClick={() => togglePriority(item)}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs bg-slate-50/60 dark:bg-zinc-950/40 text-slate-400 dark:text-zinc-500 hover:bg-slate-100/70 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="size-4 rounded border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 shrink-0" />
+                  <span className="font-medium truncate">{meta.label}</span>
+                  <span className="text-[10.5px] text-slate-400/80 dark:text-zinc-600 truncate hidden sm:inline">
+                    {meta.desc}
+                  </span>
+                </div>
+                <span className="text-[10.5px] text-slate-400 dark:text-zinc-500 shrink-0">
+                  {t('rules.videoOptions.enablePriority')}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        {activePriorities.length === 0 && (
+          <p className="text-[11px] text-sky-600 dark:text-sky-400">
+            {t('rules.videoOptions.anyModeActiveHint')}
+          </p>
+        )}
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+            {t('rules.videoOptions.recommendedPresets')}
+          </span>
+          {priorityQuickPresets.map((preset) => {
+            const active = isSamePriorityOrder(activePriorities, preset.priorities);
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => updatePriorities(preset.priorities)}
+                className={cn(
+                  'inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer',
+                  active
+                    ? 'border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-medium'
+                    : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:border-sky-400 dark:hover:border-sky-500 hover:text-sky-600 dark:hover:text-sky-400',
+                )}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Minimum Quality Gate */}

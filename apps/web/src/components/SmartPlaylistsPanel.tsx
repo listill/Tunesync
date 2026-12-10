@@ -240,7 +240,12 @@ export function SmartPlaylistsPanel({ accounts, onNotify }: SmartPlaylistsPanelP
     setPollIntervalMinutes(360);
     setVideoOptions({
       ...DEFAULT_VIDEO_MATCH_OPTIONS,
-      ...(defaultFilters.versionTypes?.includes('LIVE') ? { contentMode: 'LIVE_PERFORMANCE' } : {}),
+      ...(defaultFilters.versionTypes?.includes('LIVE')
+        ? {
+            contentMode: 'LIVE_PERFORMANCE',
+            contentPriorities: ['LIVE_PERFORMANCE'],
+          }
+        : {}),
     });
 
     const preferredAcc = preset?.preferVideoAccount

@@ -607,6 +607,210 @@ describe('Phase 6: Video Music Ecosystem (Bilibili & YouTube Main Site)', () => 
       expect(matched.selectedCandidate?.track.trackId).toBe('BV1PURE286');
     });
 
+    it('prioritizes official MVs & official audio over third-party uploads, honors coexisting ranked contentPriorities, and weights view counts', async () => {
+      const source: CanonicalTrack = {
+        platform: 'qqmusic',
+        trackId: 'qq-qt',
+        title: '晴天',
+        artists: ['周杰伦'],
+        durationMs: 269_000, // 4:29
+      };
+
+      const officialMv: CanonicalTrack = {
+        platform: 'youtube',
+        trackId: 'YT_OFF_MV',
+        title: '周杰伦 Jay Chou【晴天】Official MV',
+        artists: ['杰威尔音乐 JVR Music'],
+        channelName: '杰威尔音乐 JVR Music',
+        isOfficialChannel: true,
+        durationMs: 315_000, // 5:15 (+46s MV intro/outro)
+        videoViewCount: 45_000_000,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const officialTopicAudio: CanonicalTrack = {
+        platform: 'youtube',
+        trackId: 'YT_TOPIC_AUD',
+        title: '晴天',
+        artists: ['周杰伦 - Topic'],
+        channelName: '周杰伦 - Topic',
+        isOfficialChannel: true,
+        durationMs: 269_000,
+        videoViewCount: 5_200_000,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const lowViewThirdPartyAudio: CanonicalTrack = {
+        platform: 'youtube',
+        trackId: 'YT_3P_LOW',
+        title: '【Hi-Res无损】周杰伦 - 晴天 歌词版 纯享',
+        artists: ['随风听歌搬运'],
+        channelName: '随风听歌搬运',
+        isOfficialChannel: false,
+        durationMs: 269_000,
+        videoViewCount: 650,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const highViewThirdPartyAudio: CanonicalTrack = {
+        platform: 'youtube',
+        trackId: 'YT_3P_HIGH',
+        title: '【无损音质】周杰伦 - 晴天 歌词版',
+        artists: ['热歌搬运社'],
+        channelName: '热歌搬运社',
+        isOfficialChannel: false,
+        durationMs: 269_000,
+        videoViewCount: 2_800_000,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const officialLive: CanonicalTrack = {
+        platform: 'youtube',
+        trackId: 'YT_LIVE',
+        title: '周杰伦 - 晴天 演唱会 Live 现场版',
+        artists: ['杰威尔音乐 JVR Music'],
+        channelName: '杰威尔音乐 JVR Music',
+        isOfficialChannel: true,
+        durationMs: 300_000,
+        videoViewCount: 8_000_000,
+        videoHeight: 1080,
+        videoHasHd: true,
+      };
+
+      const fakeAccount = {
+        id: 'yt-prio-test',
+        platform: 'youtube' as const,
+        displayName: 'YouTube',
+        storefront: null,
+        authMode: 'oauth',
+        credentials: { mode: 'oauth' as const },
+      };
+
+      // 1) Legacy STUDIO_AUDIO rule: Official MV (+46s intro, 45M views) MUST NOT be discarded and MUST beat low-view third-party Hi-Res upload!
+      const legacyStudioAdapter = {
+        platform: 'youtube' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [lowViewThirdPartyAudio, officialMv],
+      };
+      const legacyStudioOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: legacyStudioAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(legacyStudioOutcome.status).toBe('SYNCED');
+      expect(legacyStudioOutcome.selectedCandidate?.track.trackId).toBe('YT_OFF_MV');
+      expect(legacyStudioOutcome.selectedCandidate?.reason).toContain('千万级高播优质源');
+
+      // 2) Coexisting priorities ['OFFICIAL_MV', 'STUDIO_AUDIO']: Official MV (#1) beats Official Topic Audio (#2)
+      const allOfficialAdapter = {
+        platform: 'youtube' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [lowViewThirdPartyAudio, officialTopicAudio, officialMv, officialLive],
+      };
+      const mvFirstOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: allOfficialAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'OFFICIAL_MV',
+          contentPriorities: ['OFFICIAL_MV', 'STUDIO_AUDIO'],
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(mvFirstOutcome.status).toBe('SYNCED');
+      expect(mvFirstOutcome.selectedCandidate?.track.trackId).toBe('YT_OFF_MV');
+
+      // 3) Coexisting priorities ['STUDIO_AUDIO', 'OFFICIAL_MV']: Official Topic Audio (#1) beats Official MV (#2)
+      const studioFirstOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: allOfficialAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          contentPriorities: ['STUDIO_AUDIO', 'OFFICIAL_MV'],
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(studioFirstOutcome.status).toBe('SYNCED');
+      expect(studioFirstOutcome.selectedCandidate?.track.trackId).toBe('YT_TOPIC_AUD');
+
+      // 4) Coexisting priorities ['LIVE_PERFORMANCE', 'OFFICIAL_MV']: Official Live (#1) wins; falls back to Official MV (#2) when no Live exists
+      const liveFirstOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: allOfficialAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'LIVE_PERFORMANCE',
+          contentPriorities: ['LIVE_PERFORMANCE', 'OFFICIAL_MV'],
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(liveFirstOutcome.status).toBe('SYNCED');
+      expect(liveFirstOutcome.selectedCandidate?.track.trackId).toBe('YT_LIVE');
+
+      // 5) View count authority breaks ties decisively among non-official uploads
+      const thirdPartyOnlyAdapter = {
+        platform: 'youtube' as const,
+        searchByIsrc: async () => new Map(),
+        searchTracks: async () => [lowViewThirdPartyAudio, highViewThirdPartyAudio],
+      };
+      const viewCountOutcome = await matchTrackAcrossPlatforms({
+        sourceTrack: source,
+        targetAdapter: thirdPartyOnlyAdapter as never,
+        targetAccount: fakeAccount as never,
+        policy: 'PREFER_STUDIO',
+        aiSettings: { mode: 'disabled', baseUrl: '', model: '' },
+        videoOptions: {
+          contentMode: 'STUDIO_AUDIO',
+          contentPriorities: ['OFFICIAL_MV', 'STUDIO_AUDIO'],
+          preferOfficialLabels: true,
+          preferredCreators: [],
+          blockedCreators: [],
+          strictCreatorsOnly: false,
+          preferSinglePart: true,
+          minQuality: 'HD_720P',
+        },
+      });
+      expect(viewCountOutcome.status).toBe('SYNCED');
+      expect(viewCountOutcome.selectedCandidate?.track.trackId).toBe('YT_3P_HIGH');
+    });
+
     it('cleans noisy Bilibili & YouTube video titles for reverse music sync', () => {
       const cleaned1 = cleanVideoTrackForMusicSync({
         platform: 'bilibili',

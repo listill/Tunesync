@@ -39,6 +39,50 @@ export const VideoContentModeSchema = z.enum([
 ]);
 export type VideoContentMode = z.infer<typeof VideoContentModeSchema>;
 
+export const VIDEO_CONTENT_PRIORITIES = [
+  'OFFICIAL_MV',
+  'STUDIO_AUDIO',
+  'LIVE_PERFORMANCE',
+] as const;
+export const VideoContentPrioritySchema = z.enum(VIDEO_CONTENT_PRIORITIES);
+export type VideoContentPriority = z.infer<typeof VideoContentPrioritySchema>;
+
+export const DEFAULT_VIDEO_CONTENT_PRIORITIES: VideoContentPriority[] = [
+  'OFFICIAL_MV',
+  'STUDIO_AUDIO',
+];
+
+/**
+ * Resolves the ordered, coexisting video content priorities from VideoMatchOptions.
+ * - Explicit `contentPriorities` array takes precedence (deduplicated; empty array = ANY).
+ * - Legacy rules without `contentPriorities` derive seamlessly from `contentMode`.
+ */
+export function resolveVideoContentPriorities(
+  options?: Pick<VideoMatchOptions, 'contentMode' | 'contentPriorities'> | null,
+): VideoContentPriority[] {
+  if (Array.isArray(options?.contentPriorities)) {
+    const seen = new Set<VideoContentPriority>();
+    const result: VideoContentPriority[] = [];
+    for (const p of options.contentPriorities) {
+      if (
+        (p === 'OFFICIAL_MV' || p === 'STUDIO_AUDIO' || p === 'LIVE_PERFORMANCE') &&
+        !seen.has(p)
+      ) {
+        seen.add(p);
+        result.push(p);
+      }
+    }
+    return result;
+  }
+
+  const mode = options?.contentMode;
+  if (mode === 'ANY') return [];
+  if (mode === 'OFFICIAL_MV') return ['OFFICIAL_MV'];
+  if (mode === 'LIVE_PERFORMANCE') return ['LIVE_PERFORMANCE'];
+  if (mode === 'STUDIO_AUDIO') return ['STUDIO_AUDIO'];
+  return [...DEFAULT_VIDEO_CONTENT_PRIORITIES];
+}
+
 export const VideoMinQualitySchema = z.enum(['ANY', 'HD_720P', 'FHD_1080P']);
 export type VideoMinQuality = z.infer<typeof VideoMinQualitySchema>;
 
@@ -52,6 +96,7 @@ export type PreferredCreator = z.infer<typeof PreferredCreatorSchema>;
 
 export const VideoMatchOptionsSchema = z.object({
   contentMode: VideoContentModeSchema.optional().default('STUDIO_AUDIO'),
+  contentPriorities: z.array(VideoContentPrioritySchema).max(3).optional(),
   preferOfficialLabels: z.boolean().optional().default(true),
   preferredCreators: z.array(PreferredCreatorSchema).max(30).optional().default([]),
   blockedCreators: z.array(PreferredCreatorSchema).max(50).optional().default([]),

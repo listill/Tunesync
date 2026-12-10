@@ -1,5 +1,6 @@
 import {
   isVideoPlatform,
+  resolveVideoContentPriorities,
   type AiSettings,
   type CanonicalTrack,
   type ClassifierSource,
@@ -571,8 +572,11 @@ function scoreCandidates(params: {
   const scored: Array<{
     candidate: MatchCandidate;
     preferredRank: number | null;
+    contentPriorityRank: number | null;
     isArtistOwnChannel: boolean;
+    isOfficialOriginal: boolean;
     rawTotal: number;
+    viewCount: number;
   }> = [];
   for (const cand of rawCandidates) {
     if (cand.availability === 'UNAVAILABLE') {
@@ -703,8 +707,11 @@ function scoreCandidates(params: {
 
     scored.push({
       preferredRank: videoEval?.preferredRank ?? null,
+      contentPriorityRank: videoEval?.contentPriorityRank ?? null,
       isArtistOwnChannel: Boolean(videoEval?.isArtistOwnChannel),
+      isOfficialOriginal: Boolean(videoEval?.isOfficialOriginal),
       rawTotal,
+      viewCount: cand.videoViewCount ?? 0,
       candidate: {
         track: {
           ...cand,
@@ -724,16 +731,27 @@ function scoreCandidates(params: {
     const scoreDiff = b.candidate.score - a.candidate.score;
     if (Math.abs(scoreDiff) > 0.015) return scoreDiff;
     // Break near-ties (e.g. multiple 100%-clamped high-confidence candidates) by explicit creator rank,
-    // then artist's own official channel, then uncapped raw score.
+    // official original authority, coexisting content priority rank, artist's own channel,
+    // uncapped raw score, and view count.
     if (a.preferredRank !== null || b.preferredRank !== null) {
       const rankA = a.preferredRank ?? Number.POSITIVE_INFINITY;
       const rankB = b.preferredRank ?? Number.POSITIVE_INFINITY;
       if (rankA !== rankB) return rankA - rankB;
     }
+    if (a.isOfficialOriginal !== b.isOfficialOriginal) {
+      return Number(b.isOfficialOriginal) - Number(a.isOfficialOriginal);
+    }
+    if (a.contentPriorityRank !== null || b.contentPriorityRank !== null) {
+      const pA = a.contentPriorityRank ?? Number.POSITIVE_INFINITY;
+      const pB = b.contentPriorityRank ?? Number.POSITIVE_INFINITY;
+      if (pA !== pB) return pA - pB;
+    }
     if (a.isArtistOwnChannel !== b.isArtistOwnChannel) {
       return Number(b.isArtistOwnChannel) - Number(a.isArtistOwnChannel);
     }
-    return b.rawTotal - a.rawTotal;
+    const rawDiff = b.rawTotal - a.rawTotal;
+    if (Math.abs(rawDiff) > 0.005) return rawDiff;
+    return b.viewCount - a.viewCount;
   });
   return scored.map((entry) => entry.candidate);
 }
@@ -902,13 +920,18 @@ export async function matchTrackAcrossPlatforms(params: {
 
   const sourceCls = classifyTrackByRules(matchingSourceTrack);
   const resolvedPolicy = resolveVersionPolicy(policy, sourceCls.versionType);
+  const videoPriorities = targetIsVideo ? resolveVideoContentPriorities(videoOptions) : [];
   const desiredVersion: TrackVersionType | 'ANY' =
-    targetIsVideo && videoOptions?.contentMode
-      ? videoOptions.contentMode === 'LIVE_PERFORMANCE'
-        ? 'LIVE'
-        : videoOptions.contentMode === 'STUDIO_AUDIO'
-          ? 'STUDIO'
-          : 'ANY'
+    targetIsVideo && videoOptions
+      ? videoPriorities.length === 0
+        ? 'ANY'
+        : videoPriorities.includes('LIVE_PERFORMANCE') &&
+            !videoPriorities.includes('STUDIO_AUDIO') &&
+            !videoPriorities.includes('OFFICIAL_MV')
+          ? 'LIVE'
+          : !videoPriorities.includes('LIVE_PERFORMANCE')
+            ? 'STUDIO'
+            : 'ANY'
       : resolvedPolicy.desiredVersion;
   const { allowFallback, needsCrossVersion } = resolvedPolicy;
   const llmEnabled = aiSettings.mode !== 'disabled';

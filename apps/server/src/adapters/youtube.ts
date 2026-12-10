@@ -1,4 +1,9 @@
-import type { CanonicalTrack, DeadTrackReason, PlaylistSummary } from '@tunesync/shared';
+import {
+  resolveVideoContentPriorities,
+  type CanonicalTrack,
+  type DeadTrackReason,
+  type PlaylistSummary,
+} from '@tunesync/shared';
 import {
   computeTrackListFingerprint,
   fetchWithRetry,
@@ -1058,28 +1063,68 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       }
     }
 
-    // 2. Content-mode tailored query
-    const modeSuffix =
-      videoOpts?.contentMode === 'OFFICIAL_MV'
-        ? ' Official MV'
-        : videoOpts?.contentMode === 'LIVE_PERFORMANCE'
-          ? ' Live'
-          : videoOpts?.contentMode === 'STUDIO_AUDIO'
-            ? ' Official Audio'
-            : '';
+    // 2. Content-priority aware search:
+    // On YouTube, clean "Artist Title" reliably surfaces official artist/label MVs and "- Topic" studio audio together.
+    // Previously appending "Official Audio" in STUDIO_AUDIO mode hid official MVs completely.
+    const priorities = resolveVideoContentPriorities(videoOpts);
+    const liveOnly =
+      priorities.length === 1 && priorities[0] === 'LIVE_PERFORMANCE';
+    const mvOnly =
+      priorities.length === 1 && priorities[0] === 'OFFICIAL_MV';
 
-    if (collected.length < limit) {
-      const res = await this.searchRawVideos(account, `${baseQuery}${modeSuffix}`.trim(), limit);
-      pushUnique(res);
-    }
-
-    // 3. Plain fallback query if mode-suffixed search returned too few items
-    if (modeSuffix && collected.length < Math.min(4, limit)) {
-      try {
+    if (liveOnly) {
+      if (collected.length < limit) {
+        const res = await this.searchRawVideos(account, `${baseQuery} Live`.trim(), limit);
+        pushUnique(res);
+      }
+      if (collected.length < Math.min(4, limit)) {
+        try {
+          const res = await this.searchRawVideos(account, baseQuery, limit);
+          pushUnique(res);
+        } catch {
+          // ignore fallback error
+        }
+      }
+    } else if (mvOnly) {
+      if (collected.length < limit) {
+        const res = await this.searchRawVideos(account, `${baseQuery} Official MV`.trim(), limit);
+        pushUnique(res);
+      }
+      const hasOfficialHit = collected.some((c) => Boolean(c.isOfficialChannel));
+      if (!hasOfficialHit || collected.length < Math.min(4, limit)) {
+        try {
+          const res = await this.searchRawVideos(account, baseQuery, limit);
+          pushUnique(res);
+        } catch {
+          // ignore fallback error
+        }
+      }
+    } else {
+      // Coexisting priorities (e.g. OFFICIAL_MV + STUDIO_AUDIO) or STUDIO_AUDIO / ANY:
+      // Always run the clean query first so Official MVs and Official Topic Audio both enter the candidate pool!
+      if (collected.length < limit) {
         const res = await this.searchRawVideos(account, baseQuery, limit);
         pushUnique(res);
-      } catch {
-        // ignore fallback error
+      }
+      // If #1 priority is LIVE_PERFORMANCE (coexisting with MV/Studio), also enrich with Live query
+      if (priorities[0] === 'LIVE_PERFORMANCE' && collected.length < limit) {
+        try {
+          const res = await this.searchRawVideos(account, `${baseQuery} Live`.trim(), 6);
+          pushUnique(res);
+        } catch {
+          // ignore fallback error
+        }
+      } else if (
+        priorities[0] === 'STUDIO_AUDIO' &&
+        !collected.some((c) => Boolean(c.isOfficialChannel)) &&
+        collected.length < limit
+      ) {
+        try {
+          const res = await this.searchRawVideos(account, `${baseQuery} Official Audio`.trim(), 6);
+          pushUnique(res);
+        } catch {
+          // ignore fallback error
+        }
       }
     }
 

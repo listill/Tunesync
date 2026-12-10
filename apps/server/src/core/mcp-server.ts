@@ -427,7 +427,7 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
         excludeKeywords: z.string().optional(),
         deleteCircuitRatio: z.number().int().min(5).max(100).optional().default(30),
         videoOptions: VideoMatchOptionsSchema.optional().describe(
-          'Optional video matching preferences when targeting bilibili or youtube (contentMode, preferOfficialLabels, preferredCreators, strictCreatorsOnly, preferSinglePart)',
+          'Optional video matching preferences when targeting bilibili or youtube (contentPriorities, contentMode, preferOfficialLabels, preferredCreators, blockedCreators, strictCreatorsOnly, preferSinglePart, minQuality)',
         ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
