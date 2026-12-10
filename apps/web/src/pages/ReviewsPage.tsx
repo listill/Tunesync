@@ -88,15 +88,15 @@ function normCompareText(s: string): string {
 
 function compareArtists(
   sourceArtists: string[],
-  candidateArtists: string[],
+  candidate: CanonicalTrack,
   reason?: string | null,
 ): 'match' | 'knockoff' | 'diff' {
   if (reason && /山寨|同音|形近|黑名单|knockoff|homophone|lookalike/i.test(reason)) {
     return 'knockoff';
   }
   const srcNorms = sourceArtists.map(normCompareText).filter(Boolean);
-  const candNorms = candidateArtists.map(normCompareText).filter(Boolean);
-  if (srcNorms.length === 0 || candNorms.length === 0) return 'diff';
+  const candNorms = candidate.artists.map(normCompareText).filter(Boolean);
+  if (srcNorms.length === 0) return 'diff';
   for (const s of srcNorms) {
     for (const c of candNorms) {
       if (s === c) return 'match';
@@ -104,6 +104,18 @@ function compareArtists(
         return 'match';
       }
     }
+  }
+  // On video platforms (Bilibili / YouTube), the uploader is often a music channel while the artist is in the video title
+  if (isVideoPlatform(candidate.platform)) {
+    const normTitle = normCompareText(candidate.title);
+    if (srcNorms.some((s) => s.length >= 2 && normTitle.includes(s))) {
+      return 'match';
+    }
+  }
+  // Also respect high backend artist similarity (e.g. cross-script alias match like 陈势安 <-> Andrew Tan)
+  const backendArtistPct = reason?.match(/(?:歌手|Artist)\s*(\d+)%/i);
+  if (backendArtistPct?.[1] && Number(backendArtistPct[1]) >= 85) {
+    return 'match';
   }
   return 'diff';
 }
@@ -773,7 +785,7 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
   };
 
   const renderCandidateDiffBadges = (source: CanonicalTrack, cand: MatchCandidate) => {
-    const artistState = compareArtists(source.artists, cand.track.artists, cand.reason);
+    const artistState = compareArtists(source.artists, cand.track, cand.reason);
     const albumMatched = compareAlbums(source.album, cand.track.album);
     const deltaSec =
       source.durationMs && cand.track.durationMs
@@ -1630,37 +1642,39 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                               className="px-3.5 py-3 space-y-2.5 hover:bg-slate-50/80 dark:hover:bg-zinc-800/40"
                             >
                               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1 space-y-1.5">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="inline-flex items-center justify-center size-5 rounded bg-slate-100 dark:bg-zinc-800 text-[10.5px] font-mono text-slate-500 dark:text-zinc-400 shrink-0">
-                                      {idx + 1}
-                                    </span>
-                                    <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words">
-                                      {cand.track.title}
-                                    </span>
-                                    <VersionBadge version={cand.versionType} />
-                                    <Pill tone={getScoreTone(cand.score)} mono>
-                                      {t('reviews.match', {
-                                        value: (cand.score * 100).toFixed(0),
-                                      })}
-                                    </Pill>
-                                    <span className="text-[11.5px] text-slate-400 dark:text-zinc-500 font-mono">
-                                      {formatDuration(cand.track.durationMs)}
-                                    </span>
-                                  </div>
-
-                                  <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                                    {cand.track.artists.join(' / ')}
-                                    {cand.track.album ? ` · ${cand.track.album}` : ''}
-                                  </div>
-
-                                  {renderCandidateDiffBadges(item.sourceTrack, cand)}
-
-                                  {cand.reason && (
-                                    <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
-                                      {localizeMatchReason(cand.reason, isEn)}
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded bg-slate-100 dark:bg-zinc-800 text-[10.5px] font-mono font-medium text-slate-500 dark:text-zinc-400 shrink-0 mt-0.5 tabular-nums">
+                                    {idx + 1}
+                                  </span>
+                                  <div className="min-w-0 flex-1 space-y-1.5">
+                                    <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+                                      <span className="text-[13px] font-medium text-slate-900 dark:text-zinc-100 break-words leading-snug">
+                                        {cand.track.title}
+                                      </span>
+                                      <VersionBadge version={cand.versionType} />
+                                      <Pill tone={getScoreTone(cand.score)} mono>
+                                        {t('reviews.match', {
+                                          value: (cand.score * 100).toFixed(0),
+                                        })}
+                                      </Pill>
+                                      <span className="text-[11.5px] text-slate-400 dark:text-zinc-500 font-mono">
+                                        {formatDuration(cand.track.durationMs)}
+                                      </span>
                                     </div>
-                                  )}
+
+                                    <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                                      {cand.track.artists.join(' / ')}
+                                      {cand.track.album ? ` · ${cand.track.album}` : ''}
+                                    </div>
+
+                                    {renderCandidateDiffBadges(item.sourceTrack, cand)}
+
+                                    {cand.reason && (
+                                      <div className="text-[11.5px] text-slate-400 dark:text-zinc-500 leading-relaxed">
+                                        {localizeMatchReason(cand.reason, isEn)}
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
