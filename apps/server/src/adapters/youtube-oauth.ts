@@ -407,11 +407,11 @@ export async function listYouTubeOAuthPlaylists(
     if (!pageToken) break;
   }
 
-  // Also include Liked Videos (LL) as a read-only source option (supported by playlistItems.list)
+  // Also include Liked Videos (LL) strictly as a read-only source option (never as a writable target)
   const likedLabel =
     account.platform === 'youtube_music' ? '喜欢的音乐 (Liked / LL)' : '赞过的视频 (Liked / LL)';
   if (!result.some((p) => p.id === 'LL')) {
-    result.push({ id: 'LL', name: likedLabel });
+    result.push({ id: 'LL', name: likedLabel, editable: false });
   }
 
   return result;

@@ -599,15 +599,16 @@ function parsePlaylistCard(renderer: JsonObj): PlaylistSummary | null {
   const countMatch = subtitleText.match(/(\d[\d,]*)\s*(?:songs|tracks|首|videos)/i);
   const trackCount = countMatch?.[1] ? Number(countMatch[1].replace(/,/g, '')) : undefined;
 
-  // Detect editability: LM (Liked Music) or cards whose menu contains delete/edit playlist actions
+  // Detect editability: self-created playlists only.
+  // LM (Liked Music) is intentionally marked editable: false so users never accidentally mass-like
+  // hundreds of tracks into their shared YouTube/YTM Likes feed (which cannot be bulk-cleared in UI).
   const menuActions: JsonObj[] = [];
   collectByKey(renderer.menu, 'deletePlaylistEndpoint', menuActions);
   collectByKey(renderer.menu, 'playlistEditorEndpoint', menuActions);
   const isLikedMusic = id === 'LM';
   const editable =
-    isLikedMusic ||
-    menuActions.length > 0 ||
-    id.startsWith('PL');
+    !isLikedMusic &&
+    (menuActions.length > 0 || id.startsWith('PL'));
 
   return {
     id,

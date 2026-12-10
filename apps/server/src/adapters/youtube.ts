@@ -738,9 +738,9 @@ export class YouTubeAdapter implements MusicPlatformAdapter<YouTubeCredentials> 
       {
         id: 'LL',
         name: '赞过的视频 (Liked Videos)',
-        description: 'YouTube 赞过的视频列表',
+        description: 'YouTube 赞过的视频列表（仅建议作为源读取，不推荐作为目标批量点赞）',
         isPublic: false,
-        editable: true,
+        editable: false,
       },
     ];
     const byId = new Map<string, PlaylistSummary>(playlists.map((p) => [p.id, p]));

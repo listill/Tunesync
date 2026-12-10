@@ -1456,6 +1456,12 @@ export function RulesPage({
   const hasReadOnlyTarget = targets.some((t) =>
     isPublicOnlyAccount(accounts.find((a) => a.id === t.accountId)),
   );
+  const hasYouTubeLikedTarget = targets.some((t) => {
+    const acc = accounts.find((a) => a.id === t.accountId);
+    if (!acc || (acc.platform !== 'youtube' && acc.platform !== 'youtube_music')) return false;
+    const norm = normalizePlaylistInput(acc.platform, t.playlistId);
+    return /^(ll|vlll|lm|vllm|liked)$/i.test(norm);
+  });
   const hasAppleDeleteSide =
     (syncMode === 'MIRROR' || syncMode === 'BIDIRECTIONAL') &&
     (targets.some((t) => accounts.find((a) => a.id === t.accountId)?.platform === 'apple_music') ||
@@ -2065,6 +2071,14 @@ export function RulesPage({
               />
             )}
 
+            {hasYouTubeLikedTarget && (
+              <AlertBanner
+                tone="warning"
+                title={t('rules.youtubeLikedTargetWarnTitle')}
+                description={t('rules.youtubeLikedTargetWarnDesc')}
+              />
+            )}
+
             {hasAppleDeleteSide && (
               <AlertBanner
                 tone="info"
@@ -2538,6 +2552,13 @@ export function RulesPage({
         ];
         const editSourceReadOnlyBi =
           editSyncMode === 'BIDIRECTIONAL' && isPublicOnlyAccount(editSrcAcc);
+        const editHasYouTubeLikedTarget = Boolean(
+          editDstAcc &&
+            (editDstAcc.platform === 'youtube' || editDstAcc.platform === 'youtube_music') &&
+            /^(ll|vlll|lm|vllm|liked)$/i.test(
+              normalizePlaylistInput(editDstAcc.platform, editTargetPlaylistId),
+            ),
+        );
         const editHasAppleDelete =
           (editSyncMode === 'MIRROR' || editSyncMode === 'BIDIRECTIONAL') &&
           (editDstAcc?.platform === 'apple_music' ||
@@ -2682,6 +2703,14 @@ export function RulesPage({
                           ? getPlatformLabel(editSrcAcc.platform, isEn)
                           : t('common.thisPlatform'),
                       })}
+                    />
+                  )}
+
+                  {editHasYouTubeLikedTarget && (
+                    <AlertBanner
+                      tone="warning"
+                      title={t('rules.youtubeLikedTargetWarnTitle')}
+                      description={t('rules.youtubeLikedTargetWarnDesc')}
                     />
                   )}
 

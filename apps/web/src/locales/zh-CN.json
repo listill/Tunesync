@@ -2172,6 +2172,8 @@
   "rules.videoOptions.subtitle": "针对 Bilibili / YouTube 设定内容形态与偏好创作者，自动优先官方版权号并过滤翻唱与合集。",
   "rules.videoOptions.title": "视频音乐匹配偏好",
   "rules.viewDuplicateAlternateEdition": "点击查看重复/多版本副本明细并清理或转存",
+  "rules.youtubeLikedTargetWarnDesc": "YouTube 与 YouTube Music 的点赞列表互通，且官方不支持批量清空或删除，批量同步极易污染你的点赞与推荐。建议改为选择或一键新建专属自建播放列表（例如「我的同步歌单」）。",
+  "rules.youtubeLikedTargetWarnTitle": "不建议将「赞过的视频 / 顶过的音乐」(LL / LM) 设为同步目标",
   "scrobble.activityDesc": "按时间窗口统计的真实播放频次分布",
   "scrobble.activityTitle": "听歌活跃趋势",
   "scrobble.connectDesc": "接入免费公开的听歌 Scrobble 记录，按真实播放频次洞察个人偏好，并一键生成「月度高频循环」「年度回味歌单」同步到任意已连接平台。",

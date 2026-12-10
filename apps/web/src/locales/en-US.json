@@ -2172,6 +2172,8 @@
   "rules.videoOptions.subtitle": "Tune content type and preferred creators for Bilibili / YouTube while prioritizing official labels and filtering covers.",
   "rules.videoOptions.title": "Video Music Matching Preferences",
   "rules.viewDuplicateAlternateEdition": "View duplicate / alternate edition tracks to clean up or copy",
+  "rules.youtubeLikedTargetWarnDesc": "YouTube and YouTube Music share liked music items and do not provide an official bulk-clear option. Create or choose a dedicated self-created playlist instead so it can be managed or replaced cleanly.",
+  "rules.youtubeLikedTargetWarnTitle": "Avoid syncing directly into Liked Videos / Liked Music (LL / LM)",
   "scrobble.activityDesc": "Actual play counts distributed across the selected time window",
   "scrobble.activityTitle": "Listening Activity Trend",
   "scrobble.connectDesc": "Connect your free public scrobble history to visualize real listening trends and generate Monthly Heavy Rotation or Yearly Rewind playlists synced to any platform.",
