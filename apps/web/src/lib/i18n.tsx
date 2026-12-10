@@ -323,6 +323,7 @@ export function localizeMatchReason(
     .replace(/疑似同音山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected homophone knockoff artist ($1)')
     .replace(/疑似增减字山寨\/翻唱歌手\(([^)]+)\)/g, 'Suspected extra/missing-char knockoff artist ($1)')
     .replace(/疑似形近\/差一字翻唱歌手\(([^)]+)\)/g, 'Suspected lookalike cover artist ($1)')
+    .replace(/疑似标点仿冒歌手\(([^)]+)\)/g, 'Suspected punctuation-impersonator artist ($1)')
     .replace(
       /同歌手不同曲目[（(]标题\s*(\d+)%\s*\/\s*歌手\s*(\d+)%[）)]/g,
       'Different song by same artist (Title $1% / Artist $2%)',
@@ -447,6 +448,10 @@ export function localizeAuditMessage(
     .replace(
       /歌手不一致[（(]源曲[：:]\s*(.+?)[，,]\s*当前[：:]\s*(.+?)[）)]/g,
       'Artist mismatch (source: $1, current: $2)',
+    )
+    .replace(
+      /合唱阵容缺失[（(]源曲为合唱[，,]\s*当前缺少[：:]\s*(.+?)[）)]/g,
+      'Missing duet artist (source is a duet; missing: $1)',
     )
     .replace(
       /源曲为录音室版[，,]\s*当前同步为伴奏\/混音版/g,

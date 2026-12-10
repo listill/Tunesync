@@ -37,6 +37,7 @@ import {
 import {
   artistSimilarity,
   buildArtistAliasLookup,
+  findMissingDuetArtists,
   getArtistAliases,
   isCrossScriptArtistPair,
   isKnownArtistName,
@@ -240,6 +241,18 @@ export function detectSuspectCoverOrSpam(
       );
     }
 
+    // Duet vs solo guard: if source is a multi-artist collaboration (e.g. 蔡依林 / 五月天)
+    // and target dropped a lead artist into a solo version (e.g. 五月天), flag as mapping mismatch.
+    const missingDuetArtists =
+      !isrcMatched && !isVideoPlatform(item.platform) && artSim >= 0.35
+        ? findMissingDuetArtists(srcTrackLike, cleanedTarget, [], customAliasLookup)
+        : [];
+    if (missingDuetArtists.length > 0) {
+      mismatchFlags.push(
+        `合唱阵容缺失（源曲为合唱，当前缺少：${missingDuetArtists.join(' / ')}）`,
+      );
+    }
+
     if (isVersionConflict) {
       mismatchFlags.push('源曲为录音室版，当前同步为伴奏/混音版');
     }
@@ -259,9 +272,15 @@ export function detectSuspectCoverOrSpam(
         item.versionType === 'LIVE' ||
         ((src.versionType === 'REMIX' || srcRuleVer === 'REMIX') && item.versionType === 'STUDIO');
       let maxAllowedSec = 35;
-      if (isIntentionalCrossVersion && sameArtistStrong && titleStrongMatch && suspectFlags.length === 0) {
-        // Legitimate Live <-> Studio or Remix -> Studio sync of the exact same artist & song
-        maxAllowedSec = 150;
+      if (
+        isIntentionalCrossVersion &&
+        sameArtistStrong &&
+        missingDuetArtists.length === 0 &&
+        titleStrongMatch &&
+        suspectFlags.length === 0
+      ) {
+        // Legitimate same-lineup Live <-> Studio or Remix -> Studio sync of the exact same song
+        maxAllowedSec = 180;
       } else if (
         sameArtistStrong &&
         titleStrongMatch &&
@@ -474,6 +493,39 @@ export function analyzeTrackBucketForAudit(
     return stringSimilarity(a.pairedSourceCoreTitle, b.pairedSourceCoreTitle) < 0.55;
   };
 
+  const SOLO_EDITION_RE = /(?:独唱版|\bsolo\s*version\b)/i;
+  const DUET_EDITION_RE = /(?:合唱版|对唱版|\bduet\s*version\b)/i;
+
+  const haveDuetVsSoloDistinction = (
+    a: (typeof analyzed)[number],
+    b: (typeof analyzed)[number],
+  ): boolean => {
+    if (a.item.trackId === b.item.trackId) return false;
+    // Explicit solo vs duet title edition markers (e.g. 千里之外 vs 千里之外 (独唱版))
+    const aSolo = SOLO_EDITION_RE.test(a.item.title);
+    const bSolo = SOLO_EDITION_RE.test(b.item.title);
+    const aDuet = DUET_EDITION_RE.test(a.item.title);
+    const bDuet = DUET_EDITION_RE.test(b.item.title);
+    if (aSolo !== bSolo || aDuet !== bDuet) return true;
+
+    const trackA: CanonicalTrack = {
+      platform: a.item.platform,
+      trackId: a.item.trackId,
+      title: a.item.title,
+      artists: a.effectiveArtists,
+    };
+    const trackB: CanonicalTrack = {
+      platform: b.item.platform,
+      trackId: b.item.trackId,
+      title: b.item.title,
+      artists: b.effectiveArtists,
+    };
+    return (
+      findMissingDuetArtists(trackA, trackB, [], customAliasLookup).length > 0 ||
+      findMissingDuetArtists(trackB, trackA, [], customAliasLookup).length > 0
+    );
+  };
+
   // 3) Same coreTitle inside same playlist
   for (const [coreTitle, idxs] of byCoreTitle.entries()) {
     if (idxs.length < 2) continue;
@@ -500,6 +552,11 @@ export function analyzeTrackBucketForAudit(
           b.suspectFlags.length > 0 ||
           a.mismatchFlags.length > 0 ||
           b.mismatchFlags.length > 0;
+
+        if (!eitherSuspect && haveDuetVsSoloDistinction(a, b)) {
+          // Keep intentional duet vs solo editions separate (e.g. 蔡依林/五月天 玫瑰少年 vs 五月天 玫瑰少年)
+          continue;
+        }
 
         if (artSim >= 0.7 || crossScriptCloseDur) {
           if (a.item.versionType === b.item.versionType) {
@@ -534,6 +591,12 @@ export function analyzeTrackBucketForAudit(
         const a = analyzed[i]!;
         const b = analyzed[j]!;
         if (haveDistinctPairedSources(a, b)) continue;
+        const eitherSuspect =
+          a.suspectFlags.length > 0 ||
+          b.suspectFlags.length > 0 ||
+          a.mismatchFlags.length > 0 ||
+          b.mismatchFlags.length > 0;
+        if (!eitherSuspect && haveDuetVsSoloDistinction(a, b)) continue;
         if (a.coreTitle.length < 3 || b.coreTitle.length < 3) continue;
         const sim = stringSimilarity(a.coreTitle, b.coreTitle);
         if (sim >= 0.88) {

@@ -2549,5 +2549,106 @@ describe('Library Audit: Duplicate, Similar, Low-Quality Cover & Batch Removal',
       },
     ]);
     expect(ytGroups).toHaveLength(0);
+
+    // 4) Duet vs Solo distinction in library audit:
+    // - Same playlist holding both a duet ("蔡依林 / 五月天 - 玫瑰少年 (Live)") and a solo ("五月天 - 玫瑰少年")
+    //   must NOT be merged as duplicate / similar variant.
+    // - Explicit solo edition ("千里之外 (独唱版)") vs duet ("千里之外") must NOT be merged as duplicate.
+    // - However, a duet source track that was previously synced into a solo target track MUST be flagged as MAPPING_MISMATCH!
+    const duetCoexistGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'sp:rose-duet',
+        platform: 'spotify',
+        trackId: 'rose-duet',
+        title: '玫瑰少年 (Live)',
+        artists: ['蔡依林', '五月天'],
+        durationMs: 235_000,
+        versionType: 'LIVE',
+        canRemove: true,
+      },
+      {
+        key: 'sp:rose-solo',
+        platform: 'spotify',
+        trackId: 'rose-solo',
+        title: '玫瑰少年',
+        artists: ['五月天'],
+        durationMs: 235_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+      },
+      {
+        key: 'sp:qlzw-duet',
+        platform: 'spotify',
+        trackId: 'qlzw-duet',
+        title: '千里之外',
+        artists: ['周杰伦', '费玉清'],
+        durationMs: 256_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+      },
+      {
+        key: 'sp:qlzw-solo',
+        platform: 'spotify',
+        trackId: 'qlzw-solo',
+        title: '千里之外 (独唱版)',
+        artists: ['周杰伦'],
+        durationMs: 256_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+      },
+    ]);
+    expect(duetCoexistGroups).toHaveLength(0);
+
+    // Same-lineup solo Studio vs solo Live SHOULD still be detected as SIMILAR_VARIANT
+    const sameSoloGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'sp:rose-solo-1',
+        platform: 'spotify',
+        trackId: 'rose-solo-1',
+        title: '玫瑰少年',
+        artists: ['五月天'],
+        durationMs: 235_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+      },
+      {
+        key: 'sp:rose-solo-2',
+        platform: 'spotify',
+        trackId: 'rose-solo-2',
+        title: '玫瑰少年 (Live)',
+        artists: ['五月天'],
+        durationMs: 245_000,
+        versionType: 'LIVE',
+        canRemove: true,
+      },
+    ]);
+    expect(sameSoloGroups).toHaveLength(1);
+    expect(sameSoloGroups[0]!.category).toBe('SIMILAR_VARIANT');
+
+    // Synced mapping mismatch: duet source synced to solo target is flagged as MAPPING_MISMATCH
+    const duetDowngradeGroups = analyzeTrackBucketForAudit([
+      {
+        key: 'sp:rose-downgraded',
+        platform: 'spotify',
+        trackId: 'rose-downgraded',
+        title: '玫瑰少年',
+        artists: ['五月天'],
+        durationMs: 235_000,
+        versionType: 'STUDIO',
+        canRemove: true,
+        pairedSource: {
+          platform: 'qqmusic',
+          trackId: 'qq-rose-duet',
+          title: '玫瑰少年 (Live)',
+          artists: ['蔡依林', '五月天'],
+          durationMs: 235_000,
+          versionType: 'LIVE',
+        },
+      },
+    ]);
+    expect(duetDowngradeGroups).toHaveLength(1);
+    expect(duetDowngradeGroups[0]!.category).toBe('MAPPING_MISMATCH');
+    expect(duetDowngradeGroups[0]!.summary).toContain('合唱阵容缺失');
+    expect(duetDowngradeGroups[0]!.summary).toContain('蔡依林');
   });
 });
