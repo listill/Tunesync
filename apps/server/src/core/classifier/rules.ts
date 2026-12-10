@@ -41,13 +41,14 @@ const LIVE_TITLE_FALSE_POSITIVES = [
 ];
 
 const INSTRUMENTAL_PATTERNS = [
-  /[\(（\[【\s\-–—](?:伴奏|纯音乐|消音|无损伴奏|原版伴奏|和声伴奏|钢琴|八音盒|铃声)版?(?:[\)）\]】\s]|$)/i,
+  /(?:伴奏|纯音乐|消音版?|卡拉\s*ok|\bktv\s*版)/i,
+  /[\(（\[【\s\-–—|/／·•+＋](?:钢琴|八音盒|铃声)版?(?:[\)）\]】\s|/／·•+＋]|$)/i,
   /\b(?:instrumental|karaoke|off\s*vocal|backing\s*track|minus\s*one|piano\s*cover)\b/i,
   /\b(?:type|trap|hip-?hop|rap|drill|lo-?fi|r&b|boom\s*bap|free)(?:\s*\/\s*(?:trap|hip-?hop|rap|drill|lo-?fi|r&b))*\s+beats?\b/i,
 ];
 
 const REMIX_PATTERNS = [
-  /[\(（\[【\s\-–—](?:dj版|dj[^\s)）\]】]*版|电音版|串烧|慢摇|加速版|降速版|降调版|升调版|(?:0\.\d+|1\.\d+)x\s*(?:版|降速|加速)?|remix)(?:[\)）\]】\s]|$)/i,
+  /[\(（\[【\s\-–—|/／·•+＋](?:dj版|dj[^\s)）\]】]*版|电音版|咚鼓版|串烧|慢摇|加速版|降速版|降调[^\s)）\]】]*版|升调[^\s)）\]】]*版|(?:0\.\d+|1\.\d+)x\s*(?:版|降速|加速)?|remix)(?:[\)）\]】\s|/／·•+＋]|伴奏|$)/i,
   /\b(?:remix|bootleg|mashup|club\s*mix|extended\s*mix|radio\s*edit|sped\s*up|slowed|reverb|8d\s*audio)\b/i,
   /(?:0\.\d+|1\.\d+)x\s*(?:降速|加速)/i,
 ];

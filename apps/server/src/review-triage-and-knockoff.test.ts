@@ -1512,5 +1512,65 @@ describe('Review Bucketing, Server-Side Pagination, Block Artist & AI Batch Tria
         'STUDIO',
       ),
     ).toBe(true);
+
+    // 5. Compound instrumental & DJ-instrumental suffixes ("(Live|伴奏)", "- DJ阿哲+咚鼓版伴奏")
+    const djInst = makeTrack({
+      platform: 'spotify',
+      trackId: 'dj-inst',
+      title: '第一深情 - DJ阿哲+咚鼓版伴奏',
+      artists: ['李雨霏', '阿越'],
+      durationMs: 219_000,
+    });
+    const liveInst = makeTrack({
+      platform: 'netease',
+      trackId: 'live-inst',
+      title: '曾经是情侣 (Live|伴奏)',
+      artists: ['梁博'],
+      album: '我是唱作人 第4期',
+      durationMs: 403_000,
+      isrc: 'CNTEST0001',
+    });
+    expect(classifyTrackByRules(djInst).versionType).toBe('INSTRUMENTAL');
+    expect(classifyTrackByRules(liveInst).versionType).toBe('INSTRUMENTAL');
+    expect(
+      isUnwantedSpamCandidate(
+        makeTrack({ platform: 'qqmusic', trackId: 'dysq', title: '第一深情', artists: ['李雨霏', '阿越'] }),
+        djInst,
+        'STUDIO',
+      ),
+    ).toBe(true);
+    expect(
+      isUnwantedSpamCandidate(
+        makeTrack({
+          platform: 'qqmusic',
+          trackId: 'cjsql',
+          title: '曾经是情侣 (Live)',
+          artists: ['梁博'],
+          isrc: 'CNTEST0001',
+        }),
+        liveInst,
+        'LIVE',
+      ),
+    ).toBe(true);
+
+    // Even if a label lazily reused the vocal ISRC on "(Live|伴奏)", scoreCandidates must reject it
+    const scoredIsrcInst = scoreCandidates({
+      sourceTrack: makeTrack({
+        platform: 'qqmusic',
+        trackId: 'cjsql-src',
+        title: '曾经是情侣 (Live)',
+        artists: ['梁博'],
+        isrc: 'CNTEST0001',
+        durationMs: 403_000,
+        versionType: 'LIVE',
+      }),
+      rawCandidates: [liveInst],
+      desiredVersion: 'LIVE',
+      needsCrossVersion: false,
+      usedIsrcExactHit: true,
+      dynamicAliases: [],
+      llmEnabled: false,
+    });
+    expect(scoredIsrcInst).toHaveLength(0);
   });
 });

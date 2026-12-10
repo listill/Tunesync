@@ -943,7 +943,13 @@ export function scoreCandidates(params: {
       usedIsrcExactHit &&
       Boolean(cand.isrc) &&
       cand.isrc?.toUpperCase() === sourceTrack.isrc?.toUpperCase();
-    if (!isrcMatched && isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType)) {
+    const isHardInstrumentalConflict =
+      cls.versionType === 'INSTRUMENTAL' &&
+      classifyTrackByRules(sourceTrack).versionType !== 'INSTRUMENTAL';
+    if (
+      isHardInstrumentalConflict ||
+      (!isrcMatched && isUnwantedSpamCandidate(sourceTrack, cand, cls.versionType))
+    ) {
       continue;
     }
 
