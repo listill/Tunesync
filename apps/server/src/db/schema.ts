@@ -311,6 +311,9 @@ export const artistDiscoveryCache = sqliteTable('artist_discovery_cache', {
 
 export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
   id: text('id').primaryKey(),
+  status: text('status').notNull().default('READY'), // 'GENERATING' | 'READY' | 'FAILED'
+  progressMessage: text('progress_message'),
+  errorMessage: text('error_message'),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
   tasteAnalysis: text('taste_analysis').notNull().default(''),

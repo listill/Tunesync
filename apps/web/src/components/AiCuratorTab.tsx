@@ -225,6 +225,48 @@ export function AiCuratorTab({
     void loadData();
   }, [loadData]);
 
+  // Auto-poll while any playlist record is still generating in the background
+  const hasGenerating = useMemo(
+    () => history.some((p) => p.status === 'GENERATING'),
+    [history],
+  );
+  const prevStatusMapRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    const nextMap = new Map<string, string>();
+    for (const pl of history) {
+      const st = pl.status ?? 'READY';
+      const prevSt = prevStatusMapRef.current.get(pl.id);
+      if (prevSt === 'GENERATING' && st === 'READY') {
+        onNotify(
+          t('aiCurator.generatedSuccess', {
+            title: pl.title,
+            count: pl.verifiedCount,
+          }),
+        );
+      } else if (prevSt === 'GENERATING' && st === 'FAILED') {
+        onNotify(pl.errorMessage || t('aiCurator.failedCardTitle'), true);
+      }
+      nextMap.set(pl.id, st);
+    }
+    prevStatusMapRef.current = nextMap;
+  }, [history, onNotify, t]);
+
+  useEffect(() => {
+    if (!hasGenerating) return;
+    const timer = window.setInterval(() => {
+      void api
+        .getAiCuratorHistory(30)
+        .then((hist) => {
+          setHistory(hist.playlists);
+        })
+        .catch(() => {
+          // keep polling
+        });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasGenerating]);
+
   const selectedPlaylist = useMemo(
     () => history.find((p) => p.id === selectedId) ?? history[0] ?? null,
     [history, selectedId],
@@ -301,7 +343,7 @@ export function AiCuratorTab({
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      const created = await api.generateAiCuratedPlaylist({
+      const pending = await api.startAiCuratedPlaylist({
         languages,
         eras,
         genres,
@@ -312,15 +354,9 @@ export function AiCuratorTab({
         trackCount,
         customPrompt: customPrompt.trim() || undefined,
       });
-      setHistory((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
-      setSelectedId(created.id);
-      setExportName(created.title);
-      onNotify(
-        t('aiCurator.generatedSuccess', {
-          title: created.title,
-          count: created.verifiedCount,
-        }),
-      );
+      setHistory((prev) => [pending, ...prev.filter((p) => p.id !== pending.id)]);
+      setSelectedId(pending.id);
+      onNotify(t('aiCurator.startedBackground'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -667,6 +703,8 @@ export function AiCuratorTab({
           </span>
           {history.map((pl) => {
             const active = selectedPlaylist?.id === pl.id;
+            const isGen = pl.status === 'GENERATING';
+            const isFail = pl.status === 'FAILED';
             return (
               <button
                 key={pl.id}
@@ -676,10 +714,16 @@ export function AiCuratorTab({
                   'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer shrink-0',
                   active
                     ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                    : isFail
+                      ? 'bg-rose-50/70 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-900/60 hover:border-rose-400'
+                      : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
                 )}
               >
-                <Sparkles className="size-3" />
+                {isGen ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3" />
+                )}
                 <span>{pl.title}</span>
                 <span
                   className={cn(
@@ -687,7 +731,11 @@ export function AiCuratorTab({
                     active ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
                   )}
                 >
-                  ({pl.verifiedCount})
+                  {isGen
+                    ? `(${t('aiCurator.statusGenerating')})`
+                    : isFail
+                      ? `(${t('aiCurator.statusFailed')})`
+                      : `(${pl.verifiedCount})`}
                 </span>
               </button>
             );
@@ -710,16 +758,25 @@ export function AiCuratorTab({
         <Card>
           <CardHeader
             title={selectedPlaylist.title}
-            description={selectedPlaylist.description}
+            description={selectedPlaylist.description || undefined}
             action={
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Pill tone="info">
                   <Sparkles className="size-3" />
                   {selectedPlaylist.modelName}
                 </Pill>
-                <Pill tone="success">
-                  {t('aiCurator.verifiedBadge', { count: selectedPlaylist.verifiedCount })}
-                </Pill>
+                {selectedPlaylist.status === 'GENERATING' ? (
+                  <Pill tone="warning">
+                    <Loader2 className="size-3 animate-spin" />
+                    {t('aiCurator.statusGenerating')}
+                  </Pill>
+                ) : selectedPlaylist.status === 'FAILED' ? (
+                  <Pill tone="error">{t('aiCurator.statusFailed')}</Pill>
+                ) : (
+                  <Pill tone="success">
+                    {t('aiCurator.verifiedBadge', { count: selectedPlaylist.verifiedCount })}
+                  </Pill>
+                )}
                 {selectedPlaylist.droppedUnverifiedCount > 0 && (
                   <button
                     type="button"
@@ -749,6 +806,36 @@ export function AiCuratorTab({
               </div>
             }
           />
+
+          {selectedPlaylist.status === 'GENERATING' ? (
+            <CardBody className="py-12 flex flex-col items-center justify-center text-center gap-3">
+              <div className="size-11 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 inline-grid place-items-center">
+                <Loader2 className="size-5 animate-spin" />
+              </div>
+              <div className="space-y-1 max-w-md">
+                <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                  {t('aiCurator.generatingCardTitle')}
+                </div>
+                {selectedPlaylist.progressMessage && (
+                  <p className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                    {selectedPlaylist.progressMessage}
+                  </p>
+                )}
+                <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
+                  {t('aiCurator.generatingCardHint')}
+                </p>
+              </div>
+            </CardBody>
+          ) : selectedPlaylist.status === 'FAILED' ? (
+            <CardBody>
+              <AlertBanner
+                tone="error"
+                title={t('aiCurator.failedCardTitle')}
+                description={selectedPlaylist.errorMessage || t('aiCurator.failedCardTitle')}
+              />
+            </CardBody>
+          ) : (
+            <>
 
           {/* Expandable Filtered Candidates Details Panel */}
           {showDroppedDetails && selectedPlaylist.droppedUnverifiedCount > 0 && (
@@ -1050,6 +1137,8 @@ export function AiCuratorTab({
               );
             })}
           </div>
+            </>
+          )}
         </Card>
       )}
 

@@ -5,6 +5,7 @@ import type {
   AiCuratedDroppedReason,
   AiCuratedExportRecordDto,
   AiCuratedPlaylistDto,
+  AiCuratedPlaylistStatus,
   AiCuratedTrackDto,
   AiCuratorFiltersDto,
   AiCuratorLibraryBlend,
@@ -246,7 +247,22 @@ export class AiCuratorService {
     private readonly adapters: AdapterRegistry,
     private readonly syncService: SyncService,
     private readonly dailyDiscoveryService: DailyDiscoveryService,
-  ) {}
+  ) {
+    // Recover any stale GENERATING records left behind by a previous server restart
+    try {
+      this.ctx.db
+        .update(aiCuratedPlaylists)
+        .set({
+          status: 'FAILED',
+          progressMessage: null,
+          errorMessage: '服务已重启，上次后台生成任务已中断，请重新生成。',
+        })
+        .where(eq(aiCuratedPlaylists.status, 'GENERATING'))
+        .run();
+    } catch {
+      // ignore during early init
+    }
+  }
 
   private requireCloudLlm(): { baseUrl: string; model: string; apiKey?: string } {
     const full = this.syncService.getAiSettings();
@@ -340,8 +356,14 @@ export class AiCuratorService {
   }
 
   private mapRow(row: typeof aiCuratedPlaylists.$inferSelect): AiCuratedPlaylistDto {
+    const rawStatus = row.status;
+    const status: AiCuratedPlaylistStatus =
+      rawStatus === 'GENERATING' || rawStatus === 'FAILED' ? rawStatus : 'READY';
     return {
       id: row.id,
+      status,
+      progressMessage: row.progressMessage ?? null,
+      errorMessage: row.errorMessage ?? null,
       title: row.title,
       description: row.description,
       tasteAnalysis: row.tasteAnalysis,
@@ -775,10 +797,8 @@ export class AiCuratorService {
     return { verified: base, checkedPlatforms };
   }
 
-  async generateCuratedPlaylist(input: Partial<AiCuratorFiltersDto>): Promise<AiCuratedPlaylistDto> {
-    const cloud = this.requireCloudLlm();
-
-    const filters: AiCuratorFiltersDto = {
+  private normalizeFilters(input: Partial<AiCuratorFiltersDto>): AiCuratorFiltersDto {
+    return {
       languages: (input.languages ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 8),
       eras: (input.eras ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 8),
       genres: (input.genres ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10),
@@ -787,195 +807,35 @@ export class AiCuratorService {
       libraryBlend: input.libraryBlend ?? 'balanced',
       excludeLibrary: input.excludeLibrary !== false,
       trackCount: Math.max(8, Math.min(40, Math.round(input.trackCount ?? 20))),
-      ...(input.customPrompt?.trim() ? { customPrompt: input.customPrompt.trim().slice(0, 400) } : {}),
+      ...(input.customPrompt?.trim()
+        ? { customPrompt: input.customPrompt.trim().slice(0, 400) }
+        : {}),
     };
+  }
 
-    const cfg = this.dailyDiscoveryService.getConfig();
-    const blockedArtists = [
-      ...new Set([...cfg.blockedArtists, ...this.syncService.getBlockedCoverArtists()]),
-    ];
-    const blockedArtistKeys = new Set(blockedArtists.map(normalizeArtistKey).filter(Boolean));
-    const blockedTrackKeys = new Set(cfg.blockedTracks.map((bt) => bt.key));
-
-    const dna = this.buildLibraryDna();
-    const llmResult = await this.callCloudLlmCurator({
-      cloud,
-      filters,
-      dna,
-      blockedArtists,
-    });
-
-    const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));
-    const allowEnsemble = Boolean(
-      filters.customPrompt && /群星|大合唱|晚会|多人合唱/i.test(filters.customPrompt),
-    );
-
-    // Verify all LLM candidates against real music catalogs in controlled concurrent batches
-    const verifiedItems: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
-    const droppedCandidates: AiCuratedDroppedItemDto[] = [];
-
-    const concurrency = 4;
-    const queue = [...llmResult.tracks];
-    const workers = Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, async () => {
-      while (queue.length > 0) {
-        const item = queue.shift();
-        if (!item) break;
-        const aKey = normalizeArtistKey(item.artist);
-        if (!aKey || blockedArtistKeys.has(aKey)) {
-          droppedCandidates.push({
-            title: item.title,
-            artist: item.artist,
-            reason: 'BLOCKED',
-            detail: '命中歌手黑名单',
-          });
-          continue;
-        }
-        const outcome = await this.verifyCuratedCandidate(
-          item,
-          filters.versionPref,
-          allowInstrumental,
-          allowEnsemble,
-        );
-        if (!outcome.verified) {
-          droppedCandidates.push({
-            title: item.title,
-            artist: item.artist,
-            reason: outcome.dropReason ?? 'NOT_FOUND',
-            detail: outcome.dropDetail ?? 'QQ 音乐与 Deezer 均未检索到匹配曲目',
-            checkedPlatforms: outcome.checkedPlatforms,
-          });
-          continue;
-        }
-        verifiedItems.push({ raw: item, catalog: outcome.verified });
-      }
-    });
-    await Promise.all(workers);
-
-    // Filter duplicates, library overlap, blocked tracks, and per-artist cap (max 2)
-    const seenKeys = new Set<string>();
-    const seenIsrcs = new Set<string>();
-    const artistCounts = new Map<string, number>();
-    const accepted: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
-
-    for (const item of verifiedItems) {
-      if (accepted.length >= filters.trackCount) break;
-      const { catalog } = item;
-      const primaryArtist = catalog.artists[0] ?? item.raw.artist;
-      const aKey = normalizeArtistKey(primaryArtist);
-      if (catalog.artists.some((a) => blockedArtistKeys.has(normalizeArtistKey(a)))) {
-        droppedCandidates.push({
-          title: catalog.title,
-          artist: catalog.artists.join(' / '),
-          reason: 'BLOCKED',
-          detail: '命中歌手黑名单',
-        });
-        continue;
-      }
-
-      const tKey = makeDiscoveryTrackKey(catalog.title, primaryArtist);
-      if (!tKey || seenKeys.has(tKey)) continue;
-      if (blockedTrackKeys.has(tKey)) {
-        droppedCandidates.push({
-          title: catalog.title,
-          artist: catalog.artists.join(' / '),
-          reason: 'BLOCKED',
-          detail: '命中单曲屏蔽列表',
-        });
-        continue;
-      }
-      if (catalog.isrc && seenIsrcs.has(catalog.isrc)) continue;
-
-      if (filters.excludeLibrary) {
-        let inLibrary = false;
-        if (catalog.isrc && dna.affinity.ownedIsrcs.has(catalog.isrc)) {
-          inLibrary = true;
-        } else {
-          const normTitle = normalizeDiscoveryToken(catalog.title);
-          for (const a of catalog.artists) {
-            const k = normalizeArtistKey(a);
-            if (dna.affinity.ownedTitleArtistKeys.has(`${normTitle}::${k}`)) {
-              inLibrary = true;
-              break;
-            }
-            const ownedTitles = dna.affinity.ownedTitlesByArtist.get(k);
-            if (ownedTitles && ownedTitles.has(normTitle)) {
-              inLibrary = true;
-              break;
-            }
-          }
-        }
-        if (inLibrary) {
-          droppedCandidates.push({
-            title: catalog.title,
-            artist: catalog.artists.join(' / '),
-            reason: 'IN_LIBRARY',
-            detail: '已在你的现有曲库中（已按排除设置跳过）',
-          });
-          continue;
-        }
-      }
-
-      if ((artistCounts.get(aKey) ?? 0) >= 2) continue;
-
-      seenKeys.add(tKey);
-      if (catalog.isrc) seenIsrcs.add(catalog.isrc);
-      artistCounts.set(aKey, (artistCounts.get(aKey) ?? 0) + 1);
-      accepted.push(item);
-    }
-
-    // Interleave so same artist does not appear back-to-back
-    const remaining = [...accepted];
-    const interleaved: typeof accepted = [];
-    let lastArtist = '';
-    while (remaining.length > 0) {
-      let idx = remaining.findIndex(
-        (x) => normalizeArtistKey(x.catalog.artists[0] ?? '') !== lastArtist,
-      );
-      if (idx === -1) idx = 0;
-      const [picked] = remaining.splice(idx, 1);
-      if (picked) {
-        interleaved.push(picked);
-        lastArtist = normalizeArtistKey(picked.catalog.artists[0] ?? '');
-      }
-    }
-
-    if (interleaved.length === 0) {
-      throw new DailyDiscoveryError(
-        '大模型生成的候选曲目未能通过真实曲库核验（可能条件过窄或全部已在曲库内），请适当放宽筛选维度后重试。',
-        422,
-      );
-    }
-
+  private createPendingRecord(
+    cloud: { baseUrl: string; model: string; apiKey?: string },
+    filters: AiCuratorFiltersDto,
+  ): AiCuratedPlaylistDto {
     const now = Date.now();
     const id = `curate_${crypto.randomBytes(8).toString('hex')}`;
-    const tracks: AiCuratedTrackDto[] = interleaved.map((entry, idx) => ({
-      id: `ctrk_${crypto.randomBytes(6).toString('hex')}`,
-      position: idx + 1,
-      title: entry.catalog.title,
-      artists: entry.catalog.artists,
-      album: entry.catalog.album ?? null,
-      durationMs: entry.catalog.durationMs ?? null,
-      isrc: entry.catalog.isrc ?? null,
-      coverUrl: entry.catalog.coverUrl ?? null,
-      previewUrl: entry.catalog.previewUrl ?? null,
-      reason: entry.raw.reason,
-      eraTag: entry.raw.eraTag ?? null,
-      genreTag: entry.raw.genreTag ?? null,
-      platformLinks: entry.catalog.platformLinks,
-    }));
-
+    const placeholderTitle = 'AI 灵感歌单生成中...';
+    const progressMessage = `正在分析曲库 DNA 并请求云端大模型（${cloud.model}）策划选曲...`;
     const dto: AiCuratedPlaylistDto = {
       id,
-      title: llmResult.playlistTitle,
-      description: llmResult.playlistDescription,
-      tasteAnalysis: llmResult.tasteAnalysis,
+      status: 'GENERATING',
+      progressMessage,
+      errorMessage: null,
+      title: placeholderTitle,
+      description: '',
+      tasteAnalysis: '',
       modelName: cloud.model,
       filters,
       requestedCount: filters.trackCount,
-      verifiedCount: tracks.length,
-      droppedUnverifiedCount: droppedCandidates.length,
-      droppedCandidates,
-      tracks,
+      verifiedCount: 0,
+      droppedUnverifiedCount: 0,
+      droppedCandidates: [],
+      tracks: [],
       exportedTargets: [],
       createdAt: now,
     };
@@ -984,22 +844,317 @@ export class AiCuratorService {
       .insert(aiCuratedPlaylists)
       .values({
         id: dto.id,
+        status: 'GENERATING',
+        progressMessage,
+        errorMessage: null,
         title: dto.title,
-        description: dto.description,
-        tasteAnalysis: dto.tasteAnalysis,
+        description: '',
+        tasteAnalysis: '',
         modelName: dto.modelName,
         filtersJson: JSON.stringify(dto.filters),
         requestedCount: dto.requestedCount,
-        verifiedCount: dto.verifiedCount,
-        droppedUnverifiedCount: dto.droppedUnverifiedCount,
-        droppedCandidatesJson: JSON.stringify(droppedCandidates),
-        tracksJson: JSON.stringify(dto.tracks),
+        verifiedCount: 0,
+        droppedUnverifiedCount: 0,
+        droppedCandidatesJson: '[]',
+        tracksJson: '[]',
         exportedTargetsJson: '[]',
         createdAt: dto.createdAt,
       })
       .run();
 
     return dto;
+  }
+
+  private updateProgress(id: string, message: string): void {
+    try {
+      this.ctx.db
+        .update(aiCuratedPlaylists)
+        .set({ progressMessage: message })
+        .where(eq(aiCuratedPlaylists.id, id))
+        .run();
+    } catch {
+      // ignore if deleted or db closed
+    }
+  }
+
+  private async runCuratedGenerationForRecord(
+    id: string,
+    cloud: { baseUrl: string; model: string; apiKey?: string },
+    filters: AiCuratorFiltersDto,
+  ): Promise<AiCuratedPlaylistDto> {
+    try {
+      const cfg = this.dailyDiscoveryService.getConfig();
+      const blockedArtists = [
+        ...new Set([...cfg.blockedArtists, ...this.syncService.getBlockedCoverArtists()]),
+      ];
+      const blockedArtistKeys = new Set(blockedArtists.map(normalizeArtistKey).filter(Boolean));
+      const blockedTrackKeys = new Set(cfg.blockedTracks.map((bt) => bt.key));
+
+      const dna = this.buildLibraryDna();
+      this.updateProgress(id, `正在调用云端大模型（${cloud.model}）策划选曲...`);
+
+      const llmResult = await this.callCloudLlmCurator({
+        cloud,
+        filters,
+        dna,
+        blockedArtists,
+      });
+
+      const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));
+      const allowEnsemble = Boolean(
+        filters.customPrompt && /群星|大合唱|晚会|多人合唱/i.test(filters.customPrompt),
+      );
+
+      // Verify all LLM candidates against real music catalogs in controlled concurrent batches
+      const verifiedItems: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
+      const droppedCandidates: AiCuratedDroppedItemDto[] = [];
+      const totalCandidates = llmResult.tracks.length;
+      let checkedCount = 0;
+      this.updateProgress(
+        id,
+        `大模型已生成「${llmResult.playlistTitle}」(${totalCandidates} 首候选)，正在核验真实曲库 (0/${totalCandidates})...`,
+      );
+
+      const concurrency = 4;
+      const queue = [...llmResult.tracks];
+      const workers = Array.from(
+        { length: Math.min(concurrency, Math.max(1, queue.length)) },
+        async () => {
+          while (queue.length > 0) {
+            const item = queue.shift();
+            if (!item) break;
+            const aKey = normalizeArtistKey(item.artist);
+            if (!aKey || blockedArtistKeys.has(aKey)) {
+              droppedCandidates.push({
+                title: item.title,
+                artist: item.artist,
+                reason: 'BLOCKED',
+                detail: '命中歌手黑名单',
+              });
+              checkedCount += 1;
+              continue;
+            }
+            const outcome = await this.verifyCuratedCandidate(
+              item,
+              filters.versionPref,
+              allowInstrumental,
+              allowEnsemble,
+            );
+            checkedCount += 1;
+            if (checkedCount % 4 === 0 || checkedCount === totalCandidates) {
+              this.updateProgress(
+                id,
+                `正在核验真实曲库（${checkedCount}/${totalCandidates}）· 已通过 ${verifiedItems.length + (outcome.verified ? 1 : 0)} 首...`,
+              );
+            }
+            if (!outcome.verified) {
+              droppedCandidates.push({
+                title: item.title,
+                artist: item.artist,
+                reason: outcome.dropReason ?? 'NOT_FOUND',
+                detail: outcome.dropDetail ?? 'QQ 音乐与 Deezer 均未检索到匹配曲目',
+                checkedPlatforms: outcome.checkedPlatforms,
+              });
+              continue;
+            }
+            verifiedItems.push({ raw: item, catalog: outcome.verified });
+          }
+        },
+      );
+      await Promise.all(workers);
+
+      // Filter duplicates, library overlap, blocked tracks, and per-artist cap (max 2)
+      const seenKeys = new Set<string>();
+      const seenIsrcs = new Set<string>();
+      const artistCounts = new Map<string, number>();
+      const accepted: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
+
+      for (const item of verifiedItems) {
+        if (accepted.length >= filters.trackCount) break;
+        const { catalog } = item;
+        const primaryArtist = catalog.artists[0] ?? item.raw.artist;
+        const aKey = normalizeArtistKey(primaryArtist);
+        if (catalog.artists.some((a) => blockedArtistKeys.has(normalizeArtistKey(a)))) {
+          droppedCandidates.push({
+            title: catalog.title,
+            artist: catalog.artists.join(' / '),
+            reason: 'BLOCKED',
+            detail: '命中歌手黑名单',
+          });
+          continue;
+        }
+
+        const tKey = makeDiscoveryTrackKey(catalog.title, primaryArtist);
+        if (!tKey || seenKeys.has(tKey)) continue;
+        if (blockedTrackKeys.has(tKey)) {
+          droppedCandidates.push({
+            title: catalog.title,
+            artist: catalog.artists.join(' / '),
+            reason: 'BLOCKED',
+            detail: '命中单曲屏蔽列表',
+          });
+          continue;
+        }
+        if (catalog.isrc && seenIsrcs.has(catalog.isrc)) continue;
+
+        if (filters.excludeLibrary) {
+          let inLibrary = false;
+          if (catalog.isrc && dna.affinity.ownedIsrcs.has(catalog.isrc)) {
+            inLibrary = true;
+          } else {
+            const normTitle = normalizeDiscoveryToken(catalog.title);
+            for (const a of catalog.artists) {
+              const k = normalizeArtistKey(a);
+              if (dna.affinity.ownedTitleArtistKeys.has(`${normTitle}::${k}`)) {
+                inLibrary = true;
+                break;
+              }
+              const ownedTitles = dna.affinity.ownedTitlesByArtist.get(k);
+              if (ownedTitles && ownedTitles.has(normTitle)) {
+                inLibrary = true;
+                break;
+              }
+            }
+          }
+          if (inLibrary) {
+            droppedCandidates.push({
+              title: catalog.title,
+              artist: catalog.artists.join(' / '),
+              reason: 'IN_LIBRARY',
+              detail: '已在你的现有曲库中（已按排除设置跳过）',
+            });
+            continue;
+          }
+        }
+
+        if ((artistCounts.get(aKey) ?? 0) >= 2) continue;
+
+        seenKeys.add(tKey);
+        if (catalog.isrc) seenIsrcs.add(catalog.isrc);
+        artistCounts.set(aKey, (artistCounts.get(aKey) ?? 0) + 1);
+        accepted.push(item);
+      }
+
+      // Interleave so same artist does not appear back-to-back
+      const remaining = [...accepted];
+      const interleaved: typeof accepted = [];
+      let lastArtist = '';
+      while (remaining.length > 0) {
+        let idx = remaining.findIndex(
+          (x) => normalizeArtistKey(x.catalog.artists[0] ?? '') !== lastArtist,
+        );
+        if (idx === -1) idx = 0;
+        const [picked] = remaining.splice(idx, 1);
+        if (picked) {
+          interleaved.push(picked);
+          lastArtist = normalizeArtistKey(picked.catalog.artists[0] ?? '');
+        }
+      }
+
+      if (interleaved.length === 0) {
+        throw new DailyDiscoveryError(
+          '大模型生成的候选曲目未能通过真实曲库核验（可能条件过窄或全部已在曲库内），请适当放宽筛选维度后重试。',
+          422,
+        );
+      }
+
+      const tracks: AiCuratedTrackDto[] = interleaved.map((entry, idx) => ({
+        id: `ctrk_${crypto.randomBytes(6).toString('hex')}`,
+        position: idx + 1,
+        title: entry.catalog.title,
+        artists: entry.catalog.artists,
+        album: entry.catalog.album ?? null,
+        durationMs: entry.catalog.durationMs ?? null,
+        isrc: entry.catalog.isrc ?? null,
+        coverUrl: entry.catalog.coverUrl ?? null,
+        previewUrl: entry.catalog.previewUrl ?? null,
+        reason: entry.raw.reason,
+        eraTag: entry.raw.eraTag ?? null,
+        genreTag: entry.raw.genreTag ?? null,
+        platformLinks: entry.catalog.platformLinks,
+      }));
+
+      // Record might have been deleted by the user while generating
+      const stillExists = this.getById(id);
+      if (stillExists) {
+        this.ctx.db
+          .update(aiCuratedPlaylists)
+          .set({
+            status: 'READY',
+            progressMessage: null,
+            errorMessage: null,
+            title: llmResult.playlistTitle,
+            description: llmResult.playlistDescription,
+            tasteAnalysis: llmResult.tasteAnalysis,
+            verifiedCount: tracks.length,
+            droppedUnverifiedCount: droppedCandidates.length,
+            droppedCandidatesJson: JSON.stringify(droppedCandidates),
+            tracksJson: JSON.stringify(tracks),
+          })
+          .where(eq(aiCuratedPlaylists.id, id))
+          .run();
+      }
+
+      return (
+        this.getById(id) ?? {
+          id,
+          status: 'READY',
+          progressMessage: null,
+          errorMessage: null,
+          title: llmResult.playlistTitle,
+          description: llmResult.playlistDescription,
+          tasteAnalysis: llmResult.tasteAnalysis,
+          modelName: cloud.model,
+          filters,
+          requestedCount: filters.trackCount,
+          verifiedCount: tracks.length,
+          droppedUnverifiedCount: droppedCandidates.length,
+          droppedCandidates,
+          tracks,
+          exportedTargets: [],
+          createdAt: Date.now(),
+        }
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      try {
+        this.ctx.db
+          .update(aiCuratedPlaylists)
+          .set({
+            status: 'FAILED',
+            progressMessage: null,
+            errorMessage: msg,
+          })
+          .where(eq(aiCuratedPlaylists.id, id))
+          .run();
+      } catch {
+        // ignore if deleted or db closed
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Immediately persists a GENERATING record and runs the Cloud LLM + catalog verification
+   * in the background so page refreshes or navigation never lose the task.
+   */
+  startCuratedPlaylistGeneration(input: Partial<AiCuratorFiltersDto>): AiCuratedPlaylistDto {
+    const cloud = this.requireCloudLlm();
+    const filters = this.normalizeFilters(input);
+    const pending = this.createPendingRecord(cloud, filters);
+
+    void this.runCuratedGenerationForRecord(pending.id, cloud, filters).catch(() => {
+      // Failure state is persisted on the row (status='FAILED', errorMessage=...)
+    });
+
+    return pending;
+  }
+
+  async generateCuratedPlaylist(input: Partial<AiCuratorFiltersDto>): Promise<AiCuratedPlaylistDto> {
+    const cloud = this.requireCloudLlm();
+    const filters = this.normalizeFilters(input);
+    const pending = this.createPendingRecord(cloud, filters);
+    return this.runCuratedGenerationForRecord(pending.id, cloud, filters);
   }
 
   private async resolveCuratedTrackOnAccount(params: {

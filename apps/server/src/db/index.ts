@@ -325,6 +325,9 @@ CREATE TABLE IF NOT EXISTS artist_discovery_cache (
 
 CREATE TABLE IF NOT EXISTS ai_curated_playlists (
   id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'READY',
+  progress_message TEXT,
+  error_message TEXT,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   taste_analysis TEXT NOT NULL DEFAULT '',
@@ -368,10 +371,24 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   const curatedCols = sqlite
     .prepare('PRAGMA table_info(ai_curated_playlists)')
     .all() as Array<{ name: string }>;
-  if (curatedCols.length > 0 && !curatedCols.some((c) => c.name === 'dropped_candidates_json')) {
-    sqlite.exec(
-      "ALTER TABLE ai_curated_playlists ADD COLUMN dropped_candidates_json TEXT NOT NULL DEFAULT '[]'",
-    );
+  if (curatedCols.length > 0) {
+    const curatedColNames = new Set(curatedCols.map((c) => c.name));
+    if (!curatedColNames.has('dropped_candidates_json')) {
+      sqlite.exec(
+        "ALTER TABLE ai_curated_playlists ADD COLUMN dropped_candidates_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+    if (!curatedColNames.has('status')) {
+      sqlite.exec(
+        "ALTER TABLE ai_curated_playlists ADD COLUMN status TEXT NOT NULL DEFAULT 'READY'",
+      );
+    }
+    if (!curatedColNames.has('progress_message')) {
+      sqlite.exec('ALTER TABLE ai_curated_playlists ADD COLUMN progress_message TEXT');
+    }
+    if (!curatedColNames.has('error_message')) {
+      sqlite.exec('ALTER TABLE ai_curated_playlists ADD COLUMN error_message TEXT');
+    }
   }
   const ruleColNames = new Set(ruleColumns.map((c) => c.name));
   if (!ruleColNames.has('notes')) {

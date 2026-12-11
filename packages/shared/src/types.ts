@@ -1638,8 +1638,13 @@ export interface AiCuratedDroppedItemDto {
   checkedPlatforms?: Platform[];
 }
 
+export type AiCuratedPlaylistStatus = 'GENERATING' | 'READY' | 'FAILED';
+
 export interface AiCuratedPlaylistDto {
   id: string;
+  status?: AiCuratedPlaylistStatus;
+  progressMessage?: string | null;
+  errorMessage?: string | null;
   title: string;
   description: string;
   tasteAnalysis: string;

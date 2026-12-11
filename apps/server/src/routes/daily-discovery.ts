@@ -85,6 +85,7 @@ const CuratorGenerateSchema = z.object({
   excludeLibrary: z.boolean().default(true),
   trackCount: z.number().int().min(8).max(40).default(20),
   customPrompt: z.string().max(400).optional(),
+  background: z.boolean().optional(),
 });
 
 const CuratorExportSchema = z
@@ -341,12 +342,16 @@ export function registerDailyDiscoveryRoutes(
       if (!parsed.success) {
         return reply.code(400).send({ error: 'AI 灵感歌单参数无效' });
       }
-      // Check Cloud LLM availability synchronously before kicking off async job so user gets instant 400
+      // Check Cloud LLM availability synchronously before creating record / background job
       if (!aiCuratorService.getStatus().cloudReady) {
         return reply.code(400).send({
           error:
             '「AI 灵感歌单」强制要求启用外部云端大模型（OpenAI 兼容 API），请先前往「系统设置 -> AI 设置」开启并配置云端大模型后再使用。',
         });
+      }
+      if (parsed.data.background) {
+        const pending = aiCuratorService.startCuratedPlaylistGeneration(parsed.data);
+        return reply.code(202).send(pending);
       }
       return runMaybeAsync(req, reply, 'daily-discovery:curator-generate', async () =>
         aiCuratorService.generateCuratedPlaylist(parsed.data),
