@@ -776,124 +776,145 @@ export function SettingsPage({
             <CardBody className="space-y-6">
               {loaded && (
                 <>
-                  {/* Coexisting Model Cards */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                  {/* Coexisting Model Rows (Full-Width Stacked, Zero Lopsided Whitespace) */}
+                  <div className="space-y-3.5">
                     {/* Profile 1: Local Ollama */}
                     <div
                       className={cn(
-                        'rounded-xl border p-4 space-y-4 transition-colors',
+                        'rounded-xl border transition-colors',
                         settings.ollama?.enabled
-                          ? 'border-blue-400/80 dark:border-blue-500/70 bg-blue-50/30 dark:bg-blue-950/15'
-                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40',
+                          ? 'border-blue-300 dark:border-blue-500/60 bg-white dark:bg-zinc-900'
+                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40',
                       )}
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 min-w-0">
                           <span
                             className={cn(
-                              'size-8 rounded-lg inline-grid place-items-center shrink-0 mt-0.5',
+                              'size-9 rounded-lg inline-grid place-items-center shrink-0',
                               settings.ollama?.enabled
-                                ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
-                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
+                                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
+                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400',
                             )}
                           >
                             <Bot className="size-4" />
                           </span>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                              {t('settings.localOllama')}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                                {t('settings.localOllama')}
+                              </span>
+                              {settings.ollama?.enabled && settings.ollama.model && (
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                  {settings.ollama.model}
+                                </span>
+                              )}
                             </div>
-                            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed mt-0.5">
+                            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                               {t('settings.aiOllamaRoleHint')}
                             </p>
                           </div>
                         </div>
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300 cursor-pointer shrink-0 pt-1">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(settings.ollama?.enabled)}
-                            onChange={(e) => toggleOllamaEnabled(e.target.checked)}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(settings.ollama?.enabled)}
+                          aria-label={t('settings.aiOllamaEnable')}
+                          onClick={() => toggleOllamaEnabled(!settings.ollama?.enabled)}
+                          className={cn(
+                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                            settings.ollama?.enabled
+                              ? 'bg-blue-600 dark:bg-blue-500'
+                              : 'bg-slate-200 dark:bg-zinc-700',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'inline-block size-4.5 rounded-full bg-white shadow-xs transition-transform',
+                              settings.ollama?.enabled ? 'translate-x-5.5' : 'translate-x-1',
+                            )}
                           />
-                          <span>{t('settings.aiOllamaEnable')}</span>
-                        </label>
+                        </button>
                       </div>
 
                       {settings.ollama?.enabled && (
-                        <div className="space-y-3.5 pt-3 border-t border-slate-200/80 dark:border-zinc-800">
-                          <FormField
-                            label="API Base URL"
-                            htmlFor="ai-ollama-base-url"
-                            help={t('settings.useHttp1270')}
-                          >
-                            <Input
-                              id="ai-ollama-base-url"
-                              mono
-                              value={settings.ollama.baseUrl}
-                              onChange={(e) => {
-                                setDirty(true);
-                                setSettings({
-                                  ...settings,
-                                  ollama: { ...settings.ollama!, baseUrl: e.target.value },
-                                });
-                              }}
-                              required
-                              placeholder="http://127.0.0.1:11434/v1"
-                            />
-                          </FormField>
-
-                          <FormField
-                            label={t('settings.modelName')}
-                            htmlFor="ai-ollama-model"
-                            action={
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                loading={discovering}
-                                onClick={handleDiscoverOllama}
-                                className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-                              >
-                                {!discovering && <RefreshCw className="size-3" />}
-                                {t('settings.fetchLocalModels')}
-                              </Button>
-                            }
-                          >
-                            {ollamaModels.length > 0 ? (
-                              <Select
-                                id="ai-ollama-model"
-                                mono
-                                value={settings.ollama.model}
-                                onChange={(e) => {
-                                  setDirty(true);
-                                  setSettings({
-                                    ...settings,
-                                    ollama: { ...settings.ollama!, model: e.target.value },
-                                  });
-                                }}
-                              >
-                                {ollamaModels.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m}
-                                  </option>
-                                ))}
-                              </Select>
-                            ) : (
+                        <div className="px-4 pb-4 pt-3.5 border-t border-slate-100 dark:border-zinc-800 space-y-3.5">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <FormField
+                              label="API Base URL"
+                              htmlFor="ai-ollama-base-url"
+                              help={t('settings.useHttp1270')}
+                            >
                               <Input
-                                id="ai-ollama-model"
+                                id="ai-ollama-base-url"
                                 mono
-                                value={settings.ollama.model}
+                                value={settings.ollama.baseUrl}
                                 onChange={(e) => {
                                   setDirty(true);
                                   setSettings({
                                     ...settings,
-                                    ollama: { ...settings.ollama!, model: e.target.value },
+                                    ollama: { ...settings.ollama!, baseUrl: e.target.value },
                                   });
                                 }}
                                 required
-                                placeholder="qwen2.5:3b"
+                                placeholder="http://127.0.0.1:11434/v1"
                               />
-                            )}
-                          </FormField>
+                            </FormField>
+
+                            <FormField
+                              label={t('settings.modelName')}
+                              htmlFor="ai-ollama-model"
+                              action={
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  loading={discovering}
+                                  onClick={handleDiscoverOllama}
+                                  className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                                >
+                                  {!discovering && <RefreshCw className="size-3" />}
+                                  {t('settings.fetchLocalModels')}
+                                </Button>
+                              }
+                            >
+                              {ollamaModels.length > 0 ? (
+                                <Select
+                                  id="ai-ollama-model"
+                                  mono
+                                  value={settings.ollama.model}
+                                  onChange={(e) => {
+                                    setDirty(true);
+                                    setSettings({
+                                      ...settings,
+                                      ollama: { ...settings.ollama!, model: e.target.value },
+                                    });
+                                  }}
+                                >
+                                  {ollamaModels.map((m) => (
+                                    <option key={m} value={m}>
+                                      {m}
+                                    </option>
+                                  ))}
+                                </Select>
+                              ) : (
+                                <Input
+                                  id="ai-ollama-model"
+                                  mono
+                                  value={settings.ollama.model}
+                                  onChange={(e) => {
+                                    setDirty(true);
+                                    setSettings({
+                                      ...settings,
+                                      ollama: { ...settings.ollama!, model: e.target.value },
+                                    });
+                                  }}
+                                  required
+                                  placeholder="qwen2.5:3b"
+                                />
+                              )}
+                            </FormField>
+                          </div>
 
                           <div className="flex items-center justify-end">
                             <Button
@@ -924,46 +945,65 @@ export function SettingsPage({
                     {/* Profile 2: Cloud OpenAI-Compatible LLM */}
                     <div
                       className={cn(
-                        'rounded-xl border p-4 space-y-4 transition-colors',
+                        'rounded-xl border transition-colors',
                         settings.cloud?.enabled
-                          ? 'border-blue-400/80 dark:border-blue-500/70 bg-blue-50/30 dark:bg-blue-950/15'
-                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40',
+                          ? 'border-blue-300 dark:border-blue-500/60 bg-white dark:bg-zinc-900'
+                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/40',
                       )}
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 min-w-0">
                           <span
                             className={cn(
-                              'size-8 rounded-lg inline-grid place-items-center shrink-0 mt-0.5',
+                              'size-9 rounded-lg inline-grid place-items-center shrink-0',
                               settings.cloud?.enabled
-                                ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
-                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
+                                ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
+                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400',
                             )}
                           >
                             <Sparkles className="size-4" />
                           </span>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                              {t('settings.aiCloudTitle')}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                                {t('settings.aiCloudTitle')}
+                              </span>
+                              {settings.cloud?.enabled && settings.cloud.model && (
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                                  {settings.cloud.model}
+                                </span>
+                              )}
                             </div>
-                            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed mt-0.5">
+                            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                               {t('settings.aiCloudRoleHint')}
                             </p>
                           </div>
                         </div>
-                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300 cursor-pointer shrink-0 pt-1">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(settings.cloud?.enabled)}
-                            onChange={(e) => toggleCloudEnabled(e.target.checked)}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(settings.cloud?.enabled)}
+                          aria-label={t('settings.aiCloudEnable')}
+                          onClick={() => toggleCloudEnabled(!settings.cloud?.enabled)}
+                          className={cn(
+                            'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+                            settings.cloud?.enabled
+                              ? 'bg-blue-600 dark:bg-blue-500'
+                              : 'bg-slate-200 dark:bg-zinc-700',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'inline-block size-4.5 rounded-full bg-white shadow-xs transition-transform',
+                              settings.cloud?.enabled ? 'translate-x-5.5' : 'translate-x-1',
+                            )}
                           />
-                          <span>{t('settings.aiCloudEnable')}</span>
-                        </label>
+                        </button>
                       </div>
 
                       {settings.cloud?.enabled && (
-                        <div className="space-y-3.5 pt-3 border-t border-slate-200/80 dark:border-zinc-800">
+                        <div className="px-4 pb-4 pt-3.5 border-t border-slate-100 dark:border-zinc-800 space-y-3.5">
                           <FormField
                             label="API Base URL"
                             htmlFor="ai-cloud-base-url"
@@ -985,7 +1025,7 @@ export function SettingsPage({
                             />
                           </FormField>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <FormField label={t('settings.modelName')} htmlFor="ai-cloud-model">
                               <Input
                                 id="ai-cloud-model"
@@ -1056,29 +1096,22 @@ export function SettingsPage({
                     </div>
                   </div>
 
-                  {/* Scope Routing Panel */}
-                  <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-3.5">
-                    <div className="flex items-start gap-2.5">
-                      <span className="size-7 rounded-lg bg-slate-200/80 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 inline-grid place-items-center shrink-0 mt-0.5">
-                        <Cpu className="size-4" />
-                      </span>
-                      <div>
-                        <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                          {t('settings.aiScopeTitle')}
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                          {t('settings.aiScopeSubtitle')}
-                        </p>
+                  {/* Scope Routing Section (Clean Flat Rows, No Extra Nested Boxes) */}
+                  <div className="pt-5 border-t border-slate-200 dark:border-zinc-800 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Cpu className="size-4 text-slate-500 dark:text-zinc-400 shrink-0" />
+                      <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                        {t('settings.aiScopeTitle')}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-                      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2">
-                        <div>
+                    <div className="divide-y divide-slate-100 dark:divide-zinc-800 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+                      <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                             {t('settings.aiScopeSyncLabel')}
                           </div>
-                          <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                             {t('settings.aiScopeSyncDesc')}
                           </p>
                         </div>
@@ -1096,6 +1129,7 @@ export function SettingsPage({
                               },
                             });
                           }}
+                          className="sm:w-64 shrink-0"
                         >
                           <option value="disabled">{t('settings.aiScopeOptionDisabled')}</option>
                           <option value="ollama" disabled={!settings.ollama?.enabled}>
@@ -1109,12 +1143,12 @@ export function SettingsPage({
                         </Select>
                       </div>
 
-                      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2">
-                        <div>
+                      <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                             {t('settings.aiScopeDiscoveryLabel')}
                           </div>
-                          <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
                             {t('settings.aiScopeDiscoveryDesc')}
                           </p>
                         </div>
@@ -1131,6 +1165,7 @@ export function SettingsPage({
                               },
                             });
                           }}
+                          className="sm:w-64 shrink-0"
                         >
                           <option value="disabled">{t('settings.aiScopeOptionDisabled')}</option>
                           <option value="openai_compatible" disabled={!settings.cloud?.enabled}>
