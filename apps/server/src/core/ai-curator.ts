@@ -454,9 +454,10 @@ export class AiCuratorService {
     dna: ReturnType<AiCuratorService['buildLibraryDna']>;
     blockedArtists: string[];
     recentExcludedTracks: string[];
+    onStreamProgress?: (draftedCount: number) => void;
   }): Promise<RawLlmCurationOutput> {
-    const { cloud, filters, dna, blockedArtists, recentExcludedTracks } = params;
-    const oversampleCount = Math.min(50, Math.max(filters.trackCount + 8, Math.ceil(filters.trackCount * 1.6)));
+    const { cloud, filters, dna, blockedArtists, recentExcludedTracks, onStreamProgress } = params;
+    const oversampleCount = Math.min(40, Math.max(filters.trackCount + 5, Math.ceil(filters.trackCount * 1.3)));
 
     const blendText: Record<AiCuratorLibraryBlend, string> = {
       close: '深度贴合用户现有曲库品味（70% 贴近曲库常见流派/年代/声线气质 + 30% 温和拓展）',
@@ -531,26 +532,55 @@ export class AiCuratorService {
       ? `${cloud.baseUrl}/chat/completions`
       : `${cloud.baseUrl}/v1/chat/completions`;
 
-    const res = await fetchWithRetry(
-      endpoint,
+    const messages = [
       {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          model: cloud.model,
-          temperature: 0.75,
-          messages: [
-            {
-              role: 'system',
-              content:
-                'You are an expert music curator with deep knowledge of Mandopop, Cantopop, J-Pop, K-Pop, Western pop, rock, R&B, City Pop, folk, electronic, and film soundtracks. Output ONLY valid JSON matching the exact schema requested. Every track title and artist MUST be a real, officially released song by the original artist. Never invent song titles.',
-            },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
+        role: 'system',
+        content:
+          'You are an expert music curator with deep knowledge of Mandopop, Cantopop, J-Pop, K-Pop, Western pop, rock, R&B, City Pop, folk, electronic, and film soundtracks. Output ONLY valid JSON matching the exact schema requested. Every track title and artist MUST be a real, officially released song by the original artist. Never invent song titles.',
       },
-      { retries: 1, timeoutMs: 65_000 },
-    );
+      { role: 'user', content: userPrompt },
+    ];
+
+    const sendChatRequest = async (useStream: boolean): Promise<Response> => {
+      try {
+        return await fetchWithRetry(
+          endpoint,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              model: cloud.model,
+              temperature: 0.75,
+              stream: useStream,
+              messages,
+            }),
+          },
+          { retries: 0, timeoutMs: 180_000, retryOn5xx: false },
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/timeout|aborted/i.test(msg)) {
+          throw new DailyDiscoveryError(
+            '云端大模型响应超时，请稍后重试或适当减少生成曲目数',
+            504,
+          );
+        }
+        throw err;
+      }
+    };
+
+    let res = await sendChatRequest(true);
+    if (res.status === 400) {
+      const errPreview = await res.text().catch(() => '');
+      if (/stream/i.test(errPreview)) {
+        res = await sendChatRequest(false);
+      } else {
+        throw new DailyDiscoveryError(
+          `云端大模型接口调用失败 (HTTP 400): ${errPreview.slice(0, 180) || '请检查系统设置中的 API Base URL、Model 与 API Key'}`,
+          502,
+        );
+      }
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -560,15 +590,98 @@ export class AiCuratorService {
       );
     }
 
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-      error?: { message?: string };
-    };
-    if (json.error?.message) {
-      throw new DailyDiscoveryError(`云端大模型返回错误：${json.error.message}`, 502);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    let content = '';
+
+    if (contentType.includes('text/event-stream') && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let lastReportedDrafts = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try {
+              const chunk = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+                error?: { message?: string };
+              };
+              if (chunk.error?.message) {
+                throw new DailyDiscoveryError(`云端大模型返回错误：${chunk.error.message}`, 502);
+              }
+              const delta = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content;
+              if (delta) {
+                content += delta;
+                if (onStreamProgress) {
+                  const drafted = (content.match(/"title"\s*:/g) ?? []).length;
+                  if (drafted >= lastReportedDrafts + 4) {
+                    lastReportedDrafts = drafted;
+                    onStreamProgress(drafted);
+                  }
+                }
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof DailyDiscoveryError) throw parseErr;
+              // ignore non-JSON SSE keepalive fragments
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof DailyDiscoveryError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/timeout|aborted/i.test(msg)) {
+          throw new DailyDiscoveryError(
+            '云端大模型响应超时，请稍后重试或适当减少生成曲目数',
+            504,
+          );
+        }
+        throw err;
+      } finally {
+        reader.releaseLock();
+      }
+      content = content.trim();
+    } else {
+      const rawText = await res.text();
+      if (rawText.trimStart().startsWith('data:')) {
+        for (const rawLine of rawText.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(payload) as {
+              choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+            };
+            const delta = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content;
+            if (delta) content += delta;
+          } catch {
+            // skip malformed SSE fragment
+          }
+        }
+        content = content.trim();
+      } else {
+        const json = safeParseJson<{
+          choices?: Array<{ message?: { content?: string } }>;
+          error?: { message?: string };
+        }>(rawText, {});
+        if (json.error?.message) {
+          throw new DailyDiscoveryError(`云端大模型返回错误：${json.error.message}`, 502);
+        }
+        content = json.choices?.[0]?.message?.content?.trim() || '';
+      }
     }
 
-    const content = json.choices?.[0]?.message?.content?.trim() || '';
     const parsed = extractJsonObject(content);
     if (!parsed || !Array.isArray(parsed.tracks)) {
       throw new DailyDiscoveryError(
@@ -1071,6 +1184,9 @@ export class AiCuratorService {
         dna,
         blockedArtists,
         recentExcludedTracks: recentExcluded.labels,
+        onStreamProgress: (draftedCount) => {
+          this.updateProgress(id, `正在策划歌单曲目（已构思 ${draftedCount} 首）...`);
+        },
       });
 
       const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));

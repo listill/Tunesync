@@ -555,7 +555,10 @@ export function AiCuratorTab({
 
   const handleAnotherBatch = async (playlist: AiCuratedPlaylistDto) => {
     applySavedFiltersToStudio(playlist.filters, false);
-    await startGeneration(playlist.filters, playlist.id);
+    await startGeneration(
+      playlist.filters,
+      playlist.status === 'FAILED' ? undefined : playlist.id,
+    );
   };
 
   const toggleExportAccount = (accountId: string) => {
@@ -1078,7 +1081,9 @@ export function AiCuratorTab({
                       onClick={() => void handleAnotherBatch(selectedPlaylist)}
                     >
                       <RefreshCw className={cn('size-3', generating && 'animate-spin')} />
-                      {t('aiCurator.anotherBatchBtn')}
+                      {selectedPlaylist.status === 'FAILED'
+                        ? t('aiCurator.retryBtn')
+                        : t('aiCurator.anotherBatchBtn')}
                     </Button>
                   </>
                 )}

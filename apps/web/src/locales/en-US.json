@@ -3077,6 +3077,7 @@
   "aiCurator.moodAnimeHype": "Anime Hype / Epic",
   "aiCurator.moodMorning": "Morning Energy / Upbeat",
   "aiCurator.anotherBatchBtn": "Another Batch",
+  "aiCurator.retryBtn": "Retry",
   "aiCurator.loadFiltersBtn": "Load Filters",
   "aiCurator.filtersLoadedToast": "Loaded this playlist's filters and prompt into the studio above",
   "aiCurator.usedFiltersLabel": "Conditions",

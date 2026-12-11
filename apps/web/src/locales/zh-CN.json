@@ -3077,6 +3077,7 @@
   "aiCurator.moodAnimeHype": "二次元燃魂 / 热血",
   "aiCurator.moodMorning": "清晨元气 / 轻快",
   "aiCurator.anotherBatchBtn": "再来一批",
+  "aiCurator.retryBtn": "重试",
   "aiCurator.loadFiltersBtn": "载入条件",
   "aiCurator.filtersLoadedToast": "已将此歌单的条件与描述载入上方筛选栏",
   "aiCurator.usedFiltersLabel": "本次条件",
