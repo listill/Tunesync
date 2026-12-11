@@ -26,7 +26,13 @@ export function initMasterKey(dataDir: string): Buffer {
   }
 
   const generated = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(keyPath, generated, { mode: 0o600 });
+  // Respect explicit UMASK in Docker/NAS environments (e.g. Unraid/Synology group backups),
+  // while keeping strict 0600 on standard bare-metal installs.
+  if (process.env.UMASK && process.env.UMASK.trim().length > 0) {
+    fs.writeFileSync(keyPath, generated);
+  } else {
+    fs.writeFileSync(keyPath, generated, { mode: 0o600 });
+  }
   cachedKey = deriveKey(generated);
   return cachedKey;
 }

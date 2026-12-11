@@ -12,6 +12,12 @@ services:
       HOST: "0.0.0.0"
       PORT: "3000"
       DATA_DIR: "/app/data"
+      # NAS（群晖 / Unraid 等）自定义运行用户与权限掩码（取消注释并按宿主机实际 UID/GID 修改）：
+      # Unraid 常用: PUID=99, PGID=100, UMASK=000 或 002
+      # 群晖常用:    PUID=1026, PGID=100, UMASK=022 或 002
+      # PUID: "1000"
+      # PGID: "1000"
+      # UMASK: "022"
       SPOTIFY_REDIRECT_URI: "${SPOTIFY_REDIRECT_URI:-http://127.0.0.1:3000/api/auth/spotify/callback}"
       # 公有云 / VPS 部署建议开启访问密码保护（取消下面注释或在 .env 中设置 TUNESYNC_PASSWORD）：
       # TUNESYNC_PASSWORD: "${TUNESYNC_PASSWORD:-}"

@@ -213,6 +213,7 @@ pnpm test                  # Full suite (19 test suites / 169 tests)
 | Variable | Default | Description |
 | --- | --- | --- |
 | `HOST` / `PORT` | `127.0.0.1` / `3000` | Bind host & port (`0.0.0.0` for Docker / remote access) |
+| `PUID` / `PGID` / `UMASK` | *(root)* / `022` | Custom UID/GID & umask in Docker for NAS hosts (e.g. Unraid `99`/`100`/`000`, Synology `1026`/`100`/`022`); `--user` is also supported |
 | `DATA_DIR` | `./data` | SQLite database, `.master.key`, and rolling `backups/` directory |
 | `TUNESYNC_MASTER_KEY` | *(auto-generated)* | Optional 32-byte hex or passphrase for AES-256-GCM encryption |
 | `TUNESYNC_PASSWORD` | *(disabled)* | Optional global access password (enforces lock screen on boot) |
