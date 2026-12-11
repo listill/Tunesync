@@ -566,6 +566,78 @@ export class SyncService {
     };
   }
 
+  private normalizeAiSettings(raw: Partial<AiSettings> | null | undefined): AiSettings {
+    const mode = raw?.mode ?? 'disabled';
+    const legacyBaseUrl = raw?.baseUrl?.trim() || 'http://127.0.0.1:11434/v1';
+    const legacyModel = raw?.model?.trim() || 'qwen2.5:3b';
+    const legacyApiKey = raw?.apiKey?.trim() || undefined;
+    const hasDualFields = Boolean(raw?.ollama || raw?.cloud || raw?.routing);
+
+    const ollama = {
+      enabled: raw?.ollama?.enabled ?? mode === 'ollama',
+      baseUrl:
+        raw?.ollama?.baseUrl?.trim() ||
+        (mode === 'ollama' ? legacyBaseUrl : 'http://127.0.0.1:11434/v1'),
+      model:
+        raw?.ollama?.model?.trim() ||
+        (mode === 'ollama' ? legacyModel : 'qwen2.5:3b'),
+    };
+
+    const cloudApiKey = raw?.cloud?.apiKey?.trim() || legacyApiKey;
+    const cloud = {
+      enabled: raw?.cloud?.enabled ?? mode === 'openai_compatible',
+      baseUrl:
+        raw?.cloud?.baseUrl?.trim() ||
+        (mode === 'openai_compatible' ? legacyBaseUrl : 'https://api.openai.com/v1'),
+      model:
+        raw?.cloud?.model?.trim() ||
+        (mode === 'openai_compatible' ? legacyModel : 'gpt-4o-mini'),
+      ...(cloudApiKey ? { apiKey: cloudApiKey } : {}),
+    };
+
+    const sanitizeSlot = (slot: AiSettings['mode']): AiSettings['mode'] => {
+      if (slot === 'ollama' && !ollama.enabled) return 'disabled';
+      if (slot === 'openai_compatible' && !cloud.enabled) return 'disabled';
+      return slot;
+    };
+
+    const rawSyncSlot = hasDualFields ? (raw?.routing?.syncMatching ?? mode) : mode;
+    const rawDiscoverySlot = hasDualFields
+      ? (raw?.routing?.discovery ?? (cloud.enabled ? 'openai_compatible' : 'disabled'))
+      : mode === 'openai_compatible'
+        ? 'openai_compatible'
+        : 'disabled';
+
+    const routing = {
+      syncMatching: sanitizeSlot(rawSyncSlot),
+      discovery: sanitizeSlot(rawDiscoverySlot),
+    };
+
+    const effectivePrimaryMode = routing.syncMatching;
+    const primaryBaseUrl =
+      effectivePrimaryMode === 'openai_compatible'
+        ? cloud.baseUrl
+        : effectivePrimaryMode === 'ollama'
+          ? ollama.baseUrl
+          : legacyBaseUrl;
+    const primaryModel =
+      effectivePrimaryMode === 'openai_compatible'
+        ? cloud.model
+        : effectivePrimaryMode === 'ollama'
+          ? ollama.model
+          : legacyModel;
+
+    return {
+      mode: effectivePrimaryMode,
+      baseUrl: primaryBaseUrl,
+      model: primaryModel,
+      ...(cloud.apiKey ? { apiKey: cloud.apiKey } : {}),
+      ollama,
+      cloud,
+      routing,
+    };
+  }
+
   getAiSettings(): AiSettings {
     const row = this.ctx.db
       .select()
@@ -574,24 +646,109 @@ export class SyncService {
       .get();
 
     if (!row) {
+      return this.normalizeAiSettings(null);
+    }
+    return this.normalizeAiSettings(decryptJson<AiSettings>(row.valueEncrypted, this.ctx.dataDir));
+  }
+
+  getAiSettingsForScope(scope: 'sync_matching' | 'discovery'): AiSettings {
+    const full = this.getAiSettings();
+    const slot = scope === 'discovery' ? full.routing?.discovery : full.routing?.syncMatching;
+    if (slot === 'ollama' && full.ollama?.enabled) {
       return {
-        mode: 'disabled',
-        baseUrl: 'http://127.0.0.1:11434/v1',
-        model: 'qwen2.5:3b',
+        mode: 'ollama',
+        baseUrl: full.ollama.baseUrl,
+        model: full.ollama.model,
       };
     }
-    return decryptJson<AiSettings>(row.valueEncrypted, this.ctx.dataDir);
+    if (slot === 'openai_compatible' && full.cloud?.enabled) {
+      return {
+        mode: 'openai_compatible',
+        baseUrl: full.cloud.baseUrl,
+        model: full.cloud.model,
+        ...(full.cloud.apiKey ? { apiKey: full.cloud.apiKey } : {}),
+      };
+    }
+    return {
+      mode: 'disabled',
+      baseUrl: full.baseUrl,
+      model: full.model,
+    };
   }
 
   saveAiSettings(next: AiSettings): AiSettings {
     const existing = this.getAiSettings();
-    const merged: AiSettings = {
-      mode: next.mode,
-      baseUrl: next.baseUrl?.trim() || 'http://127.0.0.1:11434/v1',
-      model: next.model?.trim() || 'qwen2.5:3b',
-      // Preserve existing API key if UI leaves it empty when updating model/baseUrl
-      apiKey: next.apiKey && next.apiKey.trim().length > 0 ? next.apiKey.trim() : existing.apiKey,
-    };
+    const hasDualFields = Boolean(next.ollama || next.cloud || next.routing);
+
+    let merged: AiSettings;
+    if (hasDualFields) {
+      const preservedKey =
+        next.cloud?.apiKey?.trim() ||
+        next.apiKey?.trim() ||
+        existing.cloud?.apiKey ||
+        existing.apiKey;
+      merged = this.normalizeAiSettings({
+        mode: next.routing?.syncMatching ?? next.mode,
+        baseUrl: next.baseUrl,
+        model: next.model,
+        apiKey: preservedKey,
+        ollama: {
+          enabled: next.ollama?.enabled ?? existing.ollama?.enabled ?? false,
+          baseUrl: next.ollama?.baseUrl?.trim() || existing.ollama?.baseUrl || 'http://127.0.0.1:11434/v1',
+          model: next.ollama?.model?.trim() || existing.ollama?.model || 'qwen2.5:3b',
+        },
+        cloud: {
+          enabled: next.cloud?.enabled ?? existing.cloud?.enabled ?? false,
+          baseUrl: next.cloud?.baseUrl?.trim() || existing.cloud?.baseUrl || 'https://api.openai.com/v1',
+          model: next.cloud?.model?.trim() || existing.cloud?.model || 'gpt-4o-mini',
+          ...(preservedKey ? { apiKey: preservedKey } : {}),
+        },
+        routing: {
+          syncMatching: next.routing?.syncMatching ?? existing.routing?.syncMatching ?? 'disabled',
+          discovery: next.routing?.discovery ?? existing.routing?.discovery ?? 'disabled',
+        },
+      });
+    } else {
+      // Legacy single-mode payload compatibility (existing tests & older backups)
+      const preservedKey =
+        next.apiKey && next.apiKey.trim().length > 0
+          ? next.apiKey.trim()
+          : existing.cloud?.apiKey || existing.apiKey;
+      merged = this.normalizeAiSettings({
+        mode: next.mode,
+        baseUrl: next.baseUrl?.trim() || existing.baseUrl || 'http://127.0.0.1:11434/v1',
+        model: next.model?.trim() || existing.model || 'qwen2.5:3b',
+        ...(preservedKey ? { apiKey: preservedKey } : {}),
+        ollama: {
+          enabled: next.mode === 'ollama',
+          baseUrl:
+            next.mode === 'ollama'
+              ? next.baseUrl?.trim() || 'http://127.0.0.1:11434/v1'
+              : existing.ollama?.baseUrl || 'http://127.0.0.1:11434/v1',
+          model:
+            next.mode === 'ollama'
+              ? next.model?.trim() || 'qwen2.5:3b'
+              : existing.ollama?.model || 'qwen2.5:3b',
+        },
+        cloud: {
+          enabled: next.mode === 'openai_compatible',
+          baseUrl:
+            next.mode === 'openai_compatible'
+              ? next.baseUrl?.trim() || 'https://api.openai.com/v1'
+              : existing.cloud?.baseUrl || 'https://api.openai.com/v1',
+          model:
+            next.mode === 'openai_compatible'
+              ? next.model?.trim() || 'gpt-4o-mini'
+              : existing.cloud?.model || 'gpt-4o-mini',
+          ...(preservedKey ? { apiKey: preservedKey } : {}),
+        },
+        routing: {
+          syncMatching: next.mode,
+          discovery: next.mode === 'openai_compatible' ? 'openai_compatible' : 'disabled',
+        },
+      });
+    }
+
     const encrypted = encryptJson(merged, this.ctx.dataDir);
     const now = Date.now();
     this.ctx.db

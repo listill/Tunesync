@@ -42,14 +42,38 @@ export function registerSettingsRoutes(
   scheduler: SyncScheduler,
   autoBackupService: AutoBackupService,
 ): void {
-  app.get('/api/settings/ai', async () => {
-    const current = syncService.getAiSettings();
+  const sanitizeAiResponse = (current: ReturnType<SyncService['getAiSettings']>) => {
+    const hasCloudKey = Boolean(
+      (current.cloud?.apiKey && current.cloud.apiKey.length > 0) ||
+        (current.apiKey && current.apiKey.length > 0),
+    );
     return {
       mode: current.mode,
       baseUrl: current.baseUrl,
       model: current.model,
-      hasApiKey: Boolean(current.apiKey && current.apiKey.length > 0),
+      hasApiKey: hasCloudKey,
+      ollama: current.ollama
+        ? {
+            enabled: current.ollama.enabled,
+            baseUrl: current.ollama.baseUrl,
+            model: current.ollama.model,
+          }
+        : undefined,
+      cloud: current.cloud
+        ? {
+            enabled: current.cloud.enabled,
+            baseUrl: current.cloud.baseUrl,
+            model: current.cloud.model,
+            hasApiKey: hasCloudKey,
+          }
+        : undefined,
+      routing: current.routing,
     };
+  };
+
+  app.get('/api/settings/ai', async () => {
+    const current = syncService.getAiSettings();
+    return sanitizeAiResponse(current);
   });
 
   app.put('/api/settings/ai', async (req, reply) => {
@@ -58,23 +82,63 @@ export function registerSettingsRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const saved = syncService.saveAiSettings(parsed.data);
-    return {
-      mode: saved.mode,
-      baseUrl: saved.baseUrl,
-      model: saved.model,
-      hasApiKey: Boolean(saved.apiKey && saved.apiKey.length > 0),
-    };
+    return sanitizeAiResponse(saved);
   });
 
   app.post('/api/settings/ai/test', async (req, reply) => {
-    const parsed = AiSettingsSchema.safeParse(req.body);
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    const testTarget =
+      rawBody.testTarget === 'ollama' || rawBody.testTarget === 'openai_compatible'
+        ? rawBody.testTarget
+        : undefined;
+    const parsed = AiSettingsSchema.safeParse(rawBody);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const stored = syncService.getAiSettings();
+    if (testTarget === 'ollama') {
+      const baseUrl =
+        parsed.data.ollama?.baseUrl?.trim() ||
+        parsed.data.baseUrl?.trim() ||
+        stored.ollama?.baseUrl ||
+        'http://127.0.0.1:11434/v1';
+      const model =
+        parsed.data.ollama?.model?.trim() ||
+        parsed.data.model?.trim() ||
+        stored.ollama?.model ||
+        'qwen2.5:3b';
+      return testAiSettings({ mode: 'ollama', baseUrl, model });
+    }
+    if (testTarget === 'openai_compatible') {
+      const baseUrl =
+        parsed.data.cloud?.baseUrl?.trim() ||
+        parsed.data.baseUrl?.trim() ||
+        stored.cloud?.baseUrl ||
+        'https://api.openai.com/v1';
+      const model =
+        parsed.data.cloud?.model?.trim() ||
+        parsed.data.model?.trim() ||
+        stored.cloud?.model ||
+        'gpt-4o-mini';
+      const apiKey =
+        parsed.data.cloud?.apiKey?.trim() ||
+        parsed.data.apiKey?.trim() ||
+        stored.cloud?.apiKey ||
+        stored.apiKey;
+      return testAiSettings({
+        mode: 'openai_compatible',
+        baseUrl,
+        model,
+        ...(apiKey ? { apiKey } : {}),
+      });
+    }
     const effective = {
       ...parsed.data,
-      apiKey: parsed.data.apiKey?.trim() || stored.apiKey,
+      apiKey:
+        parsed.data.apiKey?.trim() ||
+        parsed.data.cloud?.apiKey?.trim() ||
+        stored.cloud?.apiKey ||
+        stored.apiKey,
     };
     return testAiSettings(effective);
   });

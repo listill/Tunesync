@@ -322,6 +322,18 @@ export function exportBackupData(
         baseUrl: ai.baseUrl,
         model: ai.model,
         ...(includeCredentials && ai.apiKey ? { apiKey: ai.apiKey } : {}),
+        ...(ai.ollama ? { ollama: ai.ollama } : {}),
+        ...(ai.cloud
+          ? {
+              cloud: {
+                enabled: ai.cloud.enabled,
+                baseUrl: ai.cloud.baseUrl,
+                model: ai.cloud.model,
+                ...(includeCredentials && ai.cloud.apiKey ? { apiKey: ai.cloud.apiKey } : {}),
+              },
+            }
+          : {}),
+        ...(ai.routing ? { routing: ai.routing } : {}),
       },
       notifications: {
         ...notifications,

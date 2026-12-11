@@ -689,4 +689,150 @@ describe('Daily Discovery (每日发现)', () => {
 
     expect(fetchSpy).toHaveBeenCalled();
   });
+
+  it('supports coexisting Ollama + Cloud LLM scope routing and prevents QQ subtitle/Live tracks from hijacking Studio trackIds', async () => {
+    const dataDir = createTempDataDir();
+    const bundle = await buildServer({ dataDir, adapters: new AdapterRegistry() });
+    cleanups.push(async () => {
+      await bundle.app.close();
+      bundle.ctx.sqlite.close();
+    });
+
+    // 1. Configure BOTH local Ollama (syncMatching) AND Cloud LLM (discovery) simultaneously
+    const putDual = await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/settings/ai',
+      payload: {
+        mode: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5:3b',
+        ollama: {
+          enabled: true,
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: 'qwen2.5:3b',
+        },
+        cloud: {
+          enabled: true,
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          apiKey: 'sk-deepseek-secret-key',
+        },
+        routing: {
+          syncMatching: 'ollama',
+          discovery: 'openai_compatible',
+        },
+      },
+    });
+    expect(putDual.statusCode).toBe(200);
+    const body = putDual.json<{
+      mode: string;
+      hasApiKey: boolean;
+      ollama: { enabled: boolean; model: string };
+      cloud: { enabled: boolean; model: string; hasApiKey: boolean; apiKey?: string };
+      routing: { syncMatching: string; discovery: string };
+    }>();
+    expect(body.mode).toBe('ollama');
+    expect(body.hasApiKey).toBe(true);
+    expect(body.ollama.enabled).toBe(true);
+    expect(body.cloud.enabled).toBe(true);
+    expect(body.cloud.hasApiKey).toBe(true);
+    expect(body.cloud.apiKey).toBeUndefined(); // API key must never leak in GET/PUT responses
+    expect(body.routing).toEqual({ syncMatching: 'ollama', discovery: 'openai_compatible' });
+
+    // Verify scope resolution returns Ollama for sync_matching and Cloud with API key for discovery
+    const syncAi = bundle.syncService.getAiSettingsForScope('sync_matching');
+    expect(syncAi.mode).toBe('ollama');
+    expect(syncAi.model).toBe('qwen2.5:3b');
+
+    const discAi = bundle.syncService.getAiSettingsForScope('discovery');
+    expect(discAi.mode).toBe('openai_compatible');
+    expect(discAi.model).toBe('deepseek-chat');
+    expect(discAi.apiKey).toBe('sk-deepseek-secret-key');
+
+    // Re-saving without cloud.apiKey preserves existing encrypted cloud API key
+    const putUpdate = await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/settings/ai',
+      payload: {
+        mode: 'ollama',
+        ollama: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+        cloud: { enabled: true, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-reasoner', apiKey: '' },
+        routing: { syncMatching: 'ollama', discovery: 'openai_compatible' },
+      },
+    });
+    expect(putUpdate.statusCode).toBe(200);
+    expect(bundle.syncService.getAiSettingsForScope('discovery').apiKey).toBe('sk-deepseek-secret-key');
+    expect(bundle.syncService.getAiSettingsForScope('discovery').model).toBe('deepseek-reasoner');
+    expect(bundle.syncService.getAiSettingsForScope('sync_matching').model).toBe('qwen2.5:7b');
+
+    // 2. Verify QQ Music subtitle/Live/伴奏 filtering & Studio mid preservation
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('smartbox_new.fcg')) {
+        return new Response(
+          JSON.stringify({
+            data: { singer: { itemlist: [{ mid: 'singer-fan', name: '范玮琪' }] } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('musicu.fcg')) {
+        return new Response(
+          JSON.stringify({
+            req_0: {
+              data: {
+                songList: [
+                  {
+                    songInfo: {
+                      mid: 'mid-studio-dream',
+                      name: '最初的梦想',
+                      title: '最初的梦想',
+                      subtitle: '',
+                      interval: 296,
+                      singer: [{ name: '范玮琪' }],
+                      album: { name: '最初的梦想', mid: 'alb1' },
+                    },
+                  },
+                  {
+                    songInfo: {
+                      mid: 'mid-live-dream',
+                      name: '最初的梦想',
+                      title: '最初的梦想',
+                      subtitle: '上海尊享会 Live',
+                      interval: 310,
+                      singer: [{ name: '范玮琪' }],
+                      album: { name: '范玮琪上海尊享会', mid: 'alb2' },
+                    },
+                  },
+                  {
+                    songInfo: {
+                      mid: 'mid-acc-wait',
+                      name: '再等一等',
+                      title: '再等一等',
+                      subtitle: '伴奏',
+                      interval: 233,
+                      singer: [{ name: '范玮琪' }],
+                      album: { name: '再等一等', mid: 'alb3' },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const tracks = await bundle.dailyDiscoveryService.fetchArtistTopTracks('范玮琪', true);
+    const dream = tracks.find((t) => t.title === '最初的梦想');
+    expect(dream).toBeDefined();
+    expect(dream?.platformLinks.qqmusic?.trackId).toBe('mid-studio-dream'); // NOT overwritten by mid-live-dream!
+    const waitTrack = tracks.find((t) => t.title === '再等一等');
+    expect(waitTrack?.subtitle).toBe('伴奏');
+  });
 });

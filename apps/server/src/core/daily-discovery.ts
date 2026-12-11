@@ -84,6 +84,7 @@ export class DailyDiscoveryError extends Error {
 
 export interface DiscoveredArtistTrack {
   title: string;
+  subtitle?: string;
   artists: string[];
   album?: string;
   durationMs?: number;
@@ -195,24 +196,35 @@ function weightedSampleWithoutReplacement<T>(
 }
 
 function isTrackJunkForDiscovery(track: DiscoveredArtistTrack, preferStudioOnly: boolean): boolean {
+  const combinedMeta = `${track.title} ${track.subtitle ?? ''} ${track.album ?? ''}`;
   const cls = classifyTrackByRules({
     platform: 'qqmusic',
     trackId: 'probe',
     title: track.title,
+    subtitle: track.subtitle,
     artists: track.artists,
     album: track.album,
     durationMs: track.durationMs,
   });
   if (cls.versionType === 'INSTRUMENTAL') return true;
   if (
-    /伴奏|纯音乐|卡拉OK|消音|karaoke|instrumental|backing\s*track|dj版|慢摇|串烧|热播串烧|sped\s*up|slowed|reverb|8d|ringtone|铃声|和声伴奏|降调|升调|remix|电音版/i.test(
-      `${track.title} ${track.album ?? ''}`,
+    /伴奏|纯音乐|卡拉OK|消音|karaoke|instrumental|backing\s*track|dj版|慢摇|串烧|热播串烧|sped\s*up|slowed|reverb|8d|ringtone|铃声|和声|降调|升调|remix|电音版|试听版|演奏版|清唱|翻唱/i.test(
+      combinedMeta,
     )
   ) {
     return true;
   }
-  if (preferStudioOnly && (cls.versionType === 'LIVE' || cls.versionType === 'REMIX')) {
-    return true;
+  if (preferStudioOnly) {
+    if (cls.versionType === 'LIVE' || cls.versionType === 'REMIX') {
+      return true;
+    }
+    if (
+      /尊享会|演唱会|音乐会|巡回|现场版|不插电|\blive\b|\bunplugged\b|\bacoustic\b/i.test(
+        combinedMeta,
+      )
+    ) {
+      return true;
+    }
   }
   // Skip ultra-short skits/intros (< 65s) or huge DJ mixes (> 12 min)
   if (track.durationMs && (track.durationMs < 65_000 || track.durationMs > 12 * 60 * 1000)) {
@@ -707,7 +719,7 @@ export class DailyDiscoveryService {
   }
 
   private async fetchQQArtistTopTracks(artistName: string, limit = 40): Promise<DiscoveredArtistTrack[]> {
-    const cacheKey = `qq:top:${normalizeArtistKey(artistName)}`;
+    const cacheKey = `qq:top2:${normalizeArtistKey(artistName)}`;
     const cached = this.readCache<DiscoveredArtistTrack[]>(cacheKey);
     if (cached) return cached;
 
@@ -748,8 +760,11 @@ export class DailyDiscoveryService {
                 mid?: string;
                 name?: string;
                 title?: string;
+                subtitle?: string;
                 interval?: number;
                 isrc?: string;
+                status?: number;
+                action?: { switch?: number };
                 singer?: Array<{ name?: string }>;
                 album?: { name?: string; mid?: string };
               };
@@ -762,15 +777,20 @@ export class DailyDiscoveryService {
       for (let i = 0; i < rawList.length; i++) {
         const info = rawList[i]?.songInfo;
         const mid = info?.mid?.trim();
-        const title = (info?.name || info?.title || '').trim();
-        if (!mid || !title) continue;
+        // Skip copyright-removed / unavailable tracks
+        if (info?.action?.switch === 0 || info?.status === 2) continue;
+        // Prefer info.title (which preserves version markers like "(Live)" / "(伴奏)") over bare info.name
+        const rawTitle = (info?.title || info?.name || '').trim();
+        const subtitle = info?.subtitle?.trim() || undefined;
+        if (!mid || !rawTitle) continue;
         const artists = (info?.singer ?? [])
           .map((s) => s.name?.trim())
           .filter((n): n is string => Boolean(n));
         if (artists.length === 0) artists.push(artistName);
         const albumMid = info?.album?.mid?.trim();
         out.push({
-          title,
+          title: rawTitle,
+          ...(subtitle ? { subtitle } : {}),
           artists,
           ...(info?.album?.name?.trim() ? { album: info.album.name.trim() } : {}),
           ...(typeof info?.interval === 'number' && info.interval > 0
@@ -972,7 +992,14 @@ export class DailyDiscoveryService {
             platformLinks: { ...t.platformLinks },
           });
         } else if (!incomingIsJunk) {
-          existing.platformLinks = { ...existing.platformLinks, ...t.platformLinks };
+          // NEVER overwrite an existing higher-ranked platformLink (prevents later Live/variant rows from hijacking the #1 Studio mid!)
+          for (const [plat, link] of Object.entries(t.platformLinks) as Array<
+            [Platform, DailyDiscoveryTrackLinkDto | undefined]
+          >) {
+            if (link && !existing.platformLinks[plat]) {
+              existing.platformLinks[plat] = link;
+            }
+          }
           if (!existing.previewUrl && t.previewUrl) existing.previewUrl = t.previewUrl;
           if (!existing.coverUrl && t.coverUrl) existing.coverUrl = t.coverUrl;
           if (!existing.isrc && t.isrc) existing.isrc = t.isrc;
@@ -1033,8 +1060,8 @@ export class DailyDiscoveryService {
 
     const blockedLine = blockedArtists.slice(0, 30).join('、') || '无';
     const userPrompt = coldStart
-      ? `用户目前曲库歌手较少（冷启动场景）。\n已有歌手：${topSeedLines || '暂无'}\n禁止出现的歌手：${blockedLine}\n请推荐 10 位口碑极高、大多数华语及流行乐迷都非常喜欢、且与已有品味契合的实力歌手或乐队。\n严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}。不要输出任何额外文字或 markdown。`
-      : `以下是用户曲库中收藏最多的歌手：\n${topSeedLines}\n禁止出现的歌手（及上面已出现的歌手）：${blockedLine}\n请结合这些歌手的曲风、编曲节奏、声线气质和年代偏好，推荐 10 位风格或节奏高度相似、大众口碑好但尚未出现在上述列表中的歌手或乐队。\n严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}。不要输出任何额外文字或 markdown。`;
+      ? `用户目前曲库歌手较少（冷启动场景）。\n已有歌手：${topSeedLines || '暂无'}\n禁止出现的歌手：${blockedLine}\n请推荐 10 位家喻户晓、口碑极高、真实存在的华语及流行实力歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/翻唱博主/山寨账号；\n2. 只推荐大众熟知、发行过至少多首热门代表作的歌手或乐队；\n3. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`
+      : `以下是用户曲库中收藏最多的歌手：\n${topSeedLines}\n禁止出现的歌手（及上面已出现的歌手）：${blockedLine}\n请结合这些歌手的曲风、编曲节奏、声线气质和年代偏好，推荐 10 位风格或节奏高度相似、大众口碑好且真实知名但尚未出现在上述列表中的歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/网络翻唱/山寨账号；\n2. 必须是真实知名、作品流传度高的专业歌手或乐队；\n3. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`;
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1200,11 +1227,20 @@ export class DailyDiscoveryService {
       if (room <= 0) return 0;
 
       const topTracks = await this.fetchArtistTopTracks(params.artistName, hasQQTarget);
-      const candidates = topTracks.filter((t) => !isAlreadyOwnedOrExcluded(t));
+      const cleanCatalog = topTracks.filter((t) => !isTrackJunkForDiscovery(t, cfg.preferStudioOnly));
+      // Guardrail for AI-explored artists: reject obscure/hallucinated names with tiny catalogs (< 5 clean tracks)
+      if (params.sourceKind === 'AI_EXPLORE' && cleanCatalog.length < 5) {
+        return 0;
+      }
+      const candidates = cleanCatalog.filter((t) => {
+        if (params.sourceKind === 'AI_EXPLORE' && t.rankIndex > 10) return false;
+        return !isAlreadyOwnedOrExcluded(t);
+      });
       if (candidates.length === 0) return 0;
 
-      // Favor popular hits (top 25) via inverse-rank weighting while preserving daily randomness
-      const weighted = candidates.slice(0, 35).map((t, idx) => ({
+      // Favor popular hits via inverse-rank weighting while preserving daily randomness
+      const maxWindow = params.sourceKind === 'AI_EXPLORE' ? 8 : 35;
+      const weighted = candidates.slice(0, maxWindow).map((t, idx) => ({
         item: t,
         weight: 1 / Math.pow(idx + 2, 0.65),
       }));
@@ -1284,9 +1320,9 @@ export class DailyDiscoveryService {
         explorePool.push({ artist, sourceKind, seedArtist, reasonText, weight });
       };
 
-      // 2A. AI style/rhythm/cold-start suggestions (when LLM enabled)
+      // 2A. AI style/rhythm/cold-start suggestions (strictly uses the 'discovery' AI scope!)
       if (cfg.useAiExplore) {
-        const aiSettings = this.syncService.getAiSettings();
+        const aiSettings = this.syncService.getAiSettingsForScope('discovery');
         if (aiSettings.mode !== 'disabled') {
           const aiSuggestions = await this.suggestArtistsWithAi({
             aiSettings,
@@ -1349,7 +1385,9 @@ export class DailyDiscoveryService {
 
       for (const exp of sampledExplore) {
         if (selected.length >= targetTotal) break;
-        const maxPick = Math.min(cfg.maxPerArtist, targetTotal - selected.length, 2);
+        // Cap AI-explored artists to at most 1 track per day for higher variety & safety
+        const perArtistCap = exp.sourceKind === 'AI_EXPLORE' ? 1 : 2;
+        const maxPick = Math.min(cfg.maxPerArtist, targetTotal - selected.length, perArtistCap);
         await trySelectFromArtist({
           artistName: exp.artist,
           sourceKind: exp.sourceKind,

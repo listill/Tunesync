@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiSettings,
   DailyDiscoveryArtistAffinityDto,
   DailyDiscoveryConfigDto,
   DailyDiscoveryRunDto,
@@ -125,6 +126,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const [loadingRunId, setLoadingRunId] = useState<string | null>(null);
   const [artists, setArtists] = useState<DailyDiscoveryArtistAffinityDto[]>([]);
   const [totalLibraryTracks, setTotalLibraryTracks] = useState(0);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
 
   // History search
   const [searchInput, setSearchInput] = useState('');
@@ -204,12 +206,14 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [cfgRes, histRes, artRes] = await Promise.all([
+      const [cfgRes, histRes, artRes, aiRes] = await Promise.all([
         api.getDailyDiscoveryConfig(),
         api.getDailyDiscoveryHistory({ limit: 45 }),
         api.getDailyDiscoveryArtists(80),
+        api.getAiSettings().catch(() => null),
       ]);
       setConfig(cfgRes);
+      if (aiRes) setAiSettings(aiRes);
       setRuns(histRes.runs);
       setSelectedRun((prev) => {
         if (prev) {
@@ -1436,15 +1440,40 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
-                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={config.useAiExplore}
-                      onChange={(e) => setConfig({ ...config, useAiExplore: e.target.checked })}
-                      className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span>{t('dailyDiscovery.useAiExplore')}</span>
-                  </label>
+                  <div className="space-y-1.5">
+                    <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.useAiExplore}
+                        onChange={(e) => setConfig({ ...config, useAiExplore: e.target.checked })}
+                        className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>{t('dailyDiscovery.useAiExplore')}</span>
+                    </label>
+                    {config.useAiExplore && aiSettings && (
+                      <div className="pl-6">
+                        {aiSettings.routing?.discovery === 'openai_compatible' &&
+                        aiSettings.cloud?.enabled ? (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50 rounded-md px-2.5 py-1.5">
+                            {t('dailyDiscovery.aiEngineCloud', {
+                              model: aiSettings.cloud.model || aiSettings.model,
+                            })}
+                          </p>
+                        ) : aiSettings.routing?.discovery === 'ollama' &&
+                          aiSettings.ollama?.enabled ? (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 rounded-md px-2.5 py-1.5">
+                            {t('dailyDiscovery.aiEngineOllama', {
+                              model: aiSettings.ollama.model || aiSettings.model,
+                            })}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-600 dark:text-zinc-400 bg-slate-50 dark:bg-zinc-950 border border-slate-200/80 dark:border-zinc-800 rounded-md px-2.5 py-1.5">
+                            {t('dailyDiscovery.aiEngineUnassigned')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer">
                     <input
                       type="checkbox"

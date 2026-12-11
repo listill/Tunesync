@@ -112,38 +112,48 @@ export function SettingsPage({
 }: Props) {
   const { t, isEn, locale } = useI18n();
 
-  const modeOptions: Array<{
-    mode: AiProviderMode;
-    title: string;
-    icon: typeof Cpu;
-    description: ReactNode;
-  }> = [
-    {
-      mode: 'disabled',
-      title: t('settings.aiDisabled'),
-      icon: Cpu,
-      description: t('settings.ruleBasedOnlyUses'),
-    },
-    {
-      mode: 'ollama',
-      title: t('settings.localOllama'),
-      icon: Bot,
-      description: (
-        <>
-          {t('settings.ollamaDescPrefix')}{' '}
-          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:3b</span>{' '}
-          {t('settings.ollamaDescOr')}{' '}
-          <span className="font-mono text-slate-700 dark:text-zinc-200">qwen2.5:7b</span>.
-        </>
-      ),
-    },
-    {
-      mode: 'openai_compatible',
-      title: t('settings.openaiCompatibleApi'),
-      icon: Sparkles,
-      description: t('settings.supportsOpenaiGeminiDeepseek'),
-    },
-  ];
+  const hydrateAiSettings = (raw?: AiSettings | null): AiSettings => {
+    const mode = raw?.mode ?? 'disabled';
+    const hasDual = Boolean(raw?.ollama || raw?.cloud || raw?.routing);
+    const ollamaEnabled = raw?.ollama?.enabled ?? mode === 'ollama';
+    const cloudEnabled = raw?.cloud?.enabled ?? mode === 'openai_compatible';
+    const hasCloudKey = Boolean(raw?.cloud?.hasApiKey || raw?.hasApiKey);
+    return {
+      mode,
+      baseUrl: raw?.baseUrl || 'http://127.0.0.1:11434/v1',
+      model: raw?.model || 'qwen2.5:3b',
+      apiKey: '',
+      hasApiKey: hasCloudKey,
+      ollama: {
+        enabled: ollamaEnabled,
+        baseUrl:
+          raw?.ollama?.baseUrl ||
+          (mode === 'ollama' ? raw?.baseUrl || 'http://127.0.0.1:11434/v1' : 'http://127.0.0.1:11434/v1'),
+        model:
+          raw?.ollama?.model ||
+          (mode === 'ollama' ? raw?.model || 'qwen2.5:3b' : 'qwen2.5:3b'),
+      },
+      cloud: {
+        enabled: cloudEnabled,
+        baseUrl:
+          raw?.cloud?.baseUrl ||
+          (mode === 'openai_compatible' ? raw?.baseUrl || 'https://api.openai.com/v1' : 'https://api.openai.com/v1'),
+        model:
+          raw?.cloud?.model ||
+          (mode === 'openai_compatible' ? raw?.model || 'gpt-4o-mini' : 'gpt-4o-mini'),
+        apiKey: '',
+        hasApiKey: hasCloudKey,
+      },
+      routing: {
+        syncMatching: hasDual ? (raw?.routing?.syncMatching ?? mode) : mode,
+        discovery: hasDual
+          ? (raw?.routing?.discovery ?? (cloudEnabled ? 'openai_compatible' : 'disabled'))
+          : mode === 'openai_compatible'
+            ? 'openai_compatible'
+            : 'disabled',
+      },
+    };
+  };
 
   const notifProviders: Array<{
     provider: NotificationProvider;
@@ -231,22 +241,18 @@ export function SettingsPage({
   // AI Settings State
   const [loaded, setLoaded] = useState(Boolean(initialSettings));
   const [dirty, setDirty] = useState(false);
-  const [settings, setSettings] = useState<AiSettings>(() =>
-    initialSettings
-      ? { ...initialSettings, apiKey: '' }
-      : {
-          mode: 'disabled',
-          baseUrl: 'http://127.0.0.1:11434/v1',
-          model: 'qwen2.5:3b',
-          apiKey: '',
-          hasApiKey: false,
-        },
-  );
+  const [settings, setSettings] = useState<AiSettings>(() => hydrateAiSettings(initialSettings));
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [discovering, setDiscovering] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [testingOllama, setTestingOllama] = useState(false);
+  const [ollamaTestResult, setOllamaTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  );
+  const [testingCloud, setTestingCloud] = useState(false);
+  const [cloudTestResult, setCloudTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  );
 
   // MusicBrainz Open Metadata Settings State
   const [mbLoaded, setMbLoaded] = useState(false);
@@ -276,7 +282,7 @@ export function SettingsPage({
 
   useEffect(() => {
     if (initialSettings && !dirty) {
-      setSettings({ ...initialSettings, apiKey: '' });
+      setSettings(hydrateAiSettings(initialSettings));
       setLoaded(true);
     }
   }, [initialSettings, dirty]);
@@ -288,7 +294,7 @@ export function SettingsPage({
       .getAiSettings()
       .then((s) => {
         if (!active) return;
-        setSettings({ ...s, apiKey: '' });
+        setSettings(hydrateAiSettings(s));
         onSaved(s);
         setLoaded(true);
       })
@@ -343,40 +349,95 @@ export function SettingsPage({
     };
   }, []);
 
-  const selectMode = (mode: AiProviderMode) => {
+  const toggleOllamaEnabled = (enabled: boolean) => {
     setDirty(true);
-    setTestResult(null);
-    if (mode === 'ollama') {
-      setSettings((s) => ({
-        ...s,
-        mode,
-        baseUrl:
-          s.baseUrl && s.baseUrl.includes('11434') ? s.baseUrl : 'http://127.0.0.1:11434/v1',
-        model: s.model || 'qwen2.5:3b',
-      }));
-    } else if (mode === 'openai_compatible') {
-      setSettings((s) => ({
-        ...s,
-        mode,
-        baseUrl:
-          s.baseUrl && !s.baseUrl.includes('11434')
-            ? s.baseUrl
-            : 'https://api.openai.com/v1',
-        model: s.model === 'qwen2.5:3b' ? 'gpt-4o-mini' : s.model,
-      }));
-    } else {
-      setSettings((s) => ({ ...s, mode }));
-    }
+    setOllamaTestResult(null);
+    setSettings((prev) => {
+      const curOllama = prev.ollama ?? {
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5:3b',
+      };
+      const curCloud = prev.cloud ?? {
+        enabled: false,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+      };
+      const curRouting = prev.routing ?? { syncMatching: 'disabled', discovery: 'disabled' };
+      const nextSync: AiProviderMode = enabled
+        ? curRouting.syncMatching === 'disabled'
+          ? 'ollama'
+          : curRouting.syncMatching
+        : curRouting.syncMatching === 'ollama'
+          ? curCloud.enabled
+            ? 'openai_compatible'
+            : 'disabled'
+          : curRouting.syncMatching;
+      const nextDiscovery: AiProviderMode =
+        !enabled && curRouting.discovery === 'ollama' ? 'disabled' : curRouting.discovery;
+      return {
+        ...prev,
+        mode: nextSync,
+        ollama: { ...curOllama, enabled },
+        routing: { syncMatching: nextSync, discovery: nextDiscovery },
+      };
+    });
+  };
+
+  const toggleCloudEnabled = (enabled: boolean) => {
+    setDirty(true);
+    setCloudTestResult(null);
+    setSettings((prev) => {
+      const curOllama = prev.ollama ?? {
+        enabled: false,
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5:3b',
+      };
+      const curCloud = prev.cloud ?? {
+        enabled: false,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+      };
+      const curRouting = prev.routing ?? { syncMatching: 'disabled', discovery: 'disabled' };
+      const nextSync: AiProviderMode =
+        !enabled && curRouting.syncMatching === 'openai_compatible'
+          ? curOllama.enabled
+            ? 'ollama'
+            : 'disabled'
+          : curRouting.syncMatching;
+      const nextDiscovery: AiProviderMode = enabled
+        ? curRouting.discovery === 'disabled'
+          ? 'openai_compatible'
+          : curRouting.discovery
+        : curRouting.discovery === 'openai_compatible'
+          ? 'disabled'
+          : curRouting.discovery;
+      return {
+        ...prev,
+        mode: nextSync,
+        cloud: { ...curCloud, enabled },
+        routing: { syncMatching: nextSync, discovery: nextDiscovery },
+      };
+    });
   };
 
   const handleDiscoverOllama = async () => {
     setDiscovering(true);
     try {
-      const { models } = await api.listOllamaModels(settings.baseUrl);
+      const ollamaBaseUrl = settings.ollama?.baseUrl || 'http://127.0.0.1:11434/v1';
+      const { models } = await api.listOllamaModels(ollamaBaseUrl);
       setOllamaModels(models);
-      if (models.length > 0 && !models.includes(settings.model)) {
+      const currentModel = settings.ollama?.model || 'qwen2.5:3b';
+      if (models.length > 0 && !models.includes(currentModel)) {
         setDirty(true);
-        setSettings((s) => ({ ...s, model: models[0]! }));
+        setSettings((s) => ({
+          ...s,
+          ollama: {
+            enabled: s.ollama?.enabled ?? true,
+            baseUrl: ollamaBaseUrl,
+            model: models[0]!,
+          },
+        }));
       }
       onNotify(
         models.length > 0
@@ -394,8 +455,13 @@ export function SettingsPage({
     e.preventDefault();
     setSaving(true);
     try {
-      const saved = await api.saveAiSettings(settings);
-      setSettings({ ...saved, apiKey: '' });
+      const routing = settings.routing ?? { syncMatching: 'disabled', discovery: 'disabled' };
+      const payload: AiSettings = {
+        ...settings,
+        mode: routing.syncMatching,
+      };
+      const saved = await api.saveAiSettings(payload);
+      setSettings(hydrateAiSettings(saved));
       setDirty(false);
       onSaved(saved);
       onNotify(t('settings.aiClassifierSettingsSaved'));
@@ -406,16 +472,26 @@ export function SettingsPage({
     }
   };
 
-  const handleTest = async () => {
-    setTesting(true);
-    setTestResult(null);
+  const handleTestEngine = async (target: 'ollama' | 'openai_compatible') => {
+    if (target === 'ollama') {
+      setTestingOllama(true);
+      setOllamaTestResult(null);
+    } else {
+      setTestingCloud(true);
+      setCloudTestResult(null);
+    }
     try {
-      const res = await api.testAiSettings(settings);
-      setTestResult({ ok: res.ok, message: res.message });
+      const res = await api.testAiSettings({ ...settings, testTarget: target });
+      const result = { ok: res.ok, message: res.message };
+      if (target === 'ollama') setOllamaTestResult(result);
+      else setCloudTestResult(result);
     } catch (err) {
-      setTestResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      const result = { ok: false, message: err instanceof Error ? err.message : String(err) };
+      if (target === 'ollama') setOllamaTestResult(result);
+      else setCloudTestResult(result);
     } finally {
-      setTesting(false);
+      if (target === 'ollama') setTestingOllama(false);
+      else setTestingCloud(false);
     }
   };
 
@@ -687,197 +763,393 @@ export function SettingsPage({
       </div>
 
       <div key={activeTab} className="max-w-3xl space-y-6 animate-ts-page">
-        {/* Tab 1: Pluggable AI Engine & Open Metadata */}
+        {/* Tab 1: Coexisting Dual-Model AI & Scope Routing */}
         {activeTab === 'ai' && (
           <div className="space-y-6">
           <form onSubmit={handleSave}>
           <Card>
             <CardHeader
-              title={t('settings.aiTrackTranslationLive')}
-              description={t('settings.triggeredOnlyWhenIsrc')}
+              title={t('settings.aiDualTitle')}
+              description={t('settings.aiDualSubtitle')}
             />
 
             <CardBody className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {modeOptions.map((opt) => {
-                  const Icon = opt.icon;
-                  const active = loaded && settings.mode === opt.mode;
-
-                  return (
-                    <button
-                      key={opt.mode}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => selectMode(opt.mode)}
+              {loaded && (
+                <>
+                  {/* Coexisting Model Cards */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                    {/* Profile 1: Local Ollama */}
+                    <div
                       className={cn(
-                        'p-4 rounded-xl border text-left flex flex-col gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
-                        active
-                          ? 'border-blue-500 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30 ring-1 ring-blue-500/30'
-                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/50 hover:bg-slate-50 dark:hover:bg-zinc-800/50 hover:border-slate-300 dark:hover:border-zinc-700',
+                        'rounded-xl border p-4 space-y-4 transition-colors',
+                        settings.ollama?.enabled
+                          ? 'border-blue-400/80 dark:border-blue-500/70 bg-blue-50/30 dark:bg-blue-950/15'
+                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40',
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2 w-full">
-                        <span
-                          className={cn(
-                            'size-8 rounded-lg inline-grid place-items-center shrink-0',
-                            active
-                              ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
-                              : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
-                          )}
-                        >
-                          <Icon className="size-4" />
-                        </span>
-
-                        <span
-                          className={cn(
-                            'size-4 rounded-full border inline-grid place-items-center shrink-0',
-                            active
-                              ? 'border-blue-600 dark:border-blue-500 bg-blue-600 dark:bg-blue-500 text-white'
-                              : 'border-slate-300 dark:border-zinc-600 bg-white dark:bg-zinc-900',
-                          )}
-                          aria-hidden="true"
-                        >
-                          {active && <Check className="size-2.5" />}
-                        </span>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                          {opt.title}
-                        </div>
-                        <div className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                          {opt.description}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {loaded && settings.mode !== 'disabled' && (
-                <div className="space-y-4 pt-5 border-t border-slate-200 dark:border-zinc-800">
-                  <FormField
-                    label="API Base URL"
-                    htmlFor="ai-base-url"
-                    help={
-                      settings.mode === 'ollama'
-                        ? t('settings.useHttp1270')
-                        : t('settings.enterABaseUrl')
-                    }
-                  >
-                    <Input
-                      id="ai-base-url"
-                      mono
-                      value={settings.baseUrl}
-                      onChange={(e) => {
-                        setDirty(true);
-                        setSettings({ ...settings, baseUrl: e.target.value });
-                      }}
-                      required
-                      placeholder={
-                        settings.mode === 'ollama'
-                          ? 'http://127.0.0.1:11434/v1'
-                          : 'https://api.openai.com/v1'
-                      }
-                    />
-                  </FormField>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <FormField
-                      label={t('settings.modelName')}
-                      htmlFor="ai-model"
-                      action={
-                        settings.mode === 'ollama' ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            loading={discovering}
-                            onClick={handleDiscoverOllama}
-                            className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={cn(
+                              'size-8 rounded-lg inline-grid place-items-center shrink-0 mt-0.5',
+                              settings.ollama?.enabled
+                                ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
+                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
+                            )}
                           >
-                            {!discovering && <RefreshCw className="size-3" />}
-                            {t('settings.fetchLocalModels')}
-                          </Button>
-                        ) : undefined
-                      }
+                            <Bot className="size-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                              {t('settings.localOllama')}
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed mt-0.5">
+                              {t('settings.aiOllamaRoleHint')}
+                            </p>
+                          </div>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300 cursor-pointer shrink-0 pt-1">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(settings.ollama?.enabled)}
+                            onChange={(e) => toggleOllamaEnabled(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>{t('settings.aiOllamaEnable')}</span>
+                        </label>
+                      </div>
+
+                      {settings.ollama?.enabled && (
+                        <div className="space-y-3.5 pt-3 border-t border-slate-200/80 dark:border-zinc-800">
+                          <FormField
+                            label="API Base URL"
+                            htmlFor="ai-ollama-base-url"
+                            help={t('settings.useHttp1270')}
+                          >
+                            <Input
+                              id="ai-ollama-base-url"
+                              mono
+                              value={settings.ollama.baseUrl}
+                              onChange={(e) => {
+                                setDirty(true);
+                                setSettings({
+                                  ...settings,
+                                  ollama: { ...settings.ollama!, baseUrl: e.target.value },
+                                });
+                              }}
+                              required
+                              placeholder="http://127.0.0.1:11434/v1"
+                            />
+                          </FormField>
+
+                          <FormField
+                            label={t('settings.modelName')}
+                            htmlFor="ai-ollama-model"
+                            action={
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                loading={discovering}
+                                onClick={handleDiscoverOllama}
+                                className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                              >
+                                {!discovering && <RefreshCw className="size-3" />}
+                                {t('settings.fetchLocalModels')}
+                              </Button>
+                            }
+                          >
+                            {ollamaModels.length > 0 ? (
+                              <Select
+                                id="ai-ollama-model"
+                                mono
+                                value={settings.ollama.model}
+                                onChange={(e) => {
+                                  setDirty(true);
+                                  setSettings({
+                                    ...settings,
+                                    ollama: { ...settings.ollama!, model: e.target.value },
+                                  });
+                                }}
+                              >
+                                {ollamaModels.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </Select>
+                            ) : (
+                              <Input
+                                id="ai-ollama-model"
+                                mono
+                                value={settings.ollama.model}
+                                onChange={(e) => {
+                                  setDirty(true);
+                                  setSettings({
+                                    ...settings,
+                                    ollama: { ...settings.ollama!, model: e.target.value },
+                                  });
+                                }}
+                                required
+                                placeholder="qwen2.5:3b"
+                              />
+                            )}
+                          </FormField>
+
+                          <div className="flex items-center justify-end">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              loading={testingOllama}
+                              onClick={() => void handleTestEngine('ollama')}
+                            >
+                              {testingOllama ? t('settings.testingSample') : t('settings.aiTestOllama')}
+                            </Button>
+                          </div>
+
+                          {ollamaTestResult && (
+                            <AlertBanner
+                              tone={ollamaTestResult.ok ? 'success' : 'error'}
+                              title={
+                                ollamaTestResult.ok
+                                  ? t('settings.connectionClassificationTestPassed')
+                                  : t('settings.connectionOrClassificationTest')
+                              }
+                              description={localizeAlertMessage(ollamaTestResult.message, isEn)}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Profile 2: Cloud OpenAI-Compatible LLM */}
+                    <div
+                      className={cn(
+                        'rounded-xl border p-4 space-y-4 transition-colors',
+                        settings.cloud?.enabled
+                          ? 'border-blue-400/80 dark:border-blue-500/70 bg-blue-50/30 dark:bg-blue-950/15'
+                          : 'border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40',
+                      )}
                     >
-                      {ollamaModels.length > 0 && settings.mode === 'ollama' ? (
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={cn(
+                              'size-8 rounded-lg inline-grid place-items-center shrink-0 mt-0.5',
+                              settings.cloud?.enabled
+                                ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400'
+                                : 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400',
+                            )}
+                          >
+                            <Sparkles className="size-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                              {t('settings.aiCloudTitle')}
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed mt-0.5">
+                              {t('settings.aiCloudRoleHint')}
+                            </p>
+                          </div>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300 cursor-pointer shrink-0 pt-1">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(settings.cloud?.enabled)}
+                            onChange={(e) => toggleCloudEnabled(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>{t('settings.aiCloudEnable')}</span>
+                        </label>
+                      </div>
+
+                      {settings.cloud?.enabled && (
+                        <div className="space-y-3.5 pt-3 border-t border-slate-200/80 dark:border-zinc-800">
+                          <FormField
+                            label="API Base URL"
+                            htmlFor="ai-cloud-base-url"
+                            help={t('settings.enterABaseUrl')}
+                          >
+                            <Input
+                              id="ai-cloud-base-url"
+                              mono
+                              value={settings.cloud.baseUrl}
+                              onChange={(e) => {
+                                setDirty(true);
+                                setSettings({
+                                  ...settings,
+                                  cloud: { ...settings.cloud!, baseUrl: e.target.value },
+                                });
+                              }}
+                              required
+                              placeholder="https://api.openai.com/v1"
+                            />
+                          </FormField>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <FormField label={t('settings.modelName')} htmlFor="ai-cloud-model">
+                              <Input
+                                id="ai-cloud-model"
+                                mono
+                                value={settings.cloud.model}
+                                onChange={(e) => {
+                                  setDirty(true);
+                                  setSettings({
+                                    ...settings,
+                                    cloud: { ...settings.cloud!, model: e.target.value },
+                                  });
+                                }}
+                                required
+                                placeholder="gpt-4o-mini / deepseek-chat"
+                              />
+                            </FormField>
+
+                            <FormField
+                              label="API Key"
+                              htmlFor="ai-cloud-api-key"
+                              help={
+                                settings.cloud.hasApiKey
+                                  ? t('settings.savedEncryptedLeaveBlank')
+                                  : t('settings.encryptedAndStoredLocally')
+                              }
+                            >
+                              <Input
+                                id="ai-cloud-api-key"
+                                type="password"
+                                mono
+                                value={settings.cloud.apiKey ?? ''}
+                                onChange={(e) => {
+                                  setDirty(true);
+                                  setSettings({
+                                    ...settings,
+                                    cloud: { ...settings.cloud!, apiKey: e.target.value },
+                                  });
+                                }}
+                                placeholder={settings.cloud.hasApiKey ? '••••••••••••' : 'sk-...'}
+                              />
+                            </FormField>
+                          </div>
+
+                          <div className="flex items-center justify-end">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              loading={testingCloud}
+                              onClick={() => void handleTestEngine('openai_compatible')}
+                            >
+                              {testingCloud ? t('settings.testingSample') : t('settings.aiTestCloud')}
+                            </Button>
+                          </div>
+
+                          {cloudTestResult && (
+                            <AlertBanner
+                              tone={cloudTestResult.ok ? 'success' : 'error'}
+                              title={
+                                cloudTestResult.ok
+                                  ? t('settings.connectionClassificationTestPassed')
+                                  : t('settings.connectionOrClassificationTest')
+                              }
+                              description={localizeAlertMessage(cloudTestResult.message, isEn)}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Scope Routing Panel */}
+                  <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/50 p-4 space-y-3.5">
+                    <div className="flex items-start gap-2.5">
+                      <span className="size-7 rounded-lg bg-slate-200/80 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 inline-grid place-items-center shrink-0 mt-0.5">
+                        <Cpu className="size-4" />
+                      </span>
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                          {t('settings.aiScopeTitle')}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                          {t('settings.aiScopeSubtitle')}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                            {t('settings.aiScopeSyncLabel')}
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                            {t('settings.aiScopeSyncDesc')}
+                          </p>
+                        </div>
                         <Select
-                          id="ai-model"
-                          mono
-                          value={settings.model}
+                          value={settings.routing?.syncMatching ?? 'disabled'}
                           onChange={(e) => {
+                            const val = e.target.value as AiProviderMode;
                             setDirty(true);
-                            setSettings({ ...settings, model: e.target.value });
+                            setSettings({
+                              ...settings,
+                              mode: val,
+                              routing: {
+                                syncMatching: val,
+                                discovery: settings.routing?.discovery ?? 'disabled',
+                              },
+                            });
                           }}
                         >
-                          {ollamaModels.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
+                          <option value="disabled">{t('settings.aiScopeOptionDisabled')}</option>
+                          <option value="ollama" disabled={!settings.ollama?.enabled}>
+                            {t('settings.aiScopeOptionOllamaRec')}
+                            {!settings.ollama?.enabled ? t('settings.aiScopeNeedEnable') : ''}
+                          </option>
+                          <option value="openai_compatible" disabled={!settings.cloud?.enabled}>
+                            {t('settings.aiScopeOptionCloud')}
+                            {!settings.cloud?.enabled ? t('settings.aiScopeNeedEnable') : ''}
+                          </option>
                         </Select>
-                      ) : (
-                        <Input
-                          id="ai-model"
-                          mono
-                          value={settings.model}
-                          onChange={(e) => {
-                            setDirty(true);
-                            setSettings({ ...settings, model: e.target.value });
-                          }}
-                          required
-                          placeholder={settings.mode === 'ollama' ? 'qwen2.5:3b' : 'gpt-4o-mini'}
-                        />
-                      )}
-                    </FormField>
+                      </div>
 
-                    {settings.mode === 'openai_compatible' && (
-                      <FormField
-                        label="API Key"
-                        htmlFor="ai-api-key"
-                        help={
-                          settings.hasApiKey
-                            ? t('settings.savedEncryptedLeaveBlank')
-                            : t('settings.encryptedAndStoredLocally')
-                        }
-                      >
-                        <Input
-                          id="ai-api-key"
-                          type="password"
-                          mono
-                          value={settings.apiKey ?? ''}
+                      <div className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3.5 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                            {t('settings.aiScopeDiscoveryLabel')}
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                            {t('settings.aiScopeDiscoveryDesc')}
+                          </p>
+                        </div>
+                        <Select
+                          value={settings.routing?.discovery ?? 'disabled'}
                           onChange={(e) => {
+                            const val = e.target.value as AiProviderMode;
                             setDirty(true);
-                            setSettings({ ...settings, apiKey: e.target.value });
+                            setSettings({
+                              ...settings,
+                              routing: {
+                                syncMatching: settings.routing?.syncMatching ?? 'disabled',
+                                discovery: val,
+                              },
+                            });
                           }}
-                          placeholder={settings.hasApiKey ? '••••••••••••' : 'sk-...'}
-                        />
-                      </FormField>
-                    )}
+                        >
+                          <option value="disabled">{t('settings.aiScopeOptionDisabled')}</option>
+                          <option value="openai_compatible" disabled={!settings.cloud?.enabled}>
+                            {t('settings.aiScopeOptionCloudRec')}
+                            {!settings.cloud?.enabled ? t('settings.aiScopeNeedEnable') : ''}
+                          </option>
+                          <option value="ollama" disabled={!settings.ollama?.enabled}>
+                            {t('settings.aiScopeOptionOllamaWarn')}
+                            {!settings.ollama?.enabled ? t('settings.aiScopeNeedEnable') : ''}
+                          </option>
+                        </Select>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
-
-              {testResult && (
-                <AlertBanner
-                  tone={testResult.ok ? 'success' : 'error'}
-                  title={
-                    testResult.ok
-                      ? t('settings.connectionClassificationTestPassed')
-                      : t('settings.connectionOrClassificationTest')
-                  }
-                  description={localizeAlertMessage(testResult.message, isEn)}
-                />
+                </>
               )}
             </CardBody>
 
             <CardFooter>
-              <Button variant="secondary" loading={testing} onClick={handleTest}>
-                {testing
-                  ? t('settings.testingSample')
-                  : t('settings.testTranslationLiveStudio')}
-              </Button>
               <Button type="submit" variant="primary" loading={saving}>
                 {saving ? t('common.saving') : t('settings.saveAiSettings')}
               </Button>

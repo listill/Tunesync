@@ -793,7 +793,7 @@ export const api = {
   getAiSettings: () => request<AiSettings>('/api/settings/ai'),
   saveAiSettings: (body: AiSettings) =>
     request<AiSettings>('/api/settings/ai', { method: 'PUT', body: JSON.stringify(body) }),
-  testAiSettings: (body: AiSettings) =>
+  testAiSettings: (body: AiSettings & { testTarget?: 'ollama' | 'openai_compatible' }) =>
     request<{ ok: boolean; latencyMs: number; message: string }>('/api/settings/ai/test', {
       method: 'POST',
       body: JSON.stringify(body),

@@ -339,12 +339,40 @@ export const MatchCandidateSchema = z.object({
 });
 export type MatchCandidate = z.infer<typeof MatchCandidateSchema>;
 
+export const AiOllamaProfileSchema = z.object({
+  enabled: z.boolean().default(false),
+  baseUrl: z.string().default('http://127.0.0.1:11434/v1'),
+  model: z.string().default('qwen2.5:3b'),
+});
+export type AiOllamaProfile = z.infer<typeof AiOllamaProfileSchema>;
+
+export const AiCloudProfileSchema = z.object({
+  enabled: z.boolean().default(false),
+  baseUrl: z.string().default('https://api.openai.com/v1'),
+  model: z.string().default('gpt-4o-mini'),
+  apiKey: z.string().optional(),
+  hasApiKey: z.boolean().optional(),
+});
+export type AiCloudProfile = z.infer<typeof AiCloudProfileSchema>;
+
+export const AiScopeRoutingSchema = z.object({
+  syncMatching: AiProviderModeSchema.default('disabled'),
+  discovery: AiProviderModeSchema.default('disabled'),
+});
+export type AiScopeRouting = z.infer<typeof AiScopeRoutingSchema>;
+
+export const AiScopeSchema = z.enum(['sync_matching', 'discovery']);
+export type AiScope = z.infer<typeof AiScopeSchema>;
+
 export const AiSettingsSchema = z.object({
   mode: AiProviderModeSchema,
   baseUrl: z.string().default('http://127.0.0.1:11434/v1'),
   apiKey: z.string().optional(),
   model: z.string().default('qwen2.5:3b'),
   hasApiKey: z.boolean().optional(),
+  ollama: AiOllamaProfileSchema.optional(),
+  cloud: AiCloudProfileSchema.optional(),
+  routing: AiScopeRoutingSchema.optional(),
 });
 export type AiSettings = z.infer<typeof AiSettingsSchema>;
 
