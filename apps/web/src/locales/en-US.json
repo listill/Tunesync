@@ -2955,7 +2955,7 @@
   "dailyDiscovery.cooldownDays": "No-Repeat Cooldown (Days)",
   "dailyDiscovery.exploreRatio": "Similar / New Artist Exploration",
   "dailyDiscovery.minArtistTracks": "Min Library Tracks per Artist",
-  "dailyDiscovery.useAiExplore": "Enable AI style/rhythm similarity & cold-start discovery (uses your configured LLM, no Last.fm required)",
+  "dailyDiscovery.useAiExplore": "Enable AI style/rhythm similarity & cold-start discovery (uses your configured LLM)",
   "dailyDiscovery.preferStudioOnly": "Prefer Studio originals (filter out instrumentals, DJ mixes, remixes, and Live)",
   "dailyDiscovery.saveConfig": "Save Settings",
   "dailyDiscovery.configSaved": "Daily Discovery settings saved",

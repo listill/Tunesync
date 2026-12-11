@@ -2955,7 +2955,7 @@
   "dailyDiscovery.cooldownDays": "防重复冷却天数",
   "dailyDiscovery.exploreRatio": "相似 / 新歌手探索比例",
   "dailyDiscovery.minArtistTracks": "高关注歌手最低收藏数",
-  "dailyDiscovery.useAiExplore": "启用 AI 曲风/节奏相似推荐与冷启动补位（复用已配置的大模型，无需 Last.fm）",
+  "dailyDiscovery.useAiExplore": "启用 AI 曲风/节奏相似推荐与冷启动补位（复用已配置的大模型）",
   "dailyDiscovery.preferStudioOnly": "优先录音室原版（自动过滤伴奏、DJ 串烧、Remix 与 Live）",
   "dailyDiscovery.saveConfig": "保存编排配置",
   "dailyDiscovery.configSaved": "每日发现配置已保存",
