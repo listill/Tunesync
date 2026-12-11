@@ -319,6 +319,7 @@ export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
   requestedCount: integer('requested_count').notNull().default(20),
   verifiedCount: integer('verified_count').notNull().default(0),
   droppedUnverifiedCount: integer('dropped_unverified_count').notNull().default(0),
+  droppedCandidatesJson: text('dropped_candidates_json').notNull().default('[]'),
   tracksJson: text('tracks_json').notNull().default('[]'),
   exportedTargetsJson: text('exported_targets_json').notNull().default('[]'),
   createdAt: integer('created_at').notNull(),

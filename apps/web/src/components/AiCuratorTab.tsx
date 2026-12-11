@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   ExternalLink,
   Heart,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiCuratedDroppedReason,
   AiCuratedPlaylistDto,
   AiCuratedTrackDto,
   AiCuratorLibraryBlend,
@@ -148,6 +151,7 @@ export function AiCuratorTab({
   const [exportAccountId, setExportAccountId] = useState('');
   const [exportName, setExportName] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [showDroppedDetails, setShowDroppedDetails] = useState(false);
 
   // Single-track save modal
   const [saveTrack, setSaveTrack] = useState<AiCuratedTrackDto | null>(null);
@@ -225,6 +229,7 @@ export function AiCuratorTab({
   useEffect(() => {
     if (selectedPlaylist) {
       setExportName(selectedPlaylist.title);
+      setShowDroppedDetails(false);
     }
   }, [selectedPlaylist?.id, selectedPlaylist?.title]);
 
@@ -683,11 +688,22 @@ export function AiCuratorTab({
                   {t('aiCurator.verifiedBadge', { count: selectedPlaylist.verifiedCount })}
                 </Pill>
                 {selectedPlaylist.droppedUnverifiedCount > 0 && (
-                  <Pill tone="neutral">
-                    {t('aiCurator.droppedBadge', {
-                      count: selectedPlaylist.droppedUnverifiedCount,
-                    })}
-                  </Pill>
+                  <button
+                    type="button"
+                    onClick={() => setShowDroppedDetails((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                  >
+                    <span>
+                      {t('aiCurator.droppedBadge', {
+                        count: selectedPlaylist.droppedUnverifiedCount,
+                      })}
+                    </span>
+                    {showDroppedDetails ? (
+                      <ChevronUp className="size-3" />
+                    ) : (
+                      <ChevronDown className="size-3" />
+                    )}
+                  </button>
                 )}
                 <Button
                   variant="ghost"
@@ -700,6 +716,77 @@ export function AiCuratorTab({
               </div>
             }
           />
+
+          {/* Expandable Filtered Candidates Details Panel */}
+          {showDroppedDetails && selectedPlaylist.droppedUnverifiedCount > 0 && (
+            <div className="px-5 py-3.5 bg-amber-50/50 dark:bg-amber-950/15 border-b border-amber-200/70 dark:border-amber-900/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  {t('aiCurator.droppedPanelTitle', {
+                    count:
+                      selectedPlaylist.droppedCandidates?.length ||
+                      selectedPlaylist.droppedUnverifiedCount,
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDroppedDetails(false)}
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              {!selectedPlaylist.droppedCandidates ||
+              selectedPlaylist.droppedCandidates.length === 0 ? (
+                <p className="text-xs text-slate-600 dark:text-zinc-400">
+                  {t('aiCurator.droppedLegacyHint')}
+                </p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-amber-200/40 dark:divide-amber-900/30 rounded-lg border border-amber-200/60 dark:border-amber-900/40 bg-white/80 dark:bg-zinc-900/80">
+                  {selectedPlaylist.droppedCandidates.map((item, idx) => {
+                    const reasonTone: Record<
+                      AiCuratedDroppedReason,
+                      'error' | 'warning' | 'info' | 'neutral'
+                    > = {
+                      COPYRIGHT_UNAVAILABLE: 'error',
+                      NOT_FOUND: 'warning',
+                      VERSION_MISMATCH: 'warning',
+                      IN_LIBRARY: 'info',
+                      BLOCKED: 'neutral',
+                      DUPLICATE_OR_CAP: 'neutral',
+                    };
+                    const reasonLabelKey: Record<AiCuratedDroppedReason, TranslationKey> = {
+                      COPYRIGHT_UNAVAILABLE: 'aiCurator.dropReasonCopyright',
+                      NOT_FOUND: 'aiCurator.dropReasonNotFound',
+                      VERSION_MISMATCH: 'aiCurator.dropReasonVersion',
+                      IN_LIBRARY: 'aiCurator.dropReasonInLibrary',
+                      BLOCKED: 'aiCurator.dropReasonBlocked',
+                      DUPLICATE_OR_CAP: 'aiCurator.dropReasonInLibrary',
+                    };
+                    return (
+                      <div
+                        key={`${item.title}:${item.artist}:${idx}`}
+                        className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                          <span className="font-medium text-slate-800 dark:text-zinc-200">
+                            {item.title}
+                          </span>
+                          <span className="text-slate-500 dark:text-zinc-400">{item.artist}</span>
+                          <Pill tone={reasonTone[item.reason] ?? 'neutral'}>
+                            {t(reasonLabelKey[item.reason] ?? 'aiCurator.dropReasonNotFound')}
+                          </Pill>
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400 sm:text-right">
+                          {item.detail}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* AI Taste Analysis + One-Click Export Bar */}
           <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-zinc-950/50 border-b border-slate-100 dark:border-zinc-800 space-y-3">

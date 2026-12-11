@@ -333,6 +333,7 @@ CREATE TABLE IF NOT EXISTS ai_curated_playlists (
   requested_count INTEGER NOT NULL DEFAULT 20,
   verified_count INTEGER NOT NULL DEFAULT 0,
   dropped_unverified_count INTEGER NOT NULL DEFAULT 0,
+  dropped_candidates_json TEXT NOT NULL DEFAULT '[]',
   tracks_json TEXT NOT NULL DEFAULT '[]',
   exported_targets_json TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL
@@ -364,6 +365,14 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   const ruleColumns = sqlite
     .prepare('PRAGMA table_info(sync_rules)')
     .all() as Array<{ name: string }>;
+  const curatedCols = sqlite
+    .prepare('PRAGMA table_info(ai_curated_playlists)')
+    .all() as Array<{ name: string }>;
+  if (curatedCols.length > 0 && !curatedCols.some((c) => c.name === 'dropped_candidates_json')) {
+    sqlite.exec(
+      "ALTER TABLE ai_curated_playlists ADD COLUMN dropped_candidates_json TEXT NOT NULL DEFAULT '[]'",
+    );
+  }
   const ruleColNames = new Set(ruleColumns.map((c) => c.name));
   if (!ruleColNames.has('notes')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN notes TEXT');

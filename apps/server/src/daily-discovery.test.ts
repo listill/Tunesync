@@ -992,6 +992,9 @@ describe('Daily Discovery (每日发现)', () => {
 
       if (url.includes('musicu.fcg')) {
         const bodyStr = String(init?.body ?? '');
+        const parsedReq = JSON.parse(bodyStr) as { comm?: { ct?: number; cv?: number } };
+        expect(parsedReq.comm?.ct).toBe(19);
+        expect(parsedReq.comm?.cv).toBe(1859);
         if (bodyStr.includes('爱爱爱')) {
           return new Response(
             JSON.stringify({
@@ -1079,12 +1082,19 @@ describe('Daily Discovery (每日发现)', () => {
       modelName: string;
       verifiedCount: number;
       droppedUnverifiedCount: number;
+      droppedCandidates: Array<{ title: string; artist: string; reason: string; detail: string }>;
       tracks: Array<{ title: string; platformLinks: Record<string, { trackId: string }> }>;
     }>();
     expect(curated.title).toBe('深夜微醺复古律动');
     expect(curated.modelName).toBe('gemini-2.5-pro');
     expect(curated.verifiedCount).toBe(2);
     expect(curated.droppedUnverifiedCount).toBe(1); // Hallucinated track dropped!
+    expect(curated.droppedCandidates).toHaveLength(1);
+    expect(curated.droppedCandidates[0]).toMatchObject({
+      title: '根本不存在的编造神曲',
+      artist: '虚构歌手XYZ',
+      reason: 'NOT_FOUND',
+    });
     const aiaiai = curated.tracks.find((t) => t.title === '爱爱爱');
     expect(aiaiai?.platformLinks.qqmusic?.trackId).toBe('qq-aiaiai-studio'); // Studio picked over 伴奏!
 

@@ -1622,6 +1622,22 @@ export interface AiCuratedExportRecordDto {
   exportedAt: number;
 }
 
+export type AiCuratedDroppedReason =
+  | 'NOT_FOUND'
+  | 'COPYRIGHT_UNAVAILABLE'
+  | 'VERSION_MISMATCH'
+  | 'IN_LIBRARY'
+  | 'BLOCKED'
+  | 'DUPLICATE_OR_CAP';
+
+export interface AiCuratedDroppedItemDto {
+  title: string;
+  artist: string;
+  reason: AiCuratedDroppedReason;
+  detail: string;
+  checkedPlatforms?: Platform[];
+}
+
 export interface AiCuratedPlaylistDto {
   id: string;
   title: string;
@@ -1632,6 +1648,7 @@ export interface AiCuratedPlaylistDto {
   requestedCount: number;
   verifiedCount: number;
   droppedUnverifiedCount: number;
+  droppedCandidates?: AiCuratedDroppedItemDto[];
   tracks: AiCuratedTrackDto[];
   exportedTargets: AiCuratedExportRecordDto[];
   createdAt: number;

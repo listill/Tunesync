@@ -210,6 +210,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     payload: Record<string, unknown>,
     signed = false,
     rateLimitAttempt = 0,
+    commOverrides?: Record<string, unknown>,
   ): Promise<T> {
     await this.limiter.wait();
     const authst =
@@ -228,6 +229,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
         ...(tmeLoginType ? { tmeLoginType } : {}),
         g_tk: computeGtk(creds.cookie),
         format: 'json',
+        ...(commOverrides ?? {}),
       },
       ...payload,
     });
@@ -874,18 +876,24 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
           };
         };
       };
-    }>(account.credentials, {
-      req_0: {
-        module: 'music.search.SearchCgiService',
-        method: 'DoSearchForQQMusicDesktop',
-        param: {
-          num_per_page: limit,
-          page_num: 1,
-          query: keyword,
-          search_type: 0,
+    }>(
+      account.credentials,
+      {
+        req_0: {
+          module: 'music.search.SearchCgiService',
+          method: 'DoSearchForQQMusicDesktop',
+          param: {
+            num_per_page: limit,
+            page_num: 1,
+            query: keyword,
+            search_type: 0,
+          },
         },
       },
-    });
+      false,
+      0,
+      { ct: 19, cv: 1859 },
+    );
 
     const list = res.req_0?.data?.body?.song?.list ?? [];
     this.cacheRawSongs(list);

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { desc, eq } from 'drizzle-orm';
 import type {
+  AiCuratedDroppedItemDto,
+  AiCuratedDroppedReason,
   AiCuratedExportRecordDto,
   AiCuratedPlaylistDto,
   AiCuratedTrackDto,
@@ -84,7 +86,15 @@ interface VerifiedCatalogCandidate {
   isrc?: string;
   coverUrl?: string;
   previewUrl?: string;
+  unavailable?: boolean;
   platformLinks: Partial<Record<Platform, DailyDiscoveryTrackLinkDto>>;
+}
+
+interface CandidateVerifyOutcome {
+  verified: VerifiedCatalogCandidate | null;
+  dropReason?: AiCuratedDroppedReason;
+  dropDetail?: string;
+  checkedPlatforms: Platform[];
 }
 
 function isAlwaysJunkTrack(title: string, subtitle?: string, album?: string, allowInstrumental = false): boolean {
@@ -151,11 +161,18 @@ function scoreCandidateForVersionPref(
   return isRemix ? 3 : 8;
 }
 
+function stripTrailingParens(raw: string): string {
+  return raw.replace(/\s*[\(\[（【][^)\]）】]*[\)\]）】]\s*$/g, '').trim();
+}
+
 function titlesMatchCurated(wantedTitle: string, actualTitle: string): boolean {
   const w = normalizeDiscoveryToken(wantedTitle);
   const a = normalizeDiscoveryToken(actualTitle);
   if (!w || !a) return false;
   if (w === a) return true;
+  const wBase = normalizeDiscoveryToken(stripTrailingParens(wantedTitle));
+  const aBase = normalizeDiscoveryToken(stripTrailingParens(actualTitle));
+  if (wBase && aBase && wBase === aBase) return true;
   if (w.length >= 2 && a.length >= 2 && (a.startsWith(w) || w.startsWith(a))) {
     const ratio = Math.min(w.length, a.length) / Math.max(w.length, a.length);
     if (ratio >= 0.72) return true;
@@ -326,6 +343,7 @@ export class AiCuratorService {
       requestedCount: row.requestedCount,
       verifiedCount: row.verifiedCount,
       droppedUnverifiedCount: row.droppedUnverifiedCount,
+      droppedCandidates: safeParseJson<AiCuratedDroppedItemDto[]>(row.droppedCandidatesJson, []),
       tracks: safeParseJson<AiCuratedTrackDto[]>(row.tracksJson, []),
       exportedTargets: safeParseJson<AiCuratedExportRecordDto[]>(row.exportedTargetsJson, []),
       createdAt: row.createdAt,
@@ -521,7 +539,7 @@ export class AiCuratorService {
             'User-Agent': QQ_USER_AGENT,
           },
           body: JSON.stringify({
-            comm: { ct: 24, cv: 4747474, uin: '0', g_tk: 5381, format: 'json' },
+            comm: { ct: 19, cv: 1859 },
             req_0: {
               module: 'music.search.SearchCgiService',
               method: 'DoSearchForQQMusicDesktop',
@@ -562,7 +580,7 @@ export class AiCuratorService {
       const list = json.req_0?.data?.body?.song?.list ?? [];
       const out: VerifiedCatalogCandidate[] = [];
       for (const s of list) {
-        if (s.action?.switch === 0 || s.status === 2) continue;
+        const unavailable = s.action?.switch === 0 || s.status === 2;
         const mid = s.mid?.trim();
         const t = (s.title || s.name || '').trim();
         if (!mid || !t) continue;
@@ -583,6 +601,7 @@ export class AiCuratorService {
           ...(albumMid
             ? { coverUrl: `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg` }
             : {}),
+          ...(unavailable ? { unavailable: true } : {}),
           platformLinks: {
             qqmusic: {
               trackId: mid,
@@ -653,16 +672,25 @@ export class AiCuratorService {
     raw: RawLlmCuratedTrack,
     versionPref: AiCuratorVersionPref,
     allowInstrumental: boolean,
-  ): Promise<VerifiedCatalogCandidate | null> {
+  ): Promise<CandidateVerifyOutcome> {
     const isCjk = hasCjkChars(raw.title) || hasCjkChars(raw.artist);
-    const pickBest = (candidates: VerifiedCatalogCandidate[]): VerifiedCatalogCandidate | null => {
+    const evaluateList = (candidates: VerifiedCatalogCandidate[]) => {
       let best: VerifiedCatalogCandidate | null = null;
       let bestScore = -999;
+      let sawCopyrightUnavailable = false;
+      let sawVersionMismatch = false;
       for (const c of candidates) {
         if (!titlesMatchCurated(raw.title, c.title)) continue;
         if (!artistsMatchCurated(raw.artist, c.artists)) continue;
+        if (c.unavailable) {
+          sawCopyrightUnavailable = true;
+          continue;
+        }
         const vScore = scoreCandidateForVersionPref(c, versionPref, allowInstrumental);
-        if (vScore < 0) continue;
+        if (vScore < 0) {
+          sawVersionMismatch = true;
+          continue;
+        }
         const exactTitleBonus =
           normalizeDiscoveryToken(c.title) === normalizeDiscoveryToken(raw.title) ? 6 : 0;
         const total = vScore + exactTitleBonus;
@@ -671,43 +699,63 @@ export class AiCuratorService {
           best = c;
         }
       }
-      return best;
+      return { best, sawCopyrightUnavailable, sawVersionMismatch };
     };
 
-    let primary: VerifiedCatalogCandidate | null = null;
-    let secondary: VerifiedCatalogCandidate | null = null;
+    const checkedPlatforms: Platform[] = isCjk ? ['qqmusic', 'deezer'] : ['deezer', 'qqmusic'];
+    const qqList = await this.searchQQCatalog(raw.title, raw.artist);
+    const dzList = await this.searchDeezerCatalog(raw.title, raw.artist);
 
-    if (isCjk) {
-      const qqList = await this.searchQQCatalog(raw.title, raw.artist);
-      primary = pickBest(qqList);
-      // Optionally enrich with Deezer 30s audio preview when QQ matched, or rescue if QQ missed
-      const dzList = await this.searchDeezerCatalog(raw.title, raw.artist);
-      secondary = pickBest(dzList);
-    } else {
-      const dzList = await this.searchDeezerCatalog(raw.title, raw.artist);
-      primary = pickBest(dzList);
-      const qqList = await this.searchQQCatalog(raw.title, raw.artist);
-      secondary = pickBest(qqList);
-    }
+    const qqEval = evaluateList(qqList);
+    const dzEval = evaluateList(dzList);
 
+    const primary = isCjk ? qqEval.best : dzEval.best;
+    const secondary = isCjk ? dzEval.best : qqEval.best;
     const base = primary ?? secondary;
-    if (!base) return null;
+
+    if (!base) {
+      if (qqEval.sawCopyrightUnavailable) {
+        return {
+          verified: null,
+          dropReason: 'COPYRIGHT_UNAVAILABLE',
+          dropDetail: 'QQ 音乐版权下架（无播放权限），且 Deezer 未收录可用原曲',
+          checkedPlatforms,
+        };
+      }
+      if (qqEval.sawVersionMismatch || dzEval.sawVersionMismatch) {
+        return {
+          verified: null,
+          dropReason: 'VERSION_MISMATCH',
+          dropDetail: 'QQ 音乐 / Deezer 仅检索到伴奏、Live 或 Remix，不符合当前版本偏好',
+          checkedPlatforms,
+        };
+      }
+      return {
+        verified: null,
+        dropReason: 'NOT_FOUND',
+        dropDetail: 'QQ 音乐与 Deezer 均未检索到匹配的原唱曲目',
+        checkedPlatforms,
+      };
+    }
 
     if (primary && secondary) {
       return {
-        ...primary,
-        previewUrl: primary.previewUrl || secondary.previewUrl,
-        coverUrl: primary.coverUrl || secondary.coverUrl,
-        isrc: primary.isrc || secondary.isrc,
-        album: primary.album || secondary.album,
-        durationMs: primary.durationMs || secondary.durationMs,
-        platformLinks: {
-          ...secondary.platformLinks,
-          ...primary.platformLinks,
+        verified: {
+          ...primary,
+          previewUrl: primary.previewUrl || secondary.previewUrl,
+          coverUrl: primary.coverUrl || secondary.coverUrl,
+          isrc: primary.isrc || secondary.isrc,
+          album: primary.album || secondary.album,
+          durationMs: primary.durationMs || secondary.durationMs,
+          platformLinks: {
+            ...secondary.platformLinks,
+            ...primary.platformLinks,
+          },
         },
+        checkedPlatforms,
       };
     }
-    return base;
+    return { verified: base, checkedPlatforms };
   }
 
   async generateCuratedPlaylist(input: Partial<AiCuratorFiltersDto>): Promise<AiCuratedPlaylistDto> {
@@ -744,7 +792,7 @@ export class AiCuratorService {
 
     // Verify all LLM candidates against real music catalogs in controlled concurrent batches
     const verifiedItems: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
-    let droppedUnverifiedCount = 0;
+    const droppedCandidates: AiCuratedDroppedItemDto[] = [];
 
     const concurrency = 4;
     const queue = [...llmResult.tracks];
@@ -754,19 +802,30 @@ export class AiCuratorService {
         if (!item) break;
         const aKey = normalizeArtistKey(item.artist);
         if (!aKey || blockedArtistKeys.has(aKey)) {
-          droppedUnverifiedCount += 1;
+          droppedCandidates.push({
+            title: item.title,
+            artist: item.artist,
+            reason: 'BLOCKED',
+            detail: '命中歌手黑名单',
+          });
           continue;
         }
-        const verified = await this.verifyCuratedCandidate(
+        const outcome = await this.verifyCuratedCandidate(
           item,
           filters.versionPref,
           allowInstrumental,
         );
-        if (!verified) {
-          droppedUnverifiedCount += 1;
+        if (!outcome.verified) {
+          droppedCandidates.push({
+            title: item.title,
+            artist: item.artist,
+            reason: outcome.dropReason ?? 'NOT_FOUND',
+            detail: outcome.dropDetail ?? 'QQ 音乐与 Deezer 均未检索到匹配曲目',
+            checkedPlatforms: outcome.checkedPlatforms,
+          });
           continue;
         }
-        verifiedItems.push({ raw: item, catalog: verified });
+        verifiedItems.push({ raw: item, catalog: outcome.verified });
       }
     });
     await Promise.all(workers);
@@ -782,29 +841,57 @@ export class AiCuratorService {
       const { catalog } = item;
       const primaryArtist = catalog.artists[0] ?? item.raw.artist;
       const aKey = normalizeArtistKey(primaryArtist);
-      if (catalog.artists.some((a) => blockedArtistKeys.has(normalizeArtistKey(a)))) continue;
+      if (catalog.artists.some((a) => blockedArtistKeys.has(normalizeArtistKey(a)))) {
+        droppedCandidates.push({
+          title: catalog.title,
+          artist: catalog.artists.join(' / '),
+          reason: 'BLOCKED',
+          detail: '命中歌手黑名单',
+        });
+        continue;
+      }
 
       const tKey = makeDiscoveryTrackKey(catalog.title, primaryArtist);
-      if (!tKey || seenKeys.has(tKey) || blockedTrackKeys.has(tKey)) continue;
+      if (!tKey || seenKeys.has(tKey)) continue;
+      if (blockedTrackKeys.has(tKey)) {
+        droppedCandidates.push({
+          title: catalog.title,
+          artist: catalog.artists.join(' / '),
+          reason: 'BLOCKED',
+          detail: '命中单曲屏蔽列表',
+        });
+        continue;
+      }
       if (catalog.isrc && seenIsrcs.has(catalog.isrc)) continue;
 
       if (filters.excludeLibrary) {
-        if (catalog.isrc && dna.affinity.ownedIsrcs.has(catalog.isrc)) continue;
-        const normTitle = normalizeDiscoveryToken(catalog.title);
         let inLibrary = false;
-        for (const a of catalog.artists) {
-          const k = normalizeArtistKey(a);
-          if (dna.affinity.ownedTitleArtistKeys.has(`${normTitle}::${k}`)) {
-            inLibrary = true;
-            break;
-          }
-          const ownedTitles = dna.affinity.ownedTitlesByArtist.get(k);
-          if (ownedTitles && ownedTitles.has(normTitle)) {
-            inLibrary = true;
-            break;
+        if (catalog.isrc && dna.affinity.ownedIsrcs.has(catalog.isrc)) {
+          inLibrary = true;
+        } else {
+          const normTitle = normalizeDiscoveryToken(catalog.title);
+          for (const a of catalog.artists) {
+            const k = normalizeArtistKey(a);
+            if (dna.affinity.ownedTitleArtistKeys.has(`${normTitle}::${k}`)) {
+              inLibrary = true;
+              break;
+            }
+            const ownedTitles = dna.affinity.ownedTitlesByArtist.get(k);
+            if (ownedTitles && ownedTitles.has(normTitle)) {
+              inLibrary = true;
+              break;
+            }
           }
         }
-        if (inLibrary) continue;
+        if (inLibrary) {
+          droppedCandidates.push({
+            title: catalog.title,
+            artist: catalog.artists.join(' / '),
+            reason: 'IN_LIBRARY',
+            detail: '已在你的现有曲库中（已按排除设置跳过）',
+          });
+          continue;
+        }
       }
 
       if ((artistCounts.get(aKey) ?? 0) >= 2) continue;
@@ -865,7 +952,8 @@ export class AiCuratorService {
       filters,
       requestedCount: filters.trackCount,
       verifiedCount: tracks.length,
-      droppedUnverifiedCount,
+      droppedUnverifiedCount: droppedCandidates.length,
+      droppedCandidates,
       tracks,
       exportedTargets: [],
       createdAt: now,
@@ -883,6 +971,7 @@ export class AiCuratorService {
         requestedCount: dto.requestedCount,
         verifiedCount: dto.verifiedCount,
         droppedUnverifiedCount: dto.droppedUnverifiedCount,
+        droppedCandidatesJson: JSON.stringify(droppedCandidates),
         tracksJson: JSON.stringify(dto.tracks),
         exportedTargetsJson: '[]',
         createdAt: dto.createdAt,
