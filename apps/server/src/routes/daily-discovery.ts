@@ -44,6 +44,7 @@ const UpdateConfigSchema = z.object({
 const GenerateSchema = z.object({
   pushToTargets: z.boolean().optional(),
   runDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  trackCount: z.number().int().min(5).max(50).optional(),
 });
 
 const ArtistToggleSchema = z.object({
@@ -289,6 +290,7 @@ export function registerDailyDiscoveryRoutes(
       dailyDiscoveryService.generateDailyMix({
         pushToTargets: parsed.data.pushToTargets,
         runDate: parsed.data.runDate,
+        trackCount: parsed.data.trackCount,
       }),
     );
   });

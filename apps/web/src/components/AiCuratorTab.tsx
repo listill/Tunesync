@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -48,7 +47,8 @@ import {
   Pill,
   Select,
 } from './ui';
-import { formatDuration, PlatformBadge } from './Badges';
+import { formatDuration, getPlatformLabel, PlatformBadge } from './Badges';
+import { PlatformLogo } from './PlatformLogos';
 
 interface AiCuratorTabProps {
   writableAccounts: PlatformAccountDto[];
@@ -159,7 +159,7 @@ export function AiCuratorTab({
   onNotify,
   onBlockTrack,
 }: AiCuratorTabProps) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const goToSettings = () => {
     window.history.pushState({}, '', '/settings');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -888,7 +888,7 @@ export function AiCuratorTab({
                 {t('aiCurator.verifyPlatformsHint')}
               </span>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {availableVerifyPlatforms.map((plat) => {
                 const checked = verifyPlatforms.includes(plat);
                 return (
@@ -897,23 +897,21 @@ export function AiCuratorTab({
                     type="button"
                     onClick={() => toggleVerifyPlatform(plat)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                      'inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                       checked
-                        ? 'border-blue-500 dark:border-blue-400 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                        : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
                     )}
                   >
                     <span
                       className={cn(
-                        'size-3.5 rounded inline-grid place-items-center border shrink-0',
-                        checked
-                          ? 'bg-blue-600 border-blue-600 text-white'
-                          : 'border-slate-300 dark:border-zinc-600',
+                        'size-4 rounded-full inline-grid place-items-center shrink-0',
+                        checked && 'bg-white/95',
                       )}
                     >
-                      {checked && <Check className="size-2.5" />}
+                      <PlatformLogo platform={plat} className="size-3.5" />
                     </span>
-                    <PlatformBadge platform={plat} />
+                    <span>{getPlatformLabel(plat, isEn)}</span>
                   </button>
                 );
               })}
@@ -1243,33 +1241,43 @@ export function AiCuratorTab({
                 </div>
 
                 {/* Multi-select platform account chips */}
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {writableAccounts.map((acc) => {
                     const checked = exportAccountIds.includes(acc.id);
+                    const platLabel = getPlatformLabel(acc.platform, isEn);
+                    const showDisplayName =
+                      acc.displayName.trim().toLowerCase() !== platLabel.trim().toLowerCase();
                     return (
                       <button
                         key={acc.id}
                         type="button"
                         onClick={() => toggleExportAccount(acc.id)}
                         className={cn(
-                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                          'inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                           checked
-                            ? 'border-blue-500 dark:border-blue-400 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/20'
-                            : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
                         )}
                       >
                         <span
                           className={cn(
-                            'size-3.5 rounded inline-grid place-items-center border shrink-0',
-                            checked
-                              ? 'bg-blue-600 border-blue-600 text-white'
-                              : 'border-slate-300 dark:border-zinc-600',
+                            'size-4 rounded-full inline-grid place-items-center shrink-0',
+                            checked && 'bg-white/95',
                           )}
                         >
-                          {checked && <Check className="size-2.5" />}
+                          <PlatformLogo platform={acc.platform} className="size-3.5" />
                         </span>
-                        <PlatformBadge platform={acc.platform} />
-                        <span>{acc.displayName}</span>
+                        <span>{platLabel}</span>
+                        {showDisplayName && (
+                          <span
+                            className={cn(
+                              'text-[11px]',
+                              checked ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
+                            )}
+                          >
+                            {acc.displayName}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

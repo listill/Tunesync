@@ -1124,6 +1124,7 @@ export class DailyDiscoveryService {
   async generateDailyMix(options?: {
     pushToTargets?: boolean;
     runDate?: string;
+    trackCount?: number;
     rng?: () => number;
   }): Promise<DailyDiscoveryRunDto> {
     const cfg = this.getConfig();
@@ -1166,7 +1167,10 @@ export class DailyDiscoveryService {
     const effectiveExploreRatio = coldStart
       ? Math.max(cfg.exploreRatio, 70)
       : cfg.exploreRatio;
-    const targetTotal = cfg.trackCount;
+    const targetTotal =
+      typeof options?.trackCount === 'number' && Number.isFinite(options.trackCount)
+        ? Math.max(5, Math.min(50, Math.round(options.trackCount)))
+        : cfg.trackCount;
     const exploreSlotsTarget = Math.min(
       targetTotal,
       Math.round((targetTotal * effectiveExploreRatio) / 100),

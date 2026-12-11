@@ -121,6 +121,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const [subTab, setSubTab] = useState<DiscoveryTab>('today');
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [manualTrackCount, setManualTrackCount] = useState<number>(25);
 
   const [config, setConfig] = useState<(DailyDiscoveryConfigDto & { nextRunAt: number | null }) | null>(null);
   const [runs, setRuns] = useState<DailyDiscoveryRunDto[]>([]);
@@ -215,6 +216,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         api.getAiSettings().catch(() => null),
       ]);
       setConfig(cfgRes);
+      setManualTrackCount((prev) => (prev === 25 && cfgRes.trackCount ? cfgRes.trackCount : prev));
       if (aiRes) setAiSettings(aiRes);
       setRuns(histRes.runs);
       setSelectedRun((prev) => {
@@ -352,7 +354,10 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const handleGenerate = async (pushToTargets: boolean) => {
     setGenerating(true);
     try {
-      const newRun = await api.generateDailyDiscovery({ pushToTargets });
+      const newRun = await api.generateDailyDiscovery({
+        pushToTargets,
+        trackCount: manualTrackCount,
+      });
       setRuns((prev) => [newRun, ...prev.filter((r) => r.id !== newRun.id)]);
       setSelectedRun(newRun);
       setMatchedTracks(null);
@@ -469,6 +474,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         targets: config.targets,
       });
       setConfig(updated);
+      setManualTrackCount(updated.trackCount);
       onNotify(t('dailyDiscovery.configSaved'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -675,6 +681,13 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   };
 
   const maxAffinity = Math.max(1, ...artists.map((a) => a.affinityScore));
+  const manualTrackCountOptions = useMemo(() => {
+    const base = [10, 15, 20, 25, 30, 40, 50];
+    if (config?.trackCount && !base.includes(config.trackCount)) {
+      return [...base, config.trackCount].sort((a, b) => a - b);
+    }
+    return base;
+  }, [config?.trackCount]);
 
   return (
     <div className="space-y-6">
@@ -683,6 +696,20 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         description={t('dailyDiscovery.subtitle')}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
+            <div className="w-[96px] shrink-0" title={t('dailyDiscovery.trackCount')}>
+              <Select
+                size="sm"
+                value={String(manualTrackCount)}
+                disabled={generating}
+                onChange={(e) => setManualTrackCount(Number(e.target.value))}
+              >
+                {manualTrackCountOptions.map((n) => (
+                  <option key={n} value={String(n)}>
+                    {t('dailyDiscovery.trackCountOption', { count: n })}
+                  </option>
+                ))}
+              </Select>
+            </div>
             <Button
               variant="secondary"
               size="sm"

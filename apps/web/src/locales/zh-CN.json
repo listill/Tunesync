@@ -2977,6 +2977,7 @@
   "dailyDiscovery.scheduleTime": "每日触发时间",
   "dailyDiscovery.nextRunAt": "下次自动运行：{{time}}",
   "dailyDiscovery.trackCount": "每日推荐曲目数",
+  "dailyDiscovery.trackCountOption": "{{count}} 首",
   "dailyDiscovery.maxPerArtist": "单歌手每日上限",
   "dailyDiscovery.cooldownDays": "推荐冷却天数",
   "dailyDiscovery.exploreRatio": "相似 / 新歌手探索比例",

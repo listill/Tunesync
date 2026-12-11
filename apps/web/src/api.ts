@@ -1502,7 +1502,11 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
-  generateDailyDiscovery: (body?: { pushToTargets?: boolean; runDate?: string }) =>
+  generateDailyDiscovery: (body?: {
+    pushToTargets?: boolean;
+    runDate?: string;
+    trackCount?: number;
+  }) =>
     requestAsync<DailyDiscoveryRunDto>('/api/daily-discovery/generate', {
       method: 'POST',
       body: JSON.stringify(body ?? {}),

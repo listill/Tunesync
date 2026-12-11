@@ -2977,6 +2977,7 @@
   "dailyDiscovery.scheduleTime": "Daily Run Time",
   "dailyDiscovery.nextRunAt": "Next scheduled run: {{time}}",
   "dailyDiscovery.trackCount": "Tracks per Day",
+  "dailyDiscovery.trackCountOption": "{{count}} tracks",
   "dailyDiscovery.maxPerArtist": "Max Tracks per Artist",
   "dailyDiscovery.cooldownDays": "Repeat Cooldown (Days)",
   "dailyDiscovery.exploreRatio": "Similar / New Artist Exploration",
