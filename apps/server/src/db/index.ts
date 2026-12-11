@@ -267,6 +267,11 @@ CREATE TABLE IF NOT EXISTS daily_discovery_configs (
   min_artist_tracks INTEGER NOT NULL DEFAULT 2,
   use_ai_explore INTEGER NOT NULL DEFAULT 1,
   prefer_studio_only INTEGER NOT NULL DEFAULT 1,
+  focus_tags_json TEXT NOT NULL DEFAULT '[]',
+  focus_prompt TEXT NOT NULL DEFAULT '',
+  obscurity_level TEXT NOT NULL DEFAULT 'balanced',
+  weekly_rotation INTEGER NOT NULL DEFAULT 0,
+  source_rule_ids_json TEXT NOT NULL DEFAULT '[]',
   targets_json TEXT NOT NULL DEFAULT '[]',
   pinned_artists_json TEXT NOT NULL DEFAULT '[]',
   blocked_artists_json TEXT NOT NULL DEFAULT '[]',
@@ -284,6 +289,7 @@ CREATE TABLE IF NOT EXISTS daily_discovery_runs (
   familiar_artist_count INTEGER NOT NULL DEFAULT 0,
   explore_artist_count INTEGER NOT NULL DEFAULT 0,
   ai_used INTEGER NOT NULL DEFAULT 0,
+  theme_label TEXT,
   pushed_targets_json TEXT NOT NULL DEFAULT '[]',
   summary TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
@@ -390,6 +396,43 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
     if (!curatedColNames.has('error_message')) {
       sqlite.exec('ALTER TABLE ai_curated_playlists ADD COLUMN error_message TEXT');
     }
+  }
+  const ddCfgCols = sqlite
+    .prepare('PRAGMA table_info(daily_discovery_configs)')
+    .all() as Array<{ name: string }>;
+  if (ddCfgCols.length > 0) {
+    const ddCfgColNames = new Set(ddCfgCols.map((c) => c.name));
+    if (!ddCfgColNames.has('focus_tags_json')) {
+      sqlite.exec(
+        "ALTER TABLE daily_discovery_configs ADD COLUMN focus_tags_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+    if (!ddCfgColNames.has('focus_prompt')) {
+      sqlite.exec(
+        "ALTER TABLE daily_discovery_configs ADD COLUMN focus_prompt TEXT NOT NULL DEFAULT ''",
+      );
+    }
+    if (!ddCfgColNames.has('obscurity_level')) {
+      sqlite.exec(
+        "ALTER TABLE daily_discovery_configs ADD COLUMN obscurity_level TEXT NOT NULL DEFAULT 'balanced'",
+      );
+    }
+    if (!ddCfgColNames.has('weekly_rotation')) {
+      sqlite.exec(
+        'ALTER TABLE daily_discovery_configs ADD COLUMN weekly_rotation INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!ddCfgColNames.has('source_rule_ids_json')) {
+      sqlite.exec(
+        "ALTER TABLE daily_discovery_configs ADD COLUMN source_rule_ids_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+  }
+  const ddRunCols = sqlite
+    .prepare('PRAGMA table_info(daily_discovery_runs)')
+    .all() as Array<{ name: string }>;
+  if (ddRunCols.length > 0 && !ddRunCols.some((c) => c.name === 'theme_label')) {
+    sqlite.exec('ALTER TABLE daily_discovery_runs ADD COLUMN theme_label TEXT');
   }
   const ruleColNames = new Set(ruleColumns.map((c) => c.name));
   if (!ruleColNames.has('notes')) {

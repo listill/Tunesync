@@ -1225,4 +1225,146 @@ describe('Daily Discovery (每日发现)', () => {
     expect(settled?.verifiedCount).toBe(2);
     expect(settled?.tracks?.every((t) => Boolean(t.platformLinks?.spotify?.trackId))).toBe(true);
   });
+
+  it('supports stage taste focus, obscurity level, weekly theme rotation, and sourceRuleIds scoping', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-dd-scope-'));
+    cleanups.push(async () => {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+    const bundle = await buildServer({ dataDir, enableScheduler: false });
+    cleanups.push(async () => {
+      await bundle.app.close();
+    });
+    const now = Date.now();
+
+    bundle.ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-qq-scope',
+        platform: 'qqmusic',
+        displayName: 'QQ Scope',
+        authMode: 'public_only',
+        credentialsEncrypted: encryptJson({ mode: 'public_only' }, dataDir),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+
+    bundle.ctx.db
+      .insert(syncRules)
+      .values([
+        {
+          id: 'rule-cpop',
+          name: '华语歌单',
+          sourceAccountId: 'acc-qq-scope',
+          sourcePlaylistId: 'pl-cpop',
+          sourcePlaylistName: '华语',
+          targetAccountId: 'acc-qq-scope',
+          targetPlaylistId: 'pl-cpop-dst',
+          targetPlaylistName: '华语备份',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 60,
+          enabled: true,
+          createdAt: now,
+        },
+        {
+          id: 'rule-acg',
+          name: '动漫 ACG 歌单',
+          sourceAccountId: 'acc-qq-scope',
+          sourcePlaylistId: 'pl-acg',
+          sourcePlaylistName: 'ACG',
+          targetAccountId: 'acc-qq-scope',
+          targetPlaylistId: 'pl-acg-dst',
+          targetPlaylistName: 'ACG备份',
+          syncMode: 'APPEND_ONLY',
+          versionPolicy: 'PREFER_STUDIO',
+          pollIntervalMinutes: 60,
+          enabled: true,
+          createdAt: now,
+        },
+      ])
+      .run();
+
+    const tracksSeed = [
+      { ruleId: 'rule-cpop', key: 'qqmusic:c1', id: 'c1', title: '稻香', artist: '周杰伦' },
+      { ruleId: 'rule-cpop', key: 'qqmusic:c2', id: 'c2', title: '夜曲', artist: '周杰伦' },
+      { ruleId: 'rule-acg', key: 'qqmusic:a1', id: 'a1', title: 'アイドル', artist: 'YOASOBI' },
+      { ruleId: 'rule-acg', key: 'qqmusic:a2', id: 'a2', title: '夜に駆ける', artist: 'YOASOBI' },
+    ];
+    for (const s of tracksSeed) {
+      bundle.ctx.db
+        .insert(trackCatalogCache)
+        .values({
+          cacheKey: s.key,
+          platform: 'qqmusic',
+          trackId: s.id,
+          title: s.title,
+          artistsJson: JSON.stringify([s.artist]),
+          versionType: 'STUDIO',
+          versionConfidence: 0.95,
+          classifierSource: 'RULE',
+          updatedAt: now,
+        })
+        .run();
+      bundle.ctx.db
+        .insert(syncTrackMappings)
+        .values({
+          id: `map-${s.id}`,
+          ruleId: s.ruleId,
+          sourceTrackKey: s.key,
+          targetTrackKey: s.key,
+          status: 'SYNCED',
+          matchScore: 1,
+          lastSyncedAt: now,
+          direction: 'FORWARD',
+        })
+        .run();
+    }
+
+    // 1. Focus on Japanese ACG + deep cuts + weekly rotation + scope strictly to rule-acg
+    const putRes = await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/daily-discovery/config',
+      payload: {
+        focusTags: ['japanese_acg'],
+        focusPrompt: '偏好日系燃曲与动漫原声',
+        obscurityLevel: 'deep_cuts',
+        weeklyRotation: true,
+        sourceRuleIds: ['rule-acg'],
+      },
+    });
+    expect(putRes.statusCode).toBe(200);
+    const updatedCfg = putRes.json<{
+      focusTags: string[];
+      focusPrompt: string;
+      obscurityLevel: string;
+      weeklyRotation: boolean;
+      sourceRuleIds: string[];
+    }>();
+    expect(updatedCfg.focusTags).toEqual(['japanese_acg']);
+    expect(updatedCfg.focusPrompt).toBe('偏好日系燃曲与动漫原声');
+    expect(updatedCfg.obscurityLevel).toBe('deep_cuts');
+    expect(updatedCfg.weeklyRotation).toBe(true);
+    expect(updatedCfg.sourceRuleIds).toEqual(['rule-acg']);
+
+    // 2. Artist affinity is strictly scoped to rule-acg (YOASOBI only, 周杰伦 excluded from seeds)
+    const artRes = await bundle.app.inject({ method: 'GET', url: '/api/daily-discovery/artists' });
+    expect(artRes.statusCode).toBe(200);
+    const artNames = artRes
+      .json<{ artists: Array<{ name: string }> }>()
+      .artists.map((a: { name: string }) => a.name);
+    expect(artNames).toEqual(['YOASOBI']);
+
+    // 3. Clearing sourceRuleIds + focusing japanese_acg ranks YOASOBI above 周杰伦 despite equal track counts
+    await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/daily-discovery/config',
+      payload: { sourceRuleIds: [] },
+    });
+    const artAllRes = await bundle.app.inject({ method: 'GET', url: '/api/daily-discovery/artists' });
+    const rankedAll = artAllRes.json<{ artists: Array<{ name: string; affinityScore: number }> }>().artists;
+    expect(rankedAll[0]?.name).toBe('YOASOBI');
+    expect(rankedAll[0]!.affinityScore).toBeGreaterThan(rankedAll[1]!.affinityScore);
+  });
 });

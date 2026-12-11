@@ -1483,6 +1483,8 @@ export interface DailyDiscoveryBlockedTrackDto {
   blockedAt: number;
 }
 
+export type DailyDiscoveryObscurityLevel = 'hits' | 'balanced' | 'deep_cuts';
+
 export interface DailyDiscoveryConfigDto {
   id: string;
   enabled: boolean;
@@ -1494,6 +1496,11 @@ export interface DailyDiscoveryConfigDto {
   minArtistTracks: number;
   useAiExplore: boolean;
   preferStudioOnly: boolean;
+  focusTags: string[];
+  focusPrompt: string;
+  obscurityLevel: DailyDiscoveryObscurityLevel;
+  weeklyRotation: boolean;
+  sourceRuleIds: string[];
   targets: DailyDiscoveryTargetDto[];
   pinnedArtists: string[];
   blockedArtists: string[];
@@ -1557,6 +1564,7 @@ export interface DailyDiscoveryRunDto {
   familiarArtistCount: number;
   exploreArtistCount: number;
   aiUsed: boolean;
+  themeLabel?: string | null;
   pushedTargets: DailyDiscoveryPushResultDto[];
   summary: string;
   createdAt: number;
@@ -1567,6 +1575,7 @@ export interface DailyDiscoveryArtistAffinityDto {
   name: string;
   trackCount: number;
   starredCount: number;
+  recentTrackCount?: number;
   affinityScore: number;
   platforms: Platform[];
   sampleTitles: string[];

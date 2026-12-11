@@ -29,12 +29,14 @@ import type {
   AiSettings,
   DailyDiscoveryArtistAffinityDto,
   DailyDiscoveryConfigDto,
+  DailyDiscoveryObscurityLevel,
   DailyDiscoveryRunDto,
   DailyDiscoveryTargetMode,
   DailyDiscoveryTrackDto,
   Platform,
   PlatformAccountDto,
   PlaylistSummary,
+  SyncRuleDto,
 } from '@tunesync/shared';
 import { api } from '../api';
 import { AiCuratorTab } from '../components/AiCuratorTab';
@@ -53,12 +55,33 @@ import {
   Select,
   cn,
 } from '../components/ui';
-import { useI18n } from '../lib/i18n';
+import { useI18n, type TranslationKey } from '../lib/i18n';
 
 interface DailyDiscoveryPageProps {
   accounts: PlatformAccountDto[];
+  rules: SyncRuleDto[];
   onNotify: (msg: string, isError?: boolean) => void;
 }
+
+const FOCUS_TAG_OPTIONS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: 'mandopop', labelKey: 'dailyDiscovery.focusMandopop' },
+  { value: 'cantopop', labelKey: 'dailyDiscovery.focusCantopop' },
+  { value: 'western', labelKey: 'dailyDiscovery.focusWestern' },
+  { value: 'japanese_acg', labelKey: 'dailyDiscovery.focusJapaneseAcg' },
+  { value: 'korean', labelKey: 'dailyDiscovery.focusKorean' },
+  { value: 'indie_niche', labelKey: 'dailyDiscovery.focusIndieNiche' },
+  { value: 'rock_electronic', labelKey: 'dailyDiscovery.focusRockElectronic' },
+  { value: 'instrumental_ost', labelKey: 'dailyDiscovery.focusInstrumentalOst' },
+];
+
+const OBSCURITY_OPTIONS: Array<{
+  value: DailyDiscoveryObscurityLevel;
+  labelKey: TranslationKey;
+}> = [
+  { value: 'hits', labelKey: 'dailyDiscovery.obscurityHits' },
+  { value: 'balanced', labelKey: 'dailyDiscovery.obscurityBalanced' },
+  { value: 'deep_cuts', labelKey: 'dailyDiscovery.obscurityDeepCuts' },
+];
 
 function formatRunDateTime(ts: number): string {
   return new Date(ts).toLocaleString(undefined, {
@@ -116,7 +139,7 @@ function getPlatformExternalUrl(platform: Platform, trackId: string, url?: strin
   return null;
 }
 
-export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPageProps) {
+export function DailyDiscoveryPage({ accounts, rules, onNotify }: DailyDiscoveryPageProps) {
   const { t } = useI18n();
   const [subTab, setSubTab] = useState<DiscoveryTab>('today');
   const [loading, setLoading] = useState(true);
@@ -148,8 +171,10 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const [loadingSavePlaylists, setLoadingSavePlaylists] = useState(false);
   const [savingTrack, setSavingTrack] = useState(false);
 
-  // Blacklist manual add
+  // Blacklist manual add & quick focus prompt draft
   const [manualBlockArtist, setManualBlockArtist] = useState('');
+  const [focusPromptDraft, setFocusPromptDraft] = useState('');
+  const [savingPrefs, setSavingPrefs] = useState(false);
 
   // Settings form state
   const [savingConfig, setSavingConfig] = useState(false);
@@ -216,6 +241,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         api.getAiSettings().catch(() => null),
       ]);
       setConfig(cfgRes);
+      setFocusPromptDraft(cfgRes.focusPrompt ?? '');
       setManualTrackCount((prev) => (prev === 25 && cfgRes.trackCount ? cfgRes.trackCount : prev));
       if (aiRes) setAiSettings(aiRes);
       setRuns(histRes.runs);
@@ -457,6 +483,34 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
     }
   };
 
+  const patchTastePrefs = async (
+    patch: Partial<
+      Pick<
+        DailyDiscoveryConfigDto,
+        'focusTags' | 'focusPrompt' | 'obscurityLevel' | 'weeklyRotation' | 'sourceRuleIds'
+      >
+    >,
+  ) => {
+    if (!config) return;
+    const prev = config;
+    setConfig({ ...config, ...patch });
+    setSavingPrefs(true);
+    try {
+      const updated = await api.updateDailyDiscoveryConfig(patch);
+      setConfig(updated);
+      setFocusPromptDraft(updated.focusPrompt ?? '');
+      if (patch.focusTags !== undefined || patch.sourceRuleIds !== undefined) {
+        const artRes = await api.getDailyDiscoveryArtists(80);
+        setArtists(artRes.artists);
+      }
+    } catch (err) {
+      setConfig(prev);
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
   const handleSaveConfig = async () => {
     if (!config) return;
     setSavingConfig(true);
@@ -471,10 +525,18 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         minArtistTracks: config.minArtistTracks,
         useAiExplore: config.useAiExplore,
         preferStudioOnly: config.preferStudioOnly,
+        focusTags: config.focusTags,
+        focusPrompt: focusPromptDraft.trim(),
+        obscurityLevel: config.obscurityLevel,
+        weeklyRotation: config.weeklyRotation,
+        sourceRuleIds: config.sourceRuleIds,
         targets: config.targets,
       });
       setConfig(updated);
+      setFocusPromptDraft(updated.focusPrompt ?? '');
       setManualTrackCount(updated.trackCount);
+      const artRes = await api.getDailyDiscoveryArtists(80);
+      setArtists(artRes.artists);
       onNotify(t('dailyDiscovery.configSaved'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -780,6 +842,151 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
         </Card>
       ) : subTab === 'today' ? (
         <div className="space-y-5">
+          {/* Lightweight Stage Taste Direction, Obscurity & Weekly Rotation Bar */}
+          {config && (
+            <Card>
+              <CardBody className="space-y-3 py-3.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-medium text-slate-500 dark:text-zinc-400 shrink-0">
+                    {t('dailyDiscovery.focusLabel')}:
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingPrefs}
+                    onClick={() => void patchTastePrefs({ focusTags: [] })}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                      config.focusTags.length === 0
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                        : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                    )}
+                  >
+                    {t('dailyDiscovery.focusBalancedAll')}
+                  </button>
+                  {FOCUS_TAG_OPTIONS.map((opt) => {
+                    const active = config.focusTags.includes(opt.value);
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={savingPrefs}
+                        onClick={() => {
+                          const next = active
+                            ? config.focusTags.filter((x) => x !== opt.value)
+                            : [...config.focusTags, opt.value];
+                          void patchTastePrefs({ focusTags: next });
+                        }}
+                        className={cn(
+                          'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                        )}
+                      >
+                        {t(opt.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-zinc-800">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
+                        {t('dailyDiscovery.obscurityLabel')}:
+                      </span>
+                      <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 p-0.5">
+                        {OBSCURITY_OPTIONS.map((opt) => {
+                          const active = config.obscurityLevel === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              disabled={savingPrefs}
+                              onClick={() => void patchTastePrefs({ obscurityLevel: opt.value })}
+                              className={cn(
+                                'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs'
+                                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200',
+                              )}
+                            >
+                              {t(opt.labelKey)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={savingPrefs}
+                      onClick={() =>
+                        void patchTastePrefs({ weeklyRotation: !config.weeklyRotation })
+                      }
+                      className={cn(
+                        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                        config.weeklyRotation
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-indigo-400',
+                      )}
+                    >
+                      <RefreshCw className="size-3" />
+                      {t('dailyDiscovery.weeklyRotationBadge')}
+                    </button>
+
+                    {config.sourceRuleIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('settings')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:text-blue-600 cursor-pointer"
+                      >
+                        {t('dailyDiscovery.sourceScopeActiveBadge', {
+                          count: config.sourceRuleIds.length,
+                        })}
+                      </button>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (focusPromptDraft.trim() !== (config.focusPrompt ?? '')) {
+                        void patchTastePrefs({ focusPrompt: focusPromptDraft.trim() });
+                      }
+                    }}
+                    className="flex items-center gap-1.5 w-full lg:w-72"
+                  >
+                    <Input
+                      value={focusPromptDraft}
+                      onChange={(e) => setFocusPromptDraft(e.target.value)}
+                      onBlur={() => {
+                        if (focusPromptDraft.trim() !== (config.focusPrompt ?? '')) {
+                          void patchTastePrefs({ focusPrompt: focusPromptDraft.trim() });
+                        }
+                      }}
+                      placeholder={t('dailyDiscovery.focusPromptPlaceholder')}
+                      className="h-8 text-xs"
+                    />
+                    {focusPromptDraft && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => {
+                          setFocusPromptDraft('');
+                          void patchTastePrefs({ focusPrompt: '' });
+                        }}
+                      >
+                        <X className="size-3" />
+                      </Button>
+                    )}
+                  </form>
+                </div>
+              </CardBody>
+            </Card>
+          )}
+
           {/* Archive Date Strip + Global History Search */}
           <Card>
             <CardBody className="space-y-3">
@@ -968,6 +1175,9 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                     <Pill tone="neutral">
                       {t('dailyDiscovery.statTracks', { count: selectedRun.trackCount })}
                     </Pill>
+                    {selectedRun.themeLabel && (
+                      <Pill tone="info">{selectedRun.themeLabel}</Pill>
+                    )}
                     <Pill tone="info">
                       {t('dailyDiscovery.statFamiliar', { count: selectedRun.familiarArtistCount })}
                     </Pill>
@@ -1087,6 +1297,13 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                           <Pill tone="neutral">
                             {t('dailyDiscovery.tracksInLib', { count: art.trackCount })}
                           </Pill>
+                          {(art.recentTrackCount ?? 0) > 0 && (
+                            <Pill tone="success">
+                              {t('dailyDiscovery.recentAddedBadge', {
+                                count: art.recentTrackCount ?? 0,
+                              })}
+                            </Pill>
+                          )}
                           {art.starredCount > 0 && (
                             <Pill tone="warning">
                               <Star className="size-3" />
@@ -1603,6 +1820,77 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                     />
                     <span>{t('dailyDiscovery.preferStudioOnly')}</span>
                   </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.weeklyRotation}
+                      onChange={(e) =>
+                        setConfig({ ...config, weeklyRotation: e.target.checked })
+                      }
+                      className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>{t('dailyDiscovery.weeklyRotationDesc')}</span>
+                  </label>
+
+                  {rules.length > 0 && (
+                    <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                          {t('dailyDiscovery.sourceScopeTitle')}
+                        </div>
+                        {config.sourceRuleIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setConfig({ ...config, sourceRuleIds: [] })}
+                            className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            {t('dailyDiscovery.sourceScopeAll')}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        {t('dailyDiscovery.sourceScopeHint')}
+                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setConfig({ ...config, sourceRuleIds: [] })}
+                          className={cn(
+                            'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                            config.sourceRuleIds.length === 0
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                          )}
+                        >
+                          {t('dailyDiscovery.sourceScopeAll')}
+                        </button>
+                        {rules.map((r) => {
+                          const active = config.sourceRuleIds.includes(r.id);
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => {
+                                const next = active
+                                  ? config.sourceRuleIds.filter((id) => id !== r.id)
+                                  : [...config.sourceRuleIds, r.id];
+                                setConfig({ ...config, sourceRuleIds: next });
+                              }}
+                              className={cn(
+                                'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                  : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                              )}
+                            >
+                              {r.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </CardBody>
             </Card>

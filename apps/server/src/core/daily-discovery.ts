@@ -7,6 +7,7 @@ import type {
   DailyDiscoveryBlockedTrackDto,
   DailyDiscoveryConfigDto,
   DailyDiscoveryHistoryResponseDto,
+  DailyDiscoveryObscurityLevel,
   DailyDiscoveryPushResultDto,
   DailyDiscoveryRunDto,
   DailyDiscoverySavedRecordDto,
@@ -22,6 +23,7 @@ import {
   fetchWithRetry,
   type AccountContext,
   type PlatformCredentials,
+  type SpotifyCredentials,
 } from '../adapters/index.js';
 import {
   artistDiscoveryCache,
@@ -29,12 +31,18 @@ import {
   dailyDiscoveryRuns,
   dailyDiscoveryTracks,
   platformAccounts,
+  syncTrackMappings,
   type DbContext,
 } from '../db/index.js';
 import { classifyTrackByRules, toSimplifiedChinese } from './classifier/rules.js';
 import { buildLibraryIndex } from './library.js';
 import { hasCjkChars, matchTrackAcrossPlatforms } from './matcher.js';
 import { prematchFreeMetadata } from './prematch.js';
+import {
+  getScrobbleOverview,
+  getScrobbleSettingsRaw,
+  isScrobbleConfigured,
+} from './scrobble.js';
 import type { SyncService } from './sync-engine.js';
 
 const DEFAULT_CONFIG_ID = 'default';
@@ -110,10 +118,138 @@ export interface UpdateDailyDiscoveryConfigInput {
   minArtistTracks?: number;
   useAiExplore?: boolean;
   preferStudioOnly?: boolean;
+  focusTags?: string[];
+  focusPrompt?: string;
+  obscurityLevel?: DailyDiscoveryObscurityLevel;
+  weeklyRotation?: boolean;
+  sourceRuleIds?: string[];
   targets?: DailyDiscoveryTargetDto[];
   pinnedArtists?: string[];
   blockedArtists?: string[];
   blockedTracks?: DailyDiscoveryBlockedTrackDto[];
+}
+
+const VALID_FOCUS_TAGS: Record<string, string> = {
+  mandopop: '华语流行',
+  cantopop: '粤语怀旧',
+  western: '欧美',
+  japanese_acg: '日系 · 动漫 ACG',
+  korean: '韩风',
+  indie_niche: '独立 · 小众',
+  rock_electronic: '摇滚 · 电子',
+  instrumental_ost: '纯音乐 · 原声',
+};
+
+const JAPANESE_KANA_RE = /[\u3040-\u30ff]/;
+const KOREAN_HANGUL_RE = /[\uac00-\ud7af\u1100-\u11ff]/;
+const LATIN_WORD_RE = /[A-Za-z]{2,}/;
+const JP_ACG_HINT_RE =
+  /[\u3040-\u30ff]|yoasobi|yorushika|kenshi\s*yonezu|米津玄师|radwimps|aimer|lisa|ado|zutomayo|vaundy|king\s*gnu|official\s*hige|mrs\.?\s*green|milet|reona|sawano|泽野弘之|久石让|坂本龙一|宇多田光|中岛美嘉|椎名林檎|松任谷|竹内玛莉亚|anime|ost|vocaloid|初音|hatsune/i;
+const INDIE_ROCK_HINT_RE =
+  /乐队|band|草东|万能青年|落日飞车|告五人|康士坦|回春丹|新裤子|重塑|刺猬|痛仰|二手玫瑰|post[-\s]?rock|shoegaze|indie|synth|electronic|daft|radiohead|tame\s*impala|arctic\s*monkeys|coldplay|muse|linkin/i;
+
+function scoreArtistForFocusTags(
+  artistName: string,
+  sampleTitles: string[],
+  focusTags: string[],
+): number {
+  if (!focusTags || focusTags.length === 0) return 1.0;
+  const text = `${artistName} ${sampleTitles.join(' ')}`;
+  const hasKana = JAPANESE_KANA_RE.test(text);
+  const hasHangul = KOREAN_HANGUL_RE.test(text);
+  const hasCjk = hasCjkChars(artistName) || hasCjkChars(sampleTitles.join(' '));
+  const isPureLatin = LATIN_WORD_RE.test(artistName) && !hasCjk && !hasKana && !hasHangul;
+
+  let matched = false;
+  for (const tag of focusTags) {
+    if (tag === 'mandopop' && hasCjk && !hasKana && !hasHangul) matched = true;
+    else if (tag === 'cantopop' && hasCjk && !hasKana && !hasHangul) matched = true;
+    else if (tag === 'western' && isPureLatin && !JP_ACG_HINT_RE.test(text)) matched = true;
+    else if (tag === 'japanese_acg' && (hasKana || JP_ACG_HINT_RE.test(text))) matched = true;
+    else if (tag === 'korean' && hasHangul) matched = true;
+    else if (tag === 'indie_niche' && INDIE_ROCK_HINT_RE.test(text)) matched = true;
+    else if (tag === 'rock_electronic' && INDIE_ROCK_HINT_RE.test(text)) matched = true;
+    else if (
+      tag === 'instrumental_ost' &&
+      /ost|soundtrack|piano|orchestra|钢琴|原声|交响|久石让|坂本龙一|泽野弘之/i.test(text)
+    ) {
+      matched = true;
+    }
+  }
+  return matched ? 3.2 : 0.25;
+}
+
+interface WeeklyRotationProfile {
+  label: string;
+  exploreDelta: number;
+  obscurityOverride?: DailyDiscoveryObscurityLevel;
+  recencyMultiplier: number;
+  graphMultiplier: number;
+  promptHint?: string;
+}
+
+function resolveWeeklyTheme(runDate: string): WeeklyRotationProfile {
+  const parsed = new Date(`${runDate}T12:00:00`);
+  const day = Number.isNaN(parsed.getTime()) ? new Date().getDay() : parsed.getDay();
+  switch (day) {
+    case 1:
+      return {
+        label: '精选补漏日',
+        exploreDelta: -10,
+        obscurityOverride: 'hits',
+        recencyMultiplier: 1.0,
+        graphMultiplier: 1.0,
+      };
+    case 2:
+      return {
+        label: '近期新欢放大日',
+        exploreDelta: 0,
+        recencyMultiplier: 1.8,
+        graphMultiplier: 1.1,
+        promptHint: '优先围绕用户近期新收藏与近期常听的风格延展推荐',
+      };
+    case 3:
+      return {
+        label: '冷门遗珠深挖日',
+        exploreDelta: 10,
+        obscurityOverride: 'deep_cuts',
+        recencyMultiplier: 1.0,
+        graphMultiplier: 1.2,
+        promptHint: '刻意避开过于泛滥的口水热单，深挖冷门宝藏音乐人与高口碑专辑非主打',
+      };
+    case 4:
+      return {
+        label: '相似曲风漫游日',
+        exploreDelta: 15,
+        recencyMultiplier: 1.0,
+        graphMultiplier: 1.8,
+        promptHint: '围绕相近编曲气质与律动，拓展平时较少听但听感契合的新歌手',
+      };
+    case 5:
+      return {
+        label: '跨界破圈探索日',
+        exploreDelta: 25,
+        recencyMultiplier: 1.2,
+        graphMultiplier: 1.3,
+        promptHint: '大胆跨语种、跨年代破圈，推荐令人耳目一新的高口碑风格与乐队',
+      };
+    case 6:
+      return {
+        label: '周末氛围混搭日',
+        exploreDelta: 5,
+        recencyMultiplier: 1.2,
+        graphMultiplier: 1.2,
+      };
+    default:
+      return {
+        label: '宝藏回味日',
+        exploreDelta: 0,
+        obscurityOverride: 'deep_cuts',
+        recencyMultiplier: 1.0,
+        graphMultiplier: 1.1,
+        promptHint: '偏向耐听、有质感的老歌遗珠与慢热好歌',
+      };
+  }
 }
 
 export function normalizeDiscoveryToken(raw: string): string {
@@ -200,7 +336,11 @@ function isEnsembleChorusTrack(artists: string[]): boolean {
   return artists.some((a) => /^(群星|华语群星|群星合唱|various\s*artists?)$/i.test(a.trim()));
 }
 
-function isTrackJunkForDiscovery(track: DiscoveredArtistTrack, preferStudioOnly: boolean): boolean {
+function isTrackJunkForDiscovery(
+  track: DiscoveredArtistTrack,
+  preferStudioOnly: boolean,
+  allowInstrumental = false,
+): boolean {
   if (isEnsembleChorusTrack(track.artists)) return true;
   const combinedMeta = `${track.title} ${track.subtitle ?? ''} ${track.album ?? ''}`;
   const cls = classifyTrackByRules({
@@ -212,12 +352,15 @@ function isTrackJunkForDiscovery(track: DiscoveredArtistTrack, preferStudioOnly:
     album: track.album,
     durationMs: track.durationMs,
   });
-  if (cls.versionType === 'INSTRUMENTAL') return true;
+  if (!allowInstrumental && cls.versionType === 'INSTRUMENTAL') return true;
   if (
-    /伴奏|纯音乐|卡拉OK|消音|karaoke|instrumental|backing\s*track|dj版|慢摇|串烧|热播串烧|sped\s*up|slowed|reverb|8d|ringtone|铃声|和声|降调|升调|remix|电音版|试听版|演奏版|清唱|翻唱/i.test(
+    /伴奏|卡拉OK|消音|karaoke|backing\s*track|dj版|慢摇|串烧|热播串烧|sped\s*up|slowed|reverb|8d|ringtone|铃声|和声|降调|升调|remix|电音版|试听版|清唱|翻唱/i.test(
       combinedMeta,
     )
   ) {
+    return true;
+  }
+  if (!allowInstrumental && /纯音乐|instrumental|演奏版/i.test(combinedMeta)) {
     return true;
   }
   if (preferStudioOnly) {
@@ -279,6 +422,11 @@ export class DailyDiscoveryService {
           minArtistTracks: 2,
           useAiExplore: true,
           preferStudioOnly: true,
+          focusTagsJson: '[]',
+          focusPrompt: '',
+          obscurityLevel: 'balanced',
+          weeklyRotation: false,
+          sourceRuleIdsJson: '[]',
           targetsJson: '[]',
           pinnedArtistsJson: '[]',
           blockedArtistsJson: '[]',
@@ -325,6 +473,14 @@ export class DailyDiscoveryService {
       minArtistTracks: row.minArtistTracks,
       useAiExplore: Boolean(row.useAiExplore),
       preferStudioOnly: Boolean(row.preferStudioOnly),
+      focusTags: safeParseJson<string[]>(row.focusTagsJson, []).filter((t) => t in VALID_FOCUS_TAGS),
+      focusPrompt: row.focusPrompt ?? '',
+      obscurityLevel:
+        row.obscurityLevel === 'hits' || row.obscurityLevel === 'deep_cuts'
+          ? row.obscurityLevel
+          : 'balanced',
+      weeklyRotation: Boolean(row.weeklyRotation),
+      sourceRuleIds: safeParseJson<string[]>(row.sourceRuleIdsJson, []),
       targets,
       pinnedArtists: safeParseJson<string[]>(row.pinnedArtistsJson, []),
       blockedArtists: safeParseJson<string[]>(row.blockedArtistsJson, []),
@@ -443,6 +599,25 @@ export class DailyDiscoveryService {
       }
     }
 
+    const focusTags = Array.isArray(input.focusTags)
+      ? [...new Set(input.focusTags.map((t) => t.trim()).filter((t) => t in VALID_FOCUS_TAGS))]
+      : current.focusTags;
+    const focusPrompt =
+      typeof input.focusPrompt === 'string'
+        ? input.focusPrompt.trim().slice(0, 240)
+        : current.focusPrompt;
+    const obscurityLevel: DailyDiscoveryObscurityLevel =
+      input.obscurityLevel === 'hits' ||
+      input.obscurityLevel === 'balanced' ||
+      input.obscurityLevel === 'deep_cuts'
+        ? input.obscurityLevel
+        : current.obscurityLevel;
+    const weeklyRotation =
+      input.weeklyRotation !== undefined ? Boolean(input.weeklyRotation) : current.weeklyRotation;
+    const sourceRuleIds = Array.isArray(input.sourceRuleIds)
+      ? [...new Set(input.sourceRuleIds.map((id) => id.trim()).filter(Boolean))]
+      : current.sourceRuleIds;
+
     this.ctx.db
       .update(dailyDiscoveryConfigs)
       .set({
@@ -459,6 +634,11 @@ export class DailyDiscoveryService {
           input.preferStudioOnly !== undefined
             ? Boolean(input.preferStudioOnly)
             : current.preferStudioOnly,
+        focusTagsJson: JSON.stringify(focusTags),
+        focusPrompt,
+        obscurityLevel,
+        weeklyRotation,
+        sourceRuleIdsJson: JSON.stringify(sourceRuleIds),
         targetsJson: JSON.stringify(targets),
         pinnedArtistsJson: JSON.stringify(pinnedArtists),
         blockedArtistsJson: JSON.stringify(blockedArtists),
@@ -518,7 +698,9 @@ export class DailyDiscoveryService {
   }
 
   /**
-   * Computes ranked artist affinity profile directly from the user's cross-platform library.
+   * Computes ranked artist affinity profile directly from the user's cross-platform library,
+   * applying logarithmic compression, 30-day recency boost, save-feedback boost,
+   * optional source-rule scoping, and active taste focus weighting.
    */
   computeArtistAffinities(limit = 60): {
     artists: DailyDiscoveryArtistAffinityDto[];
@@ -541,12 +723,73 @@ export class DailyDiscoveryService {
     const ownedTitleArtistKeys = new Set<string>();
     const ownedTitlesByArtist = new Map<string, Set<string>>();
 
+    // Optional source-rule scope + 30-day recency lookup from sync_track_mappings
+    const allMappings = this.ctx.db
+      .select({
+        ruleId: syncTrackMappings.ruleId,
+        sourceTrackKey: syncTrackMappings.sourceTrackKey,
+        targetTrackKey: syncTrackMappings.targetTrackKey,
+        lastSyncedAt: syncTrackMappings.lastSyncedAt,
+      })
+      .from(syncTrackMappings)
+      .all();
+
+    const scopedTrackKeys: Set<string> | null =
+      cfg.sourceRuleIds.length > 0 ? new Set<string>() : null;
+    const scopeRuleSet = new Set(cfg.sourceRuleIds);
+
+    const now = Date.now();
+    const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
+    let minMappingTs = Number.POSITIVE_INFINITY;
+    for (const m of allMappings) {
+      if (m.lastSyncedAt > 0 && m.lastSyncedAt < minMappingTs) {
+        minMappingTs = m.lastSyncedAt;
+      }
+      if (scopedTrackKeys && scopeRuleSet.has(m.ruleId)) {
+        if (m.sourceTrackKey) scopedTrackKeys.add(m.sourceTrackKey);
+        if (m.targetTrackKey) scopedTrackKeys.add(m.targetTrackKey);
+      }
+    }
+    // Ignore initial bulk import timestamps (only boost tracks added >24h after initial sync)
+    const recencyCutoff =
+      Number.isFinite(minMappingTs)
+        ? Math.max(thirtyDaysAgo, minMappingTs + 24 * 60 * 60 * 1000)
+        : thirtyDaysAgo;
+    const recentTrackKeys = new Set<string>();
+    for (const m of allMappings) {
+      if (m.lastSyncedAt >= recencyCutoff) {
+        if (m.sourceTrackKey) recentTrackKeys.add(m.sourceTrackKey);
+        if (m.targetTrackKey) recentTrackKeys.add(m.targetTrackKey);
+      }
+    }
+
+    // In-app positive feedback: artists user saved from Daily Discovery in last 14 days
+    const fourteenDaysAgo = now - 14 * 24 * 60 * 60 * 1000;
+    const savedFeedbackArtists = new Set<string>();
+    const recentDiscRows = this.ctx.db
+      .select({
+        artistsJson: dailyDiscoveryTracks.artistsJson,
+        savedToPlaylistsJson: dailyDiscoveryTracks.savedToPlaylistsJson,
+      })
+      .from(dailyDiscoveryTracks)
+      .where(gte(dailyDiscoveryTracks.createdAt, fourteenDaysAgo))
+      .all();
+    for (const r of recentDiscRows) {
+      const savedList = safeParseJson<DailyDiscoverySavedRecordDto[]>(r.savedToPlaylistsJson, []);
+      if (savedList.length === 0) continue;
+      for (const a of safeParseJson<string[]>(r.artistsJson, [])) {
+        const k = normalizeArtistKey(a);
+        if (k) savedFeedbackArtists.add(k);
+      }
+    }
+
     const artistAgg = new Map<
       string,
       {
         displayName: string;
         trackCount: number;
         starredCount: number;
+        recentTrackCount: number;
         platforms: Set<Platform>;
         sampleTitles: string[];
       }
@@ -555,8 +798,12 @@ export class DailyDiscoveryService {
     for (const entry of lib.entries) {
       const dto = entry.dto;
       if (dto.isrc) ownedIsrcs.add(dto.isrc.trim().toUpperCase());
+      let inScope = scopedTrackKeys === null;
+      let isRecent = false;
       for (const memberKey of entry.memberKeys) {
         ownedPlatformIds.add(memberKey);
+        if (scopedTrackKeys && scopedTrackKeys.has(memberKey)) inScope = true;
+        if (recentTrackKeys.has(memberKey)) isRecent = true;
       }
       const normTitle = normalizeDiscoveryToken(dto.title);
       for (const rawArtist of dto.artists) {
@@ -574,12 +821,15 @@ export class DailyDiscoveryService {
           tSet.add(normTitle);
         }
 
+        if (!inScope) continue;
+
         let agg = artistAgg.get(aKey);
         if (!agg) {
           agg = {
             displayName: artistName,
             trackCount: 0,
             starredCount: 0,
+            recentTrackCount: 0,
             platforms: new Set<Platform>(),
             sampleTitles: [],
           };
@@ -590,6 +840,7 @@ export class DailyDiscoveryService {
         }
         agg.trackCount += 1;
         if (dto.starred) agg.starredCount += 1;
+        if (isRecent) agg.recentTrackCount += 1;
         for (const plat of entry.platforms) {
           agg.platforms.add(plat);
         }
@@ -607,6 +858,7 @@ export class DailyDiscoveryService {
           displayName: pinnedName,
           trackCount: 0,
           starredCount: 0,
+          recentTrackCount: 0,
           platforms: new Set<Platform>(),
           sampleTitles: [],
         });
@@ -617,11 +869,22 @@ export class DailyDiscoveryService {
     for (const [aKey, agg] of artistAgg.entries()) {
       const pinned = pinnedSet.has(aKey);
       const blocked = blockedSet.has(aKey);
-      const affinityScore = agg.trackCount + agg.starredCount * 2 + (pinned ? 50 : 0);
+      // Logarithmic compression prevents 50-track historical giants from monopolizing every day
+      const baseScore = Math.log2(1 + agg.trackCount) * 4 + agg.starredCount * 2.5;
+      const recencyMult =
+        agg.recentTrackCount > 0
+          ? Math.min(2.6, 1 + 0.55 * Math.log2(1 + agg.recentTrackCount))
+          : 1.0;
+      const saveMult = savedFeedbackArtists.has(aKey) ? 1.6 : 1.0;
+      const focusMult = scoreArtistForFocusTags(agg.displayName, agg.sampleTitles, cfg.focusTags);
+      const affinityScore = Number(
+        (baseScore * recencyMult * saveMult * focusMult + (pinned ? 30 : 0)).toFixed(2),
+      );
       artists.push({
         name: agg.displayName,
         trackCount: agg.trackCount,
         starredCount: agg.starredCount,
+        recentTrackCount: agg.recentTrackCount,
         affinityScore,
         platforms: Array.from(agg.platforms),
         sampleTitles: agg.sampleTitles,
@@ -1047,13 +1310,95 @@ export class DailyDiscoveryService {
     return this.fetchQQSimilarArtists(artistName);
   }
 
+  private async fetchRecentListeningArtists(): Promise<
+    Array<{ artist: string; source: 'spotify' | 'scrobble' }>
+  > {
+    const out: Array<{ artist: string; source: 'spotify' | 'scrobble' }> = [];
+    const seen = new Set<string>();
+    const push = (name: string, source: 'spotify' | 'scrobble') => {
+      const trimmed = name.trim();
+      const key = normalizeArtistKey(trimmed);
+      if (!trimmed || !key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ artist: trimmed, source });
+    };
+
+    // 1. Optional Scrobble (free ListenBrainz or Last.fm if already configured)
+    try {
+      const scrobbleRaw = getScrobbleSettingsRaw(this.ctx);
+      if (isScrobbleConfigured(scrobbleRaw)) {
+        const overview = await getScrobbleOverview(this.ctx, { range: '1month', limit: 15 });
+        for (const a of overview.topArtists.slice(0, 15)) {
+          if (a.name) push(a.name, 'scrobble');
+        }
+      }
+    } catch {
+      // Optional signal: never fail discovery if scrobble API is unreachable
+    }
+
+    // 2. Optional Spotify short-term top artists (if OAuth token includes user-top-read)
+    if (!process.env.VITEST || process.env.SPOTIFY_DISCOVERY_API_BASE) {
+      try {
+        const spRows = this.ctx.db
+          .select()
+          .from(platformAccounts)
+          .where(eq(platformAccounts.platform, 'spotify'))
+          .all();
+        const spotifyBase = (
+          process.env.SPOTIFY_DISCOVERY_API_BASE || 'https://api.spotify.com/v1'
+        ).replace(/\/+$/, '');
+        for (const row of spRows.slice(0, 1)) {
+          if (row.authMode === 'public_only') continue;
+          const acc = this.syncService.loadAccountContext(row.id);
+          const creds = acc.credentials as SpotifyCredentials;
+          if (!creds.accessToken) continue;
+          const res = await fetchWithRetry(
+            `${spotifyBase}/me/top/artists?time_range=short_term&limit=15`,
+            {
+              headers: {
+                Authorization: `Bearer ${creds.accessToken}`,
+                Accept: 'application/json',
+              },
+            },
+            { retries: 0, timeoutMs: 4_000, retryOn5xx: false },
+          );
+          if (res.ok) {
+            const json = (await res.json()) as { items?: Array<{ name?: string }> };
+            for (const item of json.items ?? []) {
+              if (item.name) push(item.name, 'spotify');
+            }
+          }
+        }
+      } catch {
+        // Gracefully ignore missing scope (403) or expired token
+      }
+    }
+
+    return out;
+  }
+
   private async suggestArtistsWithAi(params: {
     aiSettings: AiSettings;
     favoriteArtists: DailyDiscoveryArtistAffinityDto[];
     blockedArtists: string[];
     coldStart: boolean;
+    focusTags: string[];
+    focusPrompt: string;
+    obscurityLevel: DailyDiscoveryObscurityLevel;
+    weeklyThemeHint?: string;
+    recentListeningArtists?: string[];
   }): Promise<AiArtistSuggestion[]> {
-    const { aiSettings, favoriteArtists, blockedArtists, coldStart } = params;
+    const {
+      aiSettings,
+      favoriteArtists,
+      blockedArtists,
+      coldStart,
+      focusTags,
+      focusPrompt,
+      obscurityLevel,
+      weeklyThemeHint,
+      recentListeningArtists,
+    } = params;
     if (aiSettings.mode === 'disabled') return [];
     const baseUrl = (aiSettings.baseUrl || '').replace(/\/+$/, '');
     const model = aiSettings.model?.trim();
@@ -1065,9 +1410,30 @@ export class DailyDiscoveryService {
       .join('\n');
 
     const blockedLine = blockedArtists.slice(0, 30).join('、') || '无';
+    const focusLabels = focusTags.map((t) => VALID_FOCUS_TAGS[t]).filter(Boolean);
+    const extraGuidance: string[] = [];
+    if (focusLabels.length > 0) {
+      extraGuidance.push(`当前阶段偏好方向：${focusLabels.join('、')}（请重点围绕这些方向推荐歌手）`);
+    }
+    if (focusPrompt.trim()) {
+      extraGuidance.push(`用户补充偏好描述：「${focusPrompt.trim()}」`);
+    }
+    if (recentListeningArtists && recentListeningArtists.length > 0) {
+      extraGuidance.push(`用户近期常听歌手：${recentListeningArtists.slice(0, 10).join('、')}`);
+    }
+    if (obscurityLevel === 'deep_cuts') {
+      extraGuidance.push('热度要求：偏向小众宝藏、独立音乐人、非烂大街的高口碑乐队或细分风格代表，不必局限于头部流量天王');
+    } else if (obscurityLevel === 'hits') {
+      extraGuidance.push('热度要求：优先大众熟知、代表作流传度高的实力歌手或乐队');
+    }
+    if (weeklyThemeHint) {
+      extraGuidance.push(`今日轮换主题：${weeklyThemeHint}`);
+    }
+    const guidanceBlock = extraGuidance.length > 0 ? `\n${extraGuidance.join('\n')}` : '';
+
     const userPrompt = coldStart
-      ? `用户目前曲库歌手较少（冷启动场景）。\n已有歌手：${topSeedLines || '暂无'}\n禁止出现的歌手：${blockedLine}\n请推荐 10 位家喻户晓、口碑极高、真实存在的华语及流行实力歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/翻唱博主/山寨账号；\n2. 只推荐大众熟知、发行过至少多首热门代表作的歌手或乐队；\n3. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`
-      : `以下是用户曲库中收藏最多的歌手：\n${topSeedLines}\n禁止出现的歌手（及上面已出现的歌手）：${blockedLine}\n请结合这些歌手的曲风、编曲节奏、声线气质和年代偏好，推荐 10 位风格或节奏高度相似、大众口碑好且真实知名但尚未出现在上述列表中的歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/网络翻唱/山寨账号；\n2. 必须是真实知名、作品流传度高的专业歌手或乐队；\n3. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`;
+      ? `用户目前曲库歌手较少（冷启动场景）。\n已有歌手：${topSeedLines || '暂无'}${guidanceBlock}\n禁止出现的歌手：${blockedLine}\n请推荐 10 位口碑极高、真实存在的实力歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/翻唱博主/山寨账号；\n2. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`
+      : `以下是用户曲库中的代表歌手：\n${topSeedLines}${guidanceBlock}\n禁止出现的歌手（及上面已出现的歌手）：${blockedLine}\n请结合用户曲库品味与上述方向偏好，推荐 10 位契合当下口味、真实存在且尚未出现在上述列表中的歌手或乐队。\n硬性要求：\n1. 严禁编造歌手名、严禁推荐无名素人/网络翻唱/山寨账号；\n2. 严格输出 JSON 数组，每项格式：{"artist":"歌手名","reason":"不超过18字的简短中文推荐理由"}，不要输出任何额外文字或 markdown。`;
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1133,6 +1499,10 @@ export class DailyDiscoveryService {
     const rng = options?.rng ?? Math.random;
 
     const affinity = this.computeArtistAffinities(80);
+    const recentListening = await this.fetchRecentListeningArtists();
+    const recentListeningKeyMap = new Map(
+      recentListening.map((r) => [normalizeArtistKey(r.artist), r.source]),
+    );
     const blockedArtistKeys = new Set([
       ...cfg.blockedArtists.map(normalizeArtistKey),
       ...this.syncService.getBlockedCoverArtists().map(normalizeArtistKey),
@@ -1140,7 +1510,9 @@ export class DailyDiscoveryService {
     const blockedTrackKeys = new Set(cfg.blockedTracks.map((bt) => bt.key));
 
     // Cooldown: exclude tracks recommended in the last `cooldownDays` days
-    const cooldownSinceMs = Date.now() - cfg.cooldownDays * 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const cooldownSinceMs = nowMs - cfg.cooldownDays * 24 * 60 * 60 * 1000;
+    const recent3dSinceMs = nowMs - 3 * 24 * 60 * 60 * 1000;
     const recentRows = this.ctx.db
       .select()
       .from(dailyDiscoveryTracks)
@@ -1148,11 +1520,32 @@ export class DailyDiscoveryService {
       .all();
     const cooldownKeys = new Set<string>();
     const cooldownIsrcs = new Set<string>();
+    const recent3dArtistCounts = new Map<string, number>();
     for (const r of recentRows) {
       const artists = safeParseJson<string[]>(r.artistsJson, []);
       cooldownKeys.add(makeDiscoveryTrackKey(r.title, artists[0] ?? ''));
       if (r.isrc) cooldownIsrcs.add(r.isrc.trim().toUpperCase());
+      if (r.createdAt >= recent3dSinceMs) {
+        for (const a of artists) {
+          const k = normalizeArtistKey(a);
+          if (k) recent3dArtistCounts.set(k, (recent3dArtistCounts.get(k) ?? 0) + 1);
+        }
+      }
     }
+
+    const weeklyTheme = cfg.weeklyRotation ? resolveWeeklyTheme(runDate) : null;
+    const effectiveObscurity: DailyDiscoveryObscurityLevel =
+      weeklyTheme?.obscurityOverride ?? cfg.obscurityLevel;
+    const allowInstrumental =
+      cfg.focusTags.includes('instrumental_ost') ||
+      /纯音乐|器乐|钢琴|原声|ost|instrumental/i.test(cfg.focusPrompt);
+
+    const focusLabels = cfg.focusTags.map((t) => VALID_FOCUS_TAGS[t]).filter(Boolean);
+    const themeLabelParts: string[] = [];
+    if (weeklyTheme) themeLabelParts.push(weeklyTheme.label);
+    if (focusLabels.length > 0) themeLabelParts.push(focusLabels.slice(0, 2).join(' · '));
+    else if (effectiveObscurity === 'deep_cuts' && !weeklyTheme) themeLabelParts.push('小众深挖');
+    const themeLabel = themeLabelParts.length > 0 ? themeLabelParts.join(' · ') : null;
 
     const eligibleFavorites = affinity.artists.filter(
       (a) => !a.blocked && (a.pinned || a.trackCount >= cfg.minArtistTracks),
@@ -1164,9 +1557,22 @@ export class DailyDiscoveryService {
         : affinity.artists.filter((a) => !a.blocked && (a.pinned || a.trackCount >= 1));
 
     const coldStart = fallbackFavorites.length < 3;
-    const effectiveExploreRatio = coldStart
+    // If user selected a focus direction that only a few library artists match, boost explore ratio so AI/graph fills it
+    const matchedFocusFavoritesCount =
+      cfg.focusTags.length > 0
+        ? fallbackFavorites.filter(
+            (a) => scoreArtistForFocusTags(a.name, a.sampleTitles, cfg.focusTags) > 1,
+          ).length
+        : fallbackFavorites.length;
+    const baseExploreRatio = coldStart
       ? Math.max(cfg.exploreRatio, 70)
-      : cfg.exploreRatio;
+      : cfg.focusTags.length > 0 && matchedFocusFavoritesCount < 5
+        ? Math.max(cfg.exploreRatio, 45)
+        : cfg.exploreRatio;
+    const effectiveExploreRatio = Math.max(
+      0,
+      Math.min(85, baseExploreRatio + (weeklyTheme?.exploreDelta ?? 0)),
+    );
     const targetTotal =
       typeof options?.trackCount === 'number' && Number.isFinite(options.trackCount)
         ? Math.max(5, Math.min(50, Math.round(options.trackCount)))
@@ -1189,7 +1595,7 @@ export class DailyDiscoveryService {
     const countPerArtist = new Map<string, number>();
 
     const isAlreadyOwnedOrExcluded = (track: DiscoveredArtistTrack): boolean => {
-      if (isTrackJunkForDiscovery(track, cfg.preferStudioOnly)) return true;
+      if (isTrackJunkForDiscovery(track, cfg.preferStudioOnly, allowInstrumental)) return true;
       for (const a of track.artists) {
         if (blockedArtistKeys.has(normalizeArtistKey(a))) return true;
       }
@@ -1237,22 +1643,40 @@ export class DailyDiscoveryService {
       if (room <= 0) return 0;
 
       const topTracks = await this.fetchArtistTopTracks(params.artistName, hasQQTarget);
-      const cleanCatalog = topTracks.filter((t) => !isTrackJunkForDiscovery(t, cfg.preferStudioOnly));
-      // Guardrail for AI-explored artists: reject obscure/hallucinated names with tiny catalogs (< 5 clean tracks)
-      if (params.sourceKind === 'AI_EXPLORE' && cleanCatalog.length < 5) {
+      const cleanCatalog = topTracks.filter(
+        (t) => !isTrackJunkForDiscovery(t, cfg.preferStudioOnly, allowInstrumental),
+      );
+      // Guardrail for AI-explored artists: relax slightly in deep_cuts mode so real indie artists pass
+      const minAiCatalog = effectiveObscurity === 'deep_cuts' ? 3 : 5;
+      if (params.sourceKind === 'AI_EXPLORE' && cleanCatalog.length < minAiCatalog) {
         return 0;
       }
+      const maxAiRank = effectiveObscurity === 'deep_cuts' ? 20 : 10;
       const candidates = cleanCatalog.filter((t) => {
-        if (params.sourceKind === 'AI_EXPLORE' && t.rankIndex > 10) return false;
+        if (params.sourceKind === 'AI_EXPLORE' && t.rankIndex > maxAiRank) return false;
         return !isAlreadyOwnedOrExcluded(t);
       });
       if (candidates.length === 0) return 0;
 
-      // Favor popular hits via inverse-rank weighting while preserving daily randomness.
-      // Down-weight 3-4 artist group/variety tracks so solo hits & classic duets dominate.
-      const maxWindow = params.sourceKind === 'AI_EXPLORE' ? 8 : 35;
-      const weighted = candidates.slice(0, maxWindow).map((t, idx) => {
-        const baseWeight = 1 / Math.pow(idx + 2, 0.65);
+      // Adapt sampling window & rank decay to obscurityLevel (hits / balanced / deep_cuts)
+      const isDeepCuts = effectiveObscurity === 'deep_cuts';
+      const isHits = effectiveObscurity === 'hits';
+      const windowSlice =
+        isDeepCuts && candidates.length >= 10
+          ? candidates.slice(3, 50)
+          : candidates.slice(
+              0,
+              params.sourceKind === 'AI_EXPLORE'
+                ? isDeepCuts
+                  ? 18
+                  : 8
+                : isHits
+                  ? 12
+                  : 35,
+            );
+      const rankExponent = isDeepCuts ? 0.25 : isHits ? 0.9 : 0.65;
+      const weighted = windowSlice.map((t, idx) => {
+        const baseWeight = 1 / Math.pow(idx + 2, rankExponent);
         const collabMultiplier =
           t.artists.length >= 3
             ? 0.3
@@ -1290,12 +1714,29 @@ export class DailyDiscoveryService {
       return added;
     };
 
-    // 1. Familiar favorite artists: weighted sample so pinned & high-collection artists appear frequently
+    // 1. Familiar favorite artists: apply recent-listening boost, weekly recency multiplier,
+    // and 3-day consecutive-artist anti-fatigue decay
+    const computeSamplingWeight = (a: DailyDiscoveryArtistAffinityDto): number => {
+      const aKey = normalizeArtistKey(a.name);
+      let w = Math.sqrt(Math.max(1, a.affinityScore));
+      if (a.pinned) w *= 2.2;
+      if (recentListeningKeyMap.has(aKey)) {
+        w *= 2.2 * (weeklyTheme?.recencyMultiplier ?? 1.0);
+      } else if ((a.recentTrackCount ?? 0) > 0 && weeklyTheme && weeklyTheme.recencyMultiplier > 1) {
+        w *= weeklyTheme.recencyMultiplier;
+      }
+      const recent3dCount = recent3dArtistCounts.get(aKey) ?? 0;
+      if (recent3dCount > 0 && !a.pinned) {
+        w *= Math.pow(0.35, recent3dCount);
+      }
+      return Math.max(0.05, w);
+    };
+
     if (familiarSlotsTarget > 0 && fallbackFavorites.length > 0) {
       const sampledArtists = weightedSampleWithoutReplacement(
         fallbackFavorites.map((a) => ({
           item: a,
-          weight: a.pinned ? Math.sqrt(a.affinityScore) * 2.2 : Math.sqrt(Math.max(1, a.affinityScore)),
+          weight: computeSamplingWeight(a),
         })),
         Math.min(fallbackFavorites.length, Math.max(familiarSlotsTarget + 6, 16)),
         rng,
@@ -1305,6 +1746,9 @@ export class DailyDiscoveryService {
         if (selected.length >= familiarSlotsTarget) break;
         const remaining = familiarSlotsTarget - selected.length;
         const pick = Math.min(cfg.maxPerArtist, remaining);
+        const aKey = normalizeArtistKey(artist.name);
+        const fromRecentListen = recentListeningKeyMap.get(aKey);
+        const rankLabel = effectiveObscurity === 'deep_cuts' ? '遗珠' : '热门漏网曲';
         await trySelectFromArtist({
           artistName: artist.name,
           sourceKind: 'FAVORITE_ARTIST',
@@ -1312,13 +1756,17 @@ export class DailyDiscoveryService {
           maxPick: pick,
           reasonBuilder: (rank) =>
             artist.pinned
-              ? `置顶喜爱歌手「${artist.name}」· 热门漏网曲 #${rank}`
-              : `曲库已收 ${artist.trackCount} 首「${artist.name}」· 热门漏网曲 #${rank}`,
+              ? `置顶喜爱歌手「${artist.name}」· ${rankLabel} #${rank}`
+              : fromRecentListen
+                ? `近期常听「${artist.name}」· ${rankLabel} #${rank}`
+                : (artist.recentTrackCount ?? 0) > 0
+                  ? `近期新收「${artist.name}」· ${rankLabel} #${rank}`
+                  : `曲库已收 ${artist.trackCount} 首「${artist.name}」· ${rankLabel} #${rank}`,
         });
       }
     }
 
-    // 2. Exploration & Cold-Start artists (AI + QQ/Deezer Similar Artist Graph, zero Last.fm)
+    // 2. Exploration & Cold-Start artists (Recent Listening + AI + QQ/Deezer Similar Artist Graph)
     let aiUsed = false;
     const remainingForExplore = targetTotal - selected.length;
     if (remainingForExplore > 0 && (exploreSlotsTarget > 0 || coldStart || selected.length < targetTotal)) {
@@ -1342,9 +1790,23 @@ export class DailyDiscoveryService {
         const key = normalizeArtistKey(artist);
         if (!key || blockedArtistKeys.has(key) || seenExplore.has(key)) return;
         if (!coldStart && existingArtistKeys.has(key)) return;
+        const recent3dCount = recent3dArtistCounts.get(key) ?? 0;
+        const adjustedWeight = recent3dCount > 0 ? weight * Math.pow(0.4, recent3dCount) : weight;
         seenExplore.add(key);
-        explorePool.push({ artist, sourceKind, seedArtist, reasonText, weight });
+        explorePool.push({ artist, sourceKind, seedArtist, reasonText, weight: adjustedWeight });
       };
+
+      // 2.0 Recent listening artists not yet in library (Spotify short_term / ListenBrainz / Last.fm)
+      for (const rl of recentListening) {
+        const label = rl.source === 'spotify' ? 'Spotify 近期常听延展' : '近期收听记录延展';
+        pushExploreCandidate(
+          rl.artist,
+          'SIMILAR_GRAPH',
+          rl.artist,
+          label,
+          2.4 * (weeklyTheme?.recencyMultiplier ?? 1.0),
+        );
+      }
 
       // 2A. AI style/rhythm/cold-start suggestions (strictly uses the 'discovery' AI scope!)
       if (cfg.useAiExplore) {
@@ -1355,11 +1817,16 @@ export class DailyDiscoveryService {
             favoriteArtists: fallbackFavorites,
             blockedArtists: cfg.blockedArtists,
             coldStart,
+            focusTags: cfg.focusTags,
+            focusPrompt: cfg.focusPrompt,
+            obscurityLevel: effectiveObscurity,
+            weeklyThemeHint: weeklyTheme?.promptHint,
+            recentListeningArtists: recentListening.map((r) => r.artist),
           });
           if (aiSuggestions.length > 0) {
             aiUsed = true;
             for (const s of aiSuggestions) {
-              pushExploreCandidate(s.artist, 'AI_EXPLORE', s.artist, `AI 推荐：${s.reason}`, 2.0);
+              pushExploreCandidate(s.artist, 'AI_EXPLORE', s.artist, `AI 推荐：${s.reason}`, 2.1);
             }
           }
         }
@@ -1367,7 +1834,7 @@ export class DailyDiscoveryService {
 
       // 2B. Free Similar-Artist Graph (QQ fcg_v8_simsinger + Deezer /related)
       const graphSeeds = weightedSampleWithoutReplacement(
-        fallbackFavorites.map((a) => ({ item: a, weight: Math.sqrt(Math.max(1, a.affinityScore)) })),
+        fallbackFavorites.map((a) => ({ item: a, weight: computeSamplingWeight(a) })),
         Math.min(4, fallbackFavorites.length),
         rng,
       );
@@ -1379,7 +1846,7 @@ export class DailyDiscoveryService {
             'SIMILAR_GRAPH',
             seed.name,
             `与「${seed.name}」曲风相近`,
-            1.4,
+            1.4 * (weeklyTheme?.graphMultiplier ?? 1.0),
           );
         }
       }
@@ -1463,6 +1930,7 @@ export class DailyDiscoveryService {
         familiarArtistCount: familiarCount,
         exploreArtistCount: exploreCount,
         aiUsed,
+        themeLabel,
         pushedTargetsJson: '[]',
         summary:
           insertedTracks.length > 0
@@ -1568,6 +2036,7 @@ export class DailyDiscoveryService {
       familiarArtistCount: familiarCount,
       exploreArtistCount: exploreCount,
       aiUsed,
+      themeLabel,
       pushedTargets,
       summary: finalSummary,
       createdAt: now,
@@ -1926,6 +2395,7 @@ export class DailyDiscoveryService {
       familiarArtistCount: row.familiarArtistCount,
       exploreArtistCount: row.exploreArtistCount,
       aiUsed: Boolean(row.aiUsed),
+      themeLabel: row.themeLabel ?? null,
       pushedTargets: safeParseJson<DailyDiscoveryPushResultDto[]>(row.pushedTargetsJson, []),
       summary: row.summary,
       createdAt: row.createdAt,

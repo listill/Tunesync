@@ -1173,7 +1173,7 @@ export function App() {
               />
             )}
             {tab === 'daily-discovery' && (
-              <DailyDiscoveryPage accounts={accounts} onNotify={notify} />
+              <DailyDiscoveryPage accounts={accounts} rules={rules} onNotify={notify} />
             )}
             {tab === 'library' && (
               <LibraryPage accounts={accounts} rules={rules} onNotify={notify} />
