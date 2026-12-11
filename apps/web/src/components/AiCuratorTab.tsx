@@ -73,7 +73,6 @@ const LANGUAGE_CHIPS: ChipOption[] = [
   { value: 'Japanese / J-Pop', labelKey: 'aiCurator.langJapanese' },
   { value: 'Korean / K-Pop', labelKey: 'aiCurator.langKorean' },
   { value: 'European / World', labelKey: 'aiCurator.langEuropean' },
-  { value: 'Instrumental', labelKey: 'aiCurator.langInstrumental' },
 ];
 
 const ERA_CHIPS: ChipOption[] = [
@@ -103,6 +102,7 @@ const GENRE_CHIPS: ChipOption[] = [
   { value: 'Lo-Fi / Chillhop / Easy Listening', labelKey: 'aiCurator.genreLofi' },
   { value: 'Hip-Hop / Rap', labelKey: 'aiCurator.genreHiphop' },
   { value: 'Classical / New Age / Piano', labelKey: 'aiCurator.genreClassical' },
+  { value: 'Instrumental', labelKey: 'aiCurator.genreInstrumental' },
 ];
 
 const MOOD_CHIPS: ChipOption[] = [
@@ -127,7 +127,15 @@ function loadSavedCuratorFilters(): Partial<AiCuratorFiltersDto> | null {
   try {
     const raw = window.localStorage.getItem(CURATOR_FILTERS_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as Partial<AiCuratorFiltersDto>;
+    const parsed = JSON.parse(raw) as Partial<AiCuratorFiltersDto>;
+    // Migrate legacy 'Instrumental' from languages to genres
+    if (parsed.languages?.includes('Instrumental')) {
+      parsed.languages = parsed.languages.filter((x) => x !== 'Instrumental');
+      const nextGenres = parsed.genres ? [...parsed.genres] : [];
+      if (!nextGenres.includes('Instrumental')) nextGenres.push('Instrumental');
+      parsed.genres = nextGenres;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -473,9 +481,9 @@ export function AiCuratorTab({
       setVersionPref('STUDIO');
       setLibraryBlend('balanced');
     } else if (preset === 'gameost') {
-      setLanguages(['Japanese / J-Pop', 'Western', 'Instrumental']);
+      setLanguages(['Japanese / J-Pop', 'Western']);
       setEras(['2010s', '2020s']);
-      setGenres(['Game OST & Soundtrack', 'Classical / New Age / Piano']);
+      setGenres(['Game OST & Soundtrack', 'Classical / New Age / Piano', 'Instrumental']);
       setMoods(['Deep Focus / Study', 'Anime Hype / Epic Battle']);
       setVersionPref('STUDIO');
       setLibraryBlend('adventurous');
@@ -497,9 +505,16 @@ export function AiCuratorTab({
   };
 
   const applySavedFiltersToStudio = (filters: AiCuratorFiltersDto, notify = false) => {
-    setLanguages(filters.languages ?? []);
+    const rawLangs = filters.languages ?? [];
+    const hadLegacyInstrumental = rawLangs.includes('Instrumental');
+    const nextLangs = rawLangs.filter((x) => x !== 'Instrumental');
+    const nextGenres = [...(filters.genres ?? [])];
+    if (hadLegacyInstrumental && !nextGenres.includes('Instrumental')) {
+      nextGenres.push('Instrumental');
+    }
+    setLanguages(nextLangs);
     setEras(filters.eras ?? []);
-    setGenres(filters.genres ?? []);
+    setGenres(nextGenres);
     setMoods(filters.moods ?? []);
     setVersionPref(filters.versionPref ?? 'STUDIO');
     setLibraryBlend(filters.libraryBlend ?? 'balanced');

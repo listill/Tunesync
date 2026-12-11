@@ -1189,7 +1189,9 @@ export class AiCuratorService {
         },
       });
 
-      const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));
+      const allowInstrumental = [...filters.languages, ...filters.genres].some((l) =>
+        /纯音乐|器乐|instrumental|古典|钢琴|new age|lo-fi|轻音乐|game ost|游戏原声/i.test(l),
+      );
       const allowEnsemble = Boolean(
         filters.customPrompt && /群星|大合唱|晚会|多人合唱/i.test(filters.customPrompt),
       );
