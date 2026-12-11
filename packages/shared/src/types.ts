@@ -1592,6 +1592,7 @@ export interface AiCuratorFiltersDto {
   libraryBlend: AiCuratorLibraryBlend;
   excludeLibrary: boolean;
   trackCount: number;
+  verifyPlatforms?: Platform[];
   customPrompt?: string;
 }
 

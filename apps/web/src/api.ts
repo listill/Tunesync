@@ -1543,7 +1543,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  startAiCuratedPlaylist: (body: Partial<AiCuratorFiltersDto>) =>
+  startAiCuratedPlaylist: (
+    body: Partial<AiCuratorFiltersDto> & { excludeCuratedId?: string },
+  ) =>
     request<AiCuratedPlaylistDto>('/api/daily-discovery/curator/generate', {
       method: 'POST',
       body: JSON.stringify({ ...body, background: true }),

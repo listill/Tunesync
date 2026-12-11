@@ -1178,12 +1178,14 @@ describe('Daily Discovery (每日发现)', () => {
     });
     expect(delRes.statusCode).toBe(200);
 
-    // 6. Background mode persists a GENERATING record immediately (202) and finishes to READY asynchronously
+    // 6. Background mode with preferred verifyPlatforms=['spotify'] + excludeCuratedId anti-repeat ("再来一批")
     const bgRes = await bundle.app.inject({
       method: 'POST',
       url: '/api/daily-discovery/curator/generate',
       payload: {
-        languages: ['Mandopop', 'J-Pop / Anime'],
+        languages: ['Mandopop', 'Japanese / J-Pop'],
+        genres: ['Anime OP / ED & Insert Songs'],
+        verifyPlatforms: ['spotify'],
         trackCount: 12,
         background: true,
       },
@@ -1192,8 +1194,15 @@ describe('Daily Discovery (每日发现)', () => {
     const bgPending = bgRes.json<{ id: string; status: string }>();
     expect(bgPending.status).toBe('GENERATING');
 
-    // Poll history until the background task settles to READY
-    let settled: { status?: string; verifiedCount?: number } | undefined;
+    // Poll history until the background task settles to READY (verified directly via Spotify adapter!)
+    let settled:
+      | {
+          id?: string;
+          status?: string;
+          verifiedCount?: number;
+          tracks?: Array<{ title: string; platformLinks?: Record<string, { trackId: string }> }>;
+        }
+      | undefined;
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 25));
       const poll = await bundle.app.inject({
@@ -1201,11 +1210,19 @@ describe('Daily Discovery (每日发现)', () => {
         url: '/api/daily-discovery/curator/history',
       });
       settled = poll
-        .json<{ playlists: Array<{ id: string; status?: string; verifiedCount?: number }> }>()
+        .json<{
+          playlists: Array<{
+            id: string;
+            status?: string;
+            verifiedCount?: number;
+            tracks?: Array<{ title: string; platformLinks?: Record<string, { trackId: string }> }>;
+          }>;
+        }>()
         .playlists.find((p) => p.id === bgPending.id);
       if (settled && settled.status !== 'GENERATING') break;
     }
     expect(settled?.status).toBe('READY');
     expect(settled?.verifiedCount).toBe(2);
+    expect(settled?.tracks?.every((t) => Boolean(t.platformLinks?.spotify?.trackId))).toBe(true);
   });
 });

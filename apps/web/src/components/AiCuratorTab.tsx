@@ -13,7 +13,9 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Wand2,
@@ -23,6 +25,7 @@ import type {
   AiCuratedDroppedReason,
   AiCuratedPlaylistDto,
   AiCuratedTrackDto,
+  AiCuratorFiltersDto,
   AiCuratorLibraryBlend,
   AiCuratorStatusDto,
   AiCuratorVersionPref,
@@ -58,44 +61,75 @@ interface ChipOption {
   labelKey: TranslationKey;
 }
 
+const CURATOR_FILTERS_STORAGE_KEY = 'tunesync_ai_curator_filters_v1';
+
 const LANGUAGE_CHIPS: ChipOption[] = [
   { value: 'Mandopop', labelKey: 'aiCurator.langMandarin' },
   { value: 'Cantopop', labelKey: 'aiCurator.langCantonese' },
+  { value: 'Hokkien / Taiwanese', labelKey: 'aiCurator.langHokkien' },
   { value: 'Western', labelKey: 'aiCurator.langWestern' },
-  { value: 'J-Pop / Anime', labelKey: 'aiCurator.langJapanese' },
-  { value: 'K-Pop', labelKey: 'aiCurator.langKorean' },
+  { value: 'Japanese / J-Pop', labelKey: 'aiCurator.langJapanese' },
+  { value: 'Korean / K-Pop', labelKey: 'aiCurator.langKorean' },
+  { value: 'European / World', labelKey: 'aiCurator.langEuropean' },
   { value: 'Instrumental', labelKey: 'aiCurator.langInstrumental' },
 ];
 
 const ERA_CHIPS: ChipOption[] = [
+  { value: '1970s & Earlier', labelKey: 'aiCurator.era70s' },
   { value: '1980s', labelKey: 'aiCurator.era80s' },
   { value: '1990s', labelKey: 'aiCurator.era90s' },
   { value: '2000s', labelKey: 'aiCurator.era2000s' },
   { value: '2010s', labelKey: 'aiCurator.era2010s' },
-  { value: '2020s / New', labelKey: 'aiCurator.era2020s' },
+  { value: '2020s', labelKey: 'aiCurator.era2020s' },
+  { value: 'Latest Releases (Past 1 Year)', labelKey: 'aiCurator.eraLatest' },
 ];
 
 const GENRE_CHIPS: ChipOption[] = [
   { value: 'Pop', labelKey: 'aiCurator.genrePop' },
-  { value: 'Folk', labelKey: 'aiCurator.genreFolk' },
   { value: 'Rock', labelKey: 'aiCurator.genreRock' },
+  { value: 'Folk', labelKey: 'aiCurator.genreFolk' },
   { value: 'R&B / Soul', labelKey: 'aiCurator.genreRnb' },
   { value: 'Guofeng / Traditional Chinese', labelKey: 'aiCurator.genreGufeng' },
-  { value: 'Electronic / Ambient', labelKey: 'aiCurator.genreElectronic' },
-  { value: 'Hip-Hop / Rap', labelKey: 'aiCurator.genreHiphop' },
+  { value: 'Anime OP / ED & Insert Songs', labelKey: 'aiCurator.genreAnime' },
+  { value: 'Game OST & Soundtrack', labelKey: 'aiCurator.genreGameOst' },
+  { value: 'Vocaloid / Doujin / Utaite', labelKey: 'aiCurator.genreVocaloid' },
+  { value: 'Film & Drama OST', labelKey: 'aiCurator.genreFilmOst' },
+  { value: 'Indie Band / Alt-Rock', labelKey: 'aiCurator.genreIndieBand' },
+  { value: 'Post-Rock / Shoegaze / Dream Pop', labelKey: 'aiCurator.genrePostRock' },
   { value: 'Jazz / City Pop', labelKey: 'aiCurator.genreCitypop' },
-  { value: 'ACG / Film OST', labelKey: 'aiCurator.genreOst' },
+  { value: 'Electronic / Synthwave / EDM', labelKey: 'aiCurator.genreElectronic' },
+  { value: 'Lo-Fi / Chillhop / Easy Listening', labelKey: 'aiCurator.genreLofi' },
+  { value: 'Hip-Hop / Rap', labelKey: 'aiCurator.genreHiphop' },
+  { value: 'Classical / New Age / Piano', labelKey: 'aiCurator.genreClassical' },
 ];
 
 const MOOD_CHIPS: ChipOption[] = [
   { value: 'Late Night Solitude', labelKey: 'aiCurator.moodLateNight' },
   { value: 'Road Trip / Commute', labelKey: 'aiCurator.moodDrive' },
-  { value: 'Deep Focus', labelKey: 'aiCurator.moodFocus' },
+  { value: 'Deep Focus / Study', labelKey: 'aiCurator.moodFocus' },
   { value: 'Workout / High Energy', labelKey: 'aiCurator.moodWorkout' },
   { value: 'Chill / Tipsy Relax', labelKey: 'aiCurator.moodChill' },
   { value: 'Nostalgic / Healing', labelKey: 'aiCurator.moodNostalgia' },
   { value: 'Retro Groove', labelKey: 'aiCurator.moodGroove' },
+  { value: 'Rainy Day / Melancholy', labelKey: 'aiCurator.moodRainy' },
+  { value: 'Anime Hype / Epic Battle', labelKey: 'aiCurator.moodAnimeHype' },
+  { value: 'Morning Energy / Upbeat', labelKey: 'aiCurator.moodMorning' },
 ];
+
+const ALL_CHIP_LABEL_MAP = new Map<string, TranslationKey>(
+  [...LANGUAGE_CHIPS, ...ERA_CHIPS, ...GENRE_CHIPS, ...MOOD_CHIPS].map((c) => [c.value, c.labelKey]),
+);
+
+function loadSavedCuratorFilters(): Partial<AiCuratorFiltersDto> | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CURATOR_FILTERS_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<AiCuratorFiltersDto>;
+  } catch {
+    return null;
+  }
+}
 
 const VERSION_OPTIONS: Array<{ value: AiCuratorVersionPref; labelKey: TranslationKey }> = [
   { value: 'STUDIO', labelKey: 'aiCurator.verStudio' },
@@ -136,17 +170,114 @@ export function AiCuratorTab({
   const [history, setHistory] = useState<AiCuratedPlaylistDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Dimension filters
-  const [languages, setLanguages] = useState<string[]>(['Mandopop']);
-  const [eras, setEras] = useState<string[]>(['2000s', '2010s']);
-  const [genres, setGenres] = useState<string[]>(['Pop', 'R&B / Soul']);
-  const [moods, setMoods] = useState<string[]>(['Nostalgic / Healing']);
-  const [versionPref, setVersionPref] = useState<AiCuratorVersionPref>('STUDIO');
-  const [libraryBlend, setLibraryBlend] = useState<AiCuratorLibraryBlend>('balanced');
-  const [trackCount, setTrackCount] = useState<number>(20);
-  const [excludeLibrary, setExcludeLibrary] = useState<boolean>(true);
-  const [customPrompt, setCustomPrompt] = useState<string>('');
+  // Dimension filters (auto-restored from localStorage)
+  const initialSaved = useMemo(() => loadSavedCuratorFilters(), []);
+  const [languages, setLanguages] = useState<string[]>(
+    () => initialSaved?.languages ?? ['Mandopop'],
+  );
+  const [eras, setEras] = useState<string[]>(() => initialSaved?.eras ?? ['2000s', '2010s']);
+  const [genres, setGenres] = useState<string[]>(
+    () => initialSaved?.genres ?? ['Pop', 'R&B / Soul'],
+  );
+  const [moods, setMoods] = useState<string[]>(
+    () => initialSaved?.moods ?? ['Nostalgic / Healing'],
+  );
+  const [versionPref, setVersionPref] = useState<AiCuratorVersionPref>(
+    () => initialSaved?.versionPref ?? 'STUDIO',
+  );
+  const [libraryBlend, setLibraryBlend] = useState<AiCuratorLibraryBlend>(
+    () => initialSaved?.libraryBlend ?? 'balanced',
+  );
+  const [trackCount, setTrackCount] = useState<number>(() => initialSaved?.trackCount ?? 20);
+  const [excludeLibrary, setExcludeLibrary] = useState<boolean>(
+    () => initialSaved?.excludeLibrary ?? true,
+  );
+  const [customPrompt, setCustomPrompt] = useState<string>(
+    () => initialSaved?.customPrompt ?? '',
+  );
+  const [verifyPlatforms, setVerifyPlatforms] = useState<Platform[]>(
+    () => initialSaved?.verifyPlatforms ?? [],
+  );
   const [generating, setGenerating] = useState(false);
+
+  // Build available catalog verification platforms from connected accounts + public QQ Music / Deezer
+  const availableVerifyPlatforms = useMemo<Platform[]>(() => {
+    const out: Platform[] = [];
+    const seen = new Set<Platform>();
+    const push = (p: Platform) => {
+      if (!seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    };
+    const priorityOrder: Platform[] = [
+      'qqmusic',
+      'netease',
+      'spotify',
+      'apple_music',
+      'youtube_music',
+      'tidal',
+      'qobuz',
+      'deezer',
+      'navidrome',
+      'jellyfin',
+      'plex',
+    ];
+    const connectedSet = new Set(writableAccounts.map((a) => a.platform));
+    for (const p of priorityOrder) {
+      if (connectedSet.has(p)) push(p);
+    }
+    // Always keep QQ Music & Deezer selectable as free public catalog sources
+    push('qqmusic');
+    push('deezer');
+    return out;
+  }, [writableAccounts]);
+
+  // Initialize default verifyPlatforms from user's connected main platforms (preferring QQ/Netease/Spotify over Deezer)
+  useEffect(() => {
+    if (verifyPlatforms.length > 0) return;
+    const connectedMain = availableVerifyPlatforms.filter(
+      (p) => p !== 'deezer' && writableAccounts.some((a) => a.platform === p),
+    );
+    if (connectedMain.length > 0) {
+      setVerifyPlatforms(connectedMain.slice(0, 2));
+    } else {
+      setVerifyPlatforms(['qqmusic']);
+    }
+  }, [availableVerifyPlatforms, writableAccounts, verifyPlatforms.length]);
+
+  // Auto-persist studio filters + prompt + verifyPlatforms to localStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const payload: AiCuratorFiltersDto = {
+        languages,
+        eras,
+        genres,
+        moods,
+        versionPref,
+        libraryBlend,
+        excludeLibrary,
+        trackCount,
+        verifyPlatforms,
+        ...(customPrompt.trim() ? { customPrompt: customPrompt.trim() } : {}),
+      };
+      window.localStorage.setItem(CURATOR_FILTERS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    languages,
+    eras,
+    genres,
+    moods,
+    versionPref,
+    libraryBlend,
+    excludeLibrary,
+    trackCount,
+    verifyPlatforms,
+    customPrompt,
+  ]);
 
   // Full playlist multi-platform export
   const [exportAccountIds, setExportAccountIds] = useState<string[]>([]);
@@ -308,7 +439,9 @@ export function AiCuratorTab({
     setter(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
   };
 
-  const applyPreset = (preset: 'millennium' | 'latenight' | 'live' | 'gufeng') => {
+  const applyPreset = (
+    preset: 'millennium' | 'latenight' | 'anime' | 'gameost' | 'live' | 'gufeng',
+  ) => {
     if (preset === 'millennium') {
       setLanguages(['Mandopop']);
       setEras(['2000s']);
@@ -317,33 +450,78 @@ export function AiCuratorTab({
       setVersionPref('STUDIO');
       setLibraryBlend('balanced');
     } else if (preset === 'latenight') {
-      setLanguages(['Mandopop', 'J-Pop / Anime', 'Western']);
-      setEras(['1990s', '2000s', '2020s / New']);
+      setLanguages(['Mandopop', 'Japanese / J-Pop', 'Western']);
+      setEras(['1990s', '2000s', '2020s']);
       setGenres(['Jazz / City Pop', 'R&B / Soul']);
       setMoods(['Late Night Solitude', 'Chill / Tipsy Relax']);
+      setVersionPref('STUDIO');
+      setLibraryBlend('adventurous');
+    } else if (preset === 'anime') {
+      setLanguages(['Japanese / J-Pop']);
+      setEras(['2000s', '2010s', '2020s']);
+      setGenres(['Anime OP / ED & Insert Songs', 'Rock']);
+      setMoods(['Anime Hype / Epic Battle', 'Nostalgic / Healing']);
+      setVersionPref('STUDIO');
+      setLibraryBlend('balanced');
+    } else if (preset === 'gameost') {
+      setLanguages(['Japanese / J-Pop', 'Western', 'Instrumental']);
+      setEras(['2010s', '2020s']);
+      setGenres(['Game OST & Soundtrack', 'Classical / New Age / Piano']);
+      setMoods(['Deep Focus / Study', 'Anime Hype / Epic Battle']);
       setVersionPref('STUDIO');
       setLibraryBlend('adventurous');
     } else if (preset === 'live') {
       setLanguages(['Mandopop', 'Western']);
       setEras([]);
-      setGenres(['Rock', 'Pop']);
+      setGenres(['Rock', 'Pop', 'Indie Band / Alt-Rock']);
       setMoods(['Workout / High Energy']);
       setVersionPref('LIVE');
       setLibraryBlend('balanced');
     } else {
       setLanguages(['Mandopop']);
-      setEras(['2010s', '2020s / New']);
-      setGenres(['Guofeng / Traditional Chinese', 'ACG / Film OST']);
+      setEras(['2010s', '2020s']);
+      setGenres(['Guofeng / Traditional Chinese', 'Film & Drama OST']);
       setMoods(['Nostalgic / Healing']);
       setVersionPref('STUDIO');
       setLibraryBlend('balanced');
     }
   };
 
-  const handleGenerate = async () => {
+  const applySavedFiltersToStudio = (filters: AiCuratorFiltersDto, notify = false) => {
+    setLanguages(filters.languages ?? []);
+    setEras(filters.eras ?? []);
+    setGenres(filters.genres ?? []);
+    setMoods(filters.moods ?? []);
+    setVersionPref(filters.versionPref ?? 'STUDIO');
+    setLibraryBlend(filters.libraryBlend ?? 'balanced');
+    setExcludeLibrary(filters.excludeLibrary !== false);
+    setTrackCount(filters.trackCount ?? 20);
+    setCustomPrompt(filters.customPrompt ?? '');
+    if (filters.verifyPlatforms && filters.verifyPlatforms.length > 0) {
+      setVerifyPlatforms(filters.verifyPlatforms);
+    }
+    if (notify) {
+      onNotify(t('aiCurator.filtersLoadedToast'));
+    }
+  };
+
+  const toggleVerifyPlatform = (plat: Platform) => {
+    setVerifyPlatforms((prev) => {
+      if (prev.includes(plat)) {
+        // Keep at least 1 platform selected
+        return prev.length > 1 ? prev.filter((p) => p !== plat) : prev;
+      }
+      return [...prev, plat];
+    });
+  };
+
+  const startGeneration = async (
+    overrideFilters?: AiCuratorFiltersDto,
+    excludeCuratedId?: string,
+  ) => {
     setGenerating(true);
     try {
-      const pending = await api.startAiCuratedPlaylist({
+      const f = overrideFilters ?? {
         languages,
         eras,
         genres,
@@ -352,7 +530,14 @@ export function AiCuratorTab({
         libraryBlend,
         excludeLibrary,
         trackCount,
+        verifyPlatforms,
         customPrompt: customPrompt.trim() || undefined,
+      };
+      const pending = await api.startAiCuratedPlaylist({
+        ...f,
+        verifyPlatforms:
+          f.verifyPlatforms && f.verifyPlatforms.length > 0 ? f.verifyPlatforms : verifyPlatforms,
+        ...(excludeCuratedId ? { excludeCuratedId } : {}),
       });
       setHistory((prev) => [pending, ...prev.filter((p) => p.id !== pending.id)]);
       setSelectedId(pending.id);
@@ -362,6 +547,15 @@ export function AiCuratorTab({
     } finally {
       setGenerating(false);
     }
+  };
+
+  const handleGenerate = async () => {
+    await startGeneration();
+  };
+
+  const handleAnotherBatch = async (playlist: AiCuratedPlaylistDto) => {
+    applySavedFiltersToStudio(playlist.filters, false);
+    await startGeneration(playlist.filters, playlist.id);
   };
 
   const toggleExportAccount = (accountId: string) => {
@@ -572,6 +766,14 @@ export function AiCuratorTab({
               <Sparkles className="size-3 text-indigo-500" />
               {t('aiCurator.presetLateNight')}
             </Button>
+            <Button variant="secondary" size="xs" onClick={() => applyPreset('anime')}>
+              <Sparkles className="size-3 text-sky-500" />
+              {t('aiCurator.presetAnime')}
+            </Button>
+            <Button variant="secondary" size="xs" onClick={() => applyPreset('gameost')}>
+              <Sparkles className="size-3 text-violet-500" />
+              {t('aiCurator.presetGameOst')}
+            </Button>
             <Button variant="secondary" size="xs" onClick={() => applyPreset('live')}>
               <Sparkles className="size-3 text-rose-500" />
               {t('aiCurator.presetHighLive')}
@@ -635,6 +837,48 @@ export function AiCuratorTab({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Preferred Catalog Verification Platforms (Multi-Select) */}
+          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-zinc-800">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                {t('aiCurator.dimVerifyPlatforms')}
+              </div>
+              <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                {t('aiCurator.verifyPlatformsHint')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {availableVerifyPlatforms.map((plat) => {
+                const checked = verifyPlatforms.includes(plat);
+                return (
+                  <button
+                    key={plat}
+                    type="button"
+                    onClick={() => toggleVerifyPlatform(plat)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                      checked
+                        ? 'border-blue-500 dark:border-blue-400 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/20'
+                        : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'size-3.5 rounded inline-grid place-items-center border shrink-0',
+                        checked
+                          ? 'bg-blue-600 border-blue-600 text-white'
+                          : 'border-slate-300 dark:border-zinc-600',
+                      )}
+                    >
+                      {checked && <Check className="size-2.5" />}
+                    </span>
+                    <PlatformBadge platform={plat} />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -795,6 +1039,27 @@ export function AiCuratorTab({
                     )}
                   </button>
                 )}
+                {selectedPlaylist.status !== 'GENERATING' && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => applySavedFiltersToStudio(selectedPlaylist.filters, true)}
+                    >
+                      <SlidersHorizontal className="size-3" />
+                      {t('aiCurator.loadFiltersBtn')}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      disabled={generating || !status?.cloudReady}
+                      onClick={() => void handleAnotherBatch(selectedPlaylist)}
+                    >
+                      <RefreshCw className={cn('size-3', generating && 'animate-spin')} />
+                      {t('aiCurator.anotherBatchBtn')}
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="ghost"
                   size="xs"
@@ -881,7 +1146,7 @@ export function AiCuratorTab({
                       VERSION_MISMATCH: 'aiCurator.dropReasonVersion',
                       IN_LIBRARY: 'aiCurator.dropReasonInLibrary',
                       BLOCKED: 'aiCurator.dropReasonBlocked',
-                      DUPLICATE_OR_CAP: 'aiCurator.dropReasonInLibrary',
+                      DUPLICATE_OR_CAP: 'aiCurator.dropReasonRecentDup',
                     };
                     return (
                       <div
@@ -908,8 +1173,46 @@ export function AiCuratorTab({
             </div>
           )}
 
-          {/* AI Taste Analysis + One-Click Export Bar */}
+          {/* AI Taste Analysis + Saved Filters Summary + One-Click Export Bar */}
           <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-zinc-950/50 border-b border-slate-100 dark:border-zinc-800 space-y-3">
+            {(() => {
+              const f = selectedPlaylist.filters;
+              const rawTags = [
+                ...(f.languages ?? []),
+                ...(f.eras ?? []),
+                ...(f.genres ?? []),
+                ...(f.moods ?? []),
+              ];
+              if (rawTags.length === 0 && !f.customPrompt && !(f.verifyPlatforms?.length)) {
+                return null;
+              }
+              return (
+                <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                  <span className="font-medium text-slate-500 dark:text-zinc-400">
+                    {t('aiCurator.usedFiltersLabel')}:
+                  </span>
+                  {rawTags.map((tag) => {
+                    const key = ALL_CHIP_LABEL_MAP.get(tag);
+                    return (
+                      <span
+                        key={tag}
+                        className="px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 text-slate-600 dark:text-zinc-300"
+                      >
+                        {key ? t(key) : tag}
+                      </span>
+                    );
+                  })}
+                  {f.verifyPlatforms?.map((plat) => (
+                    <PlatformBadge key={plat} platform={plat} />
+                  ))}
+                  {f.customPrompt && (
+                    <span className="px-2 py-0.5 rounded-md bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-900/50 text-blue-700 dark:text-blue-300">
+                      "{f.customPrompt}"
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             {selectedPlaylist.tasteAnalysis && (
               <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
                 <span className="font-semibold text-slate-800 dark:text-zinc-100">

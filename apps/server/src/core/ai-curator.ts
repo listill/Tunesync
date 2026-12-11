@@ -15,8 +15,8 @@ import type {
   DailyDiscoveryTrackLinkDto,
   Platform,
 } from '@tunesync/shared';
-import { fetchWithRetry, type AdapterRegistry } from '../adapters/index.js';
-import { aiCuratedPlaylists, type DbContext } from '../db/index.js';
+import { fetchWithRetry, type AccountContext, type AdapterRegistry, type PlatformCredentials } from '../adapters/index.js';
+import { aiCuratedPlaylists, platformAccounts, type DbContext } from '../db/index.js';
 import { classifyTrackByRules, toSimplifiedChinese } from './classifier/rules.js';
 import {
   DailyDiscoveryError,
@@ -33,6 +33,38 @@ import type { SyncService } from './sync-engine.js';
 
 const QQ_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+const PLATFORM_LABELS_ZH: Partial<Record<Platform, string>> = {
+  qqmusic: 'QQ 音乐',
+  netease: '网易云音乐',
+  spotify: 'Spotify',
+  apple_music: 'Apple Music',
+  youtube_music: 'YouTube Music',
+  deezer: 'Deezer',
+  tidal: 'Tidal',
+  qobuz: 'Qobuz',
+  navidrome: 'Navidrome',
+  jellyfin: 'Jellyfin',
+  plex: 'Plex',
+};
+
+function formatPlatformNames(platforms: Platform[]): string {
+  return platforms.map((p) => PLATFORM_LABELS_ZH[p] || p).join('、');
+}
+
+const VALID_VERIFY_PLATFORMS = new Set<Platform>([
+  'qqmusic',
+  'netease',
+  'spotify',
+  'apple_music',
+  'youtube_music',
+  'deezer',
+  'tidal',
+  'qobuz',
+  'navidrome',
+  'jellyfin',
+  'plex',
+]);
 
 function getQQApiBase(): string {
   return (process.env.QQ_DISCOVERY_API_BASE || 'https://u6.y.qq.com').replace(/\/+$/, '');
@@ -421,8 +453,9 @@ export class AiCuratorService {
     filters: AiCuratorFiltersDto;
     dna: ReturnType<AiCuratorService['buildLibraryDna']>;
     blockedArtists: string[];
+    recentExcludedTracks: string[];
   }): Promise<RawLlmCurationOutput> {
-    const { cloud, filters, dna, blockedArtists } = params;
+    const { cloud, filters, dna, blockedArtists, recentExcludedTracks } = params;
     const oversampleCount = Math.min(50, Math.max(filters.trackCount + 8, Math.ceil(filters.trackCount * 1.6)));
 
     const blendText: Record<AiCuratorLibraryBlend, string> = {
@@ -470,6 +503,11 @@ export class AiCuratorService {
       `- 版本偏好：${versionText[filters.versionPref]}`,
       `- 曲库贴合度：${blendText[filters.libraryBlend]}`,
       `- 是否排除用户曲库已有歌曲：${filters.excludeLibrary ? '是，请尽量推荐用户没听过的新歌/遗珠，不要重复上面抽样里的歌' : '否，允许少量经典呼应'}`,
+      ...(recentExcludedTracks.length > 0
+        ? [
+            `- 刚刚推荐过（本次「再来一批」严禁重复的歌）：${recentExcludedTracks.slice(0, 45).join(' / ')}`,
+          ]
+        : []),
       ...(filters.customPrompt?.trim()
         ? [`- 用户补充灵感描述：「${filters.customPrompt.trim()}」`]
         : []),
@@ -706,11 +744,71 @@ export class AiCuratorService {
     }
   }
 
+  private loadAccountMapForVerify(): Map<Platform, AccountContext<PlatformCredentials>> {
+    const map = new Map<Platform, AccountContext<PlatformCredentials>>();
+    const rows = this.ctx.db.select().from(platformAccounts).all();
+    for (const row of rows) {
+      const plat = row.platform as Platform;
+      if (!VALID_VERIFY_PLATFORMS.has(plat) || map.has(plat)) continue;
+      try {
+        map.set(plat, this.syncService.loadAccountContext(row.id));
+      } catch {
+        // skip broken account
+      }
+    }
+    return map;
+  }
+
+  private async searchViaAdapterCatalog(
+    platform: Platform,
+    accountMap: Map<Platform, AccountContext<PlatformCredentials>>,
+    title: string,
+    artist: string,
+  ): Promise<VerifiedCatalogCandidate[]> {
+    if (platform === 'qqmusic') {
+      return this.searchQQCatalog(title, artist);
+    }
+    if (platform === 'deezer') {
+      return this.searchDeezerCatalog(title, artist);
+    }
+    const account = accountMap.get(platform);
+    if (!account) return [];
+    try {
+      const adapter = this.adapters.get(platform);
+      const hits = await adapter.searchTracks(account, {
+        title,
+        artists: [artist],
+        limit: 6,
+      });
+      return hits.map((h) => ({
+        title: h.title,
+        ...(h.subtitle ? { subtitle: h.subtitle } : {}),
+        artists: h.artists,
+        ...(h.album ? { album: h.album } : {}),
+        ...(h.durationMs ? { durationMs: h.durationMs } : {}),
+        ...(h.isrc ? { isrc: h.isrc.trim().toUpperCase() } : {}),
+        ...(h.coverUrl ? { coverUrl: h.coverUrl } : {}),
+        ...(h.previewUrl ? { previewUrl: h.previewUrl } : {}),
+        ...(h.availability === 'UNAVAILABLE' ? { unavailable: true } : {}),
+        platformLinks: {
+          [platform]: {
+            trackId: h.trackId,
+            ...(h.externalUrl ? { url: h.externalUrl } : {}),
+          },
+        },
+      }));
+    } catch {
+      return [];
+    }
+  }
+
   private async verifyCuratedCandidate(
     raw: RawLlmCuratedTrack,
     versionPref: AiCuratorVersionPref,
     allowInstrumental: boolean,
-    allowEnsemble = false,
+    allowEnsemble: boolean,
+    verifyPlatforms: Platform[],
+    accountMap: Map<Platform, AccountContext<PlatformCredentials>>,
   ): Promise<CandidateVerifyOutcome> {
     const isCjk = hasCjkChars(raw.title) || hasCjkChars(raw.artist);
     const evaluateList = (candidates: VerifiedCatalogCandidate[]) => {
@@ -741,72 +839,85 @@ export class AiCuratorService {
       return { best, sawCopyrightUnavailable, sawVersionMismatch };
     };
 
-    const checkedPlatforms: Platform[] = isCjk ? ['qqmusic', 'deezer'] : ['deezer', 'qqmusic'];
-    const qqList = await this.searchQQCatalog(raw.title, raw.artist);
-    const dzList = await this.searchDeezerCatalog(raw.title, raw.artist);
+    const platformsToCheck: Platform[] =
+      verifyPlatforms.length > 0
+        ? verifyPlatforms
+        : isCjk
+          ? ['qqmusic', 'deezer']
+          : ['deezer', 'qqmusic'];
 
-    const qqEval = evaluateList(qqList);
-    const dzEval = evaluateList(dzList);
+    let mergedBest: VerifiedCatalogCandidate | null = null;
+    const copyrightPlatforms: Platform[] = [];
+    const versionMismatchPlatforms: Platform[] = [];
 
-    const primary = isCjk ? qqEval.best : dzEval.best;
-    const secondary = isCjk ? dzEval.best : qqEval.best;
-    const base = primary ?? secondary;
+    for (const plat of platformsToCheck) {
+      const list = await this.searchViaAdapterCatalog(plat, accountMap, raw.title, raw.artist);
+      const ev = evaluateList(list);
+      if (ev.best) {
+        if (!mergedBest) {
+          mergedBest = {
+            ...ev.best,
+            platformLinks: { ...ev.best.platformLinks },
+          };
+        } else {
+          mergedBest.platformLinks = {
+            ...ev.best.platformLinks,
+            ...mergedBest.platformLinks,
+          };
+          if (!mergedBest.previewUrl && ev.best.previewUrl) mergedBest.previewUrl = ev.best.previewUrl;
+          if (!mergedBest.coverUrl && ev.best.coverUrl) mergedBest.coverUrl = ev.best.coverUrl;
+          if (!mergedBest.isrc && ev.best.isrc) mergedBest.isrc = ev.best.isrc;
+          if (!mergedBest.album && ev.best.album) mergedBest.album = ev.best.album;
+          if (!mergedBest.durationMs && ev.best.durationMs) mergedBest.durationMs = ev.best.durationMs;
+        }
+      } else {
+        if (ev.sawCopyrightUnavailable) copyrightPlatforms.push(plat);
+        if (ev.sawVersionMismatch) versionMismatchPlatforms.push(plat);
+      }
+    }
 
-    if (!base) {
-      if (qqEval.sawCopyrightUnavailable) {
+    if (!mergedBest) {
+      const checkedLabel = formatPlatformNames(platformsToCheck);
+      if (copyrightPlatforms.length > 0) {
         return {
           verified: null,
           dropReason: 'COPYRIGHT_UNAVAILABLE',
-          dropDetail: 'QQ 音乐版权下架（无播放权限），且 Deezer 未收录可用原曲',
-          checkedPlatforms,
+          dropDetail: `${formatPlatformNames(copyrightPlatforms)} 版权下架/不可播放（已核验：${checkedLabel}）`,
+          checkedPlatforms: platformsToCheck,
         };
       }
-      if (qqEval.sawVersionMismatch || dzEval.sawVersionMismatch) {
+      if (versionMismatchPlatforms.length > 0) {
         return {
           verified: null,
           dropReason: 'VERSION_MISMATCH',
-          dropDetail: 'QQ 音乐 / Deezer 仅检索到伴奏、Live 或 Remix，不符合当前版本偏好',
-          checkedPlatforms,
+          dropDetail: `${formatPlatformNames(versionMismatchPlatforms)} 仅检索到伴奏、Live 或 Remix，不符合当前版本偏好`,
+          checkedPlatforms: platformsToCheck,
         };
       }
       return {
         verified: null,
         dropReason: 'NOT_FOUND',
-        dropDetail: 'QQ 音乐与 Deezer 均未检索到匹配的原唱曲目',
-        checkedPlatforms,
+        dropDetail: `${checkedLabel} 均未检索到匹配的原唱曲目`,
+        checkedPlatforms: platformsToCheck,
       };
     }
 
-    if (primary && secondary) {
-      return {
-        verified: {
-          ...primary,
-          previewUrl: primary.previewUrl || secondary.previewUrl,
-          coverUrl: primary.coverUrl || secondary.coverUrl,
-          isrc: primary.isrc || secondary.isrc,
-          album: primary.album || secondary.album,
-          durationMs: primary.durationMs || secondary.durationMs,
-          platformLinks: {
-            ...secondary.platformLinks,
-            ...primary.platformLinks,
-          },
-        },
-        checkedPlatforms,
-      };
-    }
-    return { verified: base, checkedPlatforms };
+    return { verified: mergedBest, checkedPlatforms: platformsToCheck };
   }
 
   private normalizeFilters(input: Partial<AiCuratorFiltersDto>): AiCuratorFiltersDto {
+    const cleanedVerify = (input.verifyPlatforms ?? [])
+      .filter((p): p is Platform => VALID_VERIFY_PLATFORMS.has(p as Platform));
     return {
-      languages: (input.languages ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 8),
-      eras: (input.eras ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 8),
-      genres: (input.genres ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10),
-      moods: (input.moods ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 8),
+      languages: (input.languages ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10),
+      eras: (input.eras ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10),
+      genres: (input.genres ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 16),
+      moods: (input.moods ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 12),
       versionPref: input.versionPref ?? 'STUDIO',
       libraryBlend: input.libraryBlend ?? 'balanced',
       excludeLibrary: input.excludeLibrary !== false,
       trackCount: Math.max(8, Math.min(40, Math.round(input.trackCount ?? 20))),
+      ...(cleanedVerify.length > 0 ? { verifyPlatforms: [...new Set(cleanedVerify)] } : {}),
       ...(input.customPrompt?.trim()
         ? { customPrompt: input.customPrompt.trim().slice(0, 400) }
         : {}),
@@ -877,10 +988,67 @@ export class AiCuratorService {
     }
   }
 
+  private collectExcludedFromCurated(excludeCuratedId?: string): {
+    keys: Set<string>;
+    isrcs: Set<string>;
+    labels: string[];
+  } {
+    const keys = new Set<string>();
+    const isrcs = new Set<string>();
+    const labels: string[] = [];
+
+    const sourceIds = new Set<string>();
+    if (excludeCuratedId) sourceIds.add(excludeCuratedId);
+
+    // Also inspect up to 3 most recent READY curated playlists to maximize freshness on "Another Batch"
+    const recentRows = this.ctx.db
+      .select()
+      .from(aiCuratedPlaylists)
+      .where(eq(aiCuratedPlaylists.status, 'READY'))
+      .orderBy(desc(aiCuratedPlaylists.createdAt))
+      .limit(3)
+      .all();
+
+    const targetRows = [...recentRows];
+    if (excludeCuratedId && !targetRows.some((r) => r.id === excludeCuratedId)) {
+      const exact = this.ctx.db
+        .select()
+        .from(aiCuratedPlaylists)
+        .where(eq(aiCuratedPlaylists.id, excludeCuratedId))
+        .get();
+      if (exact) targetRows.unshift(exact);
+    }
+
+    // Prioritize exact sourceCuratedId tracks first so they appear at the front of the LLM prompt
+    targetRows.sort((a, b) => {
+      if (a.id === excludeCuratedId) return -1;
+      if (b.id === excludeCuratedId) return 1;
+      return b.createdAt - a.createdAt;
+    });
+
+    for (const row of targetRows) {
+      if (excludeCuratedId && row.id !== excludeCuratedId && labels.length >= 40) break;
+      if (!excludeCuratedId && labels.length >= 25) break;
+      const tracks = safeParseJson<AiCuratedTrackDto[]>(row.tracksJson, []);
+      for (const tr of tracks) {
+        const primaryArtist = tr.artists[0] ?? '';
+        const k = makeDiscoveryTrackKey(tr.title, primaryArtist);
+        if (k && !keys.has(k)) {
+          keys.add(k);
+          labels.push(`${tr.title} - ${primaryArtist}`);
+        }
+        if (tr.isrc) isrcs.add(tr.isrc.trim().toUpperCase());
+      }
+    }
+
+    return { keys, isrcs, labels };
+  }
+
   private async runCuratedGenerationForRecord(
     id: string,
     cloud: { baseUrl: string; model: string; apiKey?: string },
     filters: AiCuratorFiltersDto,
+    excludeCuratedId?: string,
   ): Promise<AiCuratedPlaylistDto> {
     try {
       const cfg = this.dailyDiscoveryService.getConfig();
@@ -889,6 +1057,7 @@ export class AiCuratorService {
       ];
       const blockedArtistKeys = new Set(blockedArtists.map(normalizeArtistKey).filter(Boolean));
       const blockedTrackKeys = new Set(cfg.blockedTracks.map((bt) => bt.key));
+      const recentExcluded = this.collectExcludedFromCurated(excludeCuratedId);
 
       const dna = this.buildLibraryDna();
       this.updateProgress(id, `正在调用云端大模型（${cloud.model}）策划选曲...`);
@@ -898,6 +1067,7 @@ export class AiCuratorService {
         filters,
         dna,
         blockedArtists,
+        recentExcludedTracks: recentExcluded.labels,
       });
 
       const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));
@@ -909,13 +1079,17 @@ export class AiCuratorService {
       const verifiedItems: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
       const droppedCandidates: AiCuratedDroppedItemDto[] = [];
       const totalCandidates = llmResult.tracks.length;
+      const accountMap = this.loadAccountMapForVerify();
+      const verifyPlatforms = filters.verifyPlatforms ?? [];
+      const verifyLabel =
+        verifyPlatforms.length > 0 ? formatPlatformNames(verifyPlatforms) : 'QQ 音乐 / Deezer';
       let checkedCount = 0;
       this.updateProgress(
         id,
-        `大模型已生成「${llmResult.playlistTitle}」(${totalCandidates} 首候选)，正在核验真实曲库 (0/${totalCandidates})...`,
+        `大模型已生成「${llmResult.playlistTitle}」(${totalCandidates} 首候选)，正在核验 ${verifyLabel} (0/${totalCandidates})...`,
       );
 
-      const concurrency = 4;
+      const concurrency = verifyPlatforms.some((p) => p !== 'qqmusic' && p !== 'deezer') ? 2 : 4;
       const queue = [...llmResult.tracks];
       const workers = Array.from(
         { length: Math.min(concurrency, Math.max(1, queue.length)) },
@@ -939,12 +1113,14 @@ export class AiCuratorService {
               filters.versionPref,
               allowInstrumental,
               allowEnsemble,
+              verifyPlatforms,
+              accountMap,
             );
             checkedCount += 1;
             if (checkedCount % 4 === 0 || checkedCount === totalCandidates) {
               this.updateProgress(
                 id,
-                `正在核验真实曲库（${checkedCount}/${totalCandidates}）· 已通过 ${verifiedItems.length + (outcome.verified ? 1 : 0)} 首...`,
+                `正在核验 ${verifyLabel}（${checkedCount}/${totalCandidates}）· 已通过 ${verifiedItems.length + (outcome.verified ? 1 : 0)} 首...`,
               );
             }
             if (!outcome.verified) {
@@ -952,7 +1128,7 @@ export class AiCuratorService {
                 title: item.title,
                 artist: item.artist,
                 reason: outcome.dropReason ?? 'NOT_FOUND',
-                detail: outcome.dropDetail ?? 'QQ 音乐与 Deezer 均未检索到匹配曲目',
+                detail: outcome.dropDetail ?? `${verifyLabel} 均未检索到匹配曲目`,
                 checkedPlatforms: outcome.checkedPlatforms,
               });
               continue;
@@ -986,6 +1162,15 @@ export class AiCuratorService {
 
         const tKey = makeDiscoveryTrackKey(catalog.title, primaryArtist);
         if (!tKey || seenKeys.has(tKey)) continue;
+        if (recentExcluded.keys.has(tKey) || (catalog.isrc && recentExcluded.isrcs.has(catalog.isrc))) {
+          droppedCandidates.push({
+            title: catalog.title,
+            artist: catalog.artists.join(' / '),
+            reason: 'DUPLICATE_OR_CAP',
+            detail: '上一批灵感歌单刚推荐过（已自动避重）',
+          });
+          continue;
+        }
         if (blockedTrackKeys.has(tKey)) {
           droppedCandidates.push({
             title: catalog.title,
@@ -1138,23 +1323,32 @@ export class AiCuratorService {
    * Immediately persists a GENERATING record and runs the Cloud LLM + catalog verification
    * in the background so page refreshes or navigation never lose the task.
    */
-  startCuratedPlaylistGeneration(input: Partial<AiCuratorFiltersDto>): AiCuratedPlaylistDto {
+  startCuratedPlaylistGeneration(
+    input: Partial<AiCuratorFiltersDto> & { excludeCuratedId?: string },
+  ): AiCuratedPlaylistDto {
     const cloud = this.requireCloudLlm();
     const filters = this.normalizeFilters(input);
     const pending = this.createPendingRecord(cloud, filters);
 
-    void this.runCuratedGenerationForRecord(pending.id, cloud, filters).catch(() => {
+    void this.runCuratedGenerationForRecord(
+      pending.id,
+      cloud,
+      filters,
+      input.excludeCuratedId,
+    ).catch(() => {
       // Failure state is persisted on the row (status='FAILED', errorMessage=...)
     });
 
     return pending;
   }
 
-  async generateCuratedPlaylist(input: Partial<AiCuratorFiltersDto>): Promise<AiCuratedPlaylistDto> {
+  async generateCuratedPlaylist(
+    input: Partial<AiCuratorFiltersDto> & { excludeCuratedId?: string },
+  ): Promise<AiCuratedPlaylistDto> {
     const cloud = this.requireCloudLlm();
     const filters = this.normalizeFilters(input);
     const pending = this.createPendingRecord(cloud, filters);
-    return this.runCuratedGenerationForRecord(pending.id, cloud, filters);
+    return this.runCuratedGenerationForRecord(pending.id, cloud, filters, input.excludeCuratedId);
   }
 
   private async resolveCuratedTrackOnAccount(params: {

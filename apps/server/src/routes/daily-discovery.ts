@@ -76,16 +76,35 @@ const BlockTrackBodySchema = z.object({
 });
 
 const CuratorGenerateSchema = z.object({
-  languages: z.array(z.string().max(40)).max(8).default([]),
-  eras: z.array(z.string().max(40)).max(8).default([]),
-  genres: z.array(z.string().max(40)).max(10).default([]),
-  moods: z.array(z.string().max(40)).max(8).default([]),
+  languages: z.array(z.string().max(50)).max(10).default([]),
+  eras: z.array(z.string().max(50)).max(10).default([]),
+  genres: z.array(z.string().max(60)).max(16).default([]),
+  moods: z.array(z.string().max(50)).max(12).default([]),
   versionPref: z.enum(['STUDIO', 'LIVE', 'DJ_REMIX', 'ACOUSTIC', 'ANY']).default('STUDIO'),
   libraryBlend: z.enum(['close', 'balanced', 'adventurous']).default('balanced'),
   excludeLibrary: z.boolean().default(true),
   trackCount: z.number().int().min(8).max(40).default(20),
+  verifyPlatforms: z
+    .array(
+      z.enum([
+        'qqmusic',
+        'netease',
+        'spotify',
+        'apple_music',
+        'youtube_music',
+        'deezer',
+        'tidal',
+        'qobuz',
+        'navidrome',
+        'jellyfin',
+        'plex',
+      ]),
+    )
+    .max(8)
+    .optional(),
   customPrompt: z.string().max(400).optional(),
   background: z.boolean().optional(),
+  excludeCuratedId: z.string().max(80).optional(),
 });
 
 const CuratorExportSchema = z
