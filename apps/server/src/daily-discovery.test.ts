@@ -514,6 +514,50 @@ describe('Daily Discovery (每日发现)', () => {
     const run2 = gen2.json<{ tracks: Array<{ title: string }> }>();
     const overlap = run2.tracks.filter((t) => titles1.includes(t.title));
     expect(overlap).toHaveLength(0);
+
+    // 8. Safety guardrails on /api/daily-discovery/targets/bind-empty:
+    // 8a. Reject system Favorites / Liked Songs even when empty
+    const bindFav = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/targets/bind-empty',
+      payload: {
+        accountId: 'acc-sp',
+        playlistId: 'loved',
+        playlistName: 'Favorite tracks',
+        mode: 'replace',
+      },
+    });
+    expect(bindFav.statusCode).toBe(400);
+    expect(bindFav.json().error).toContain('安全保护');
+
+    // 8b. Reject non-empty playlist (acc-sp's created daily playlist already has tracks from Day 1!)
+    const spCreatedId = createSp.json<{ target: { playlistId: string } }>().target.playlistId;
+    const bindNonEmpty = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/targets/bind-empty',
+      payload: {
+        accountId: 'acc-sp',
+        playlistId: spCreatedId,
+        playlistName: 'My Curated List',
+        mode: 'replace',
+      },
+    });
+    expect(bindNonEmpty.statusCode).toBe(400);
+    expect(bindNonEmpty.json().error).toContain('仅允许绑定空歌单');
+
+    // 8c. Allow a genuinely empty custom playlist and mark it managedByTunesync=true
+    const bindEmptyOk = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/targets/bind-empty',
+      payload: {
+        accountId: 'acc-sp',
+        playlistId: 'sp-brand-new-empty',
+        playlistName: '我的空白日推歌单',
+        mode: 'replace',
+      },
+    });
+    expect(bindEmptyOk.statusCode).toBe(201);
+    expect(bindEmptyOk.json().target.managedByTunesync).toBe(true);
   });
 
   it('QQMusicAdapter.createPlaylist parses nested data.result, handles code=80081 safely, and reports code=1000 Cookie expiry', async () => {

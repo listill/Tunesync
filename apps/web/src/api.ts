@@ -1485,6 +1485,19 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+  bindEmptyDailyDiscoveryTarget: (body: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    mode?: 'replace' | 'append';
+  }) =>
+    request<{ target: DailyDiscoveryTargetDto; config: DailyDiscoveryConfigDto }>(
+      '/api/daily-discovery/targets/bind-empty',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   generateDailyDiscovery: (body?: { pushToTargets?: boolean; runDate?: string }) =>
     requestAsync<DailyDiscoveryRunDto>('/api/daily-discovery/generate', {
       method: 'POST',

@@ -39,6 +39,36 @@ import type { SyncService } from './sync-engine.js';
 
 const DEFAULT_CONFIG_ID = 'default';
 const ARTIST_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+const PROTECTED_FAVORITE_IDS = new Set([
+  'liked',
+  'loved',
+  'lm',
+  'll',
+  'favorites',
+  'favorite',
+  '201',
+  'me:tracks',
+  'liked_songs',
+  'liked_tracks',
+  'library-songs',
+]);
+
+const PROTECTED_FAVORITE_NAME_RE =
+  /^(我喜欢|我喜欢的音乐|我喜欢的歌|红心歌单|喜爱歌曲|资料库歌曲|默认收藏夹|liked\s*(songs?|tracks?|music|videos?)|favou?rite\s*(songs?|tracks?)|favou?rites?|my\s*favou?rites?|library\s*songs?)$/i;
+
+export function isProtectedSystemFavoritePlaylist(
+  playlistId: string,
+  playlistName?: string,
+): boolean {
+  const pid = playlistId.trim().toLowerCase();
+  if (PROTECTED_FAVORITE_IDS.has(pid)) return true;
+  const name = (playlistName ?? '').trim();
+  if (!name) return false;
+  if (PROTECTED_FAVORITE_NAME_RE.test(name)) return true;
+  if (/喜欢的音乐$/.test(name)) return true;
+  return false;
+}
 const QQ_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
@@ -333,6 +363,13 @@ export class DailyDiscoveryService {
         }
         const pid = t.playlistId?.trim();
         if (!pid) continue;
+        const pName = t.playlistName?.trim() || pid;
+        if (isProtectedSystemFavoritePlaylist(pid, pName)) {
+          throw new DailyDiscoveryError(
+            `安全保护：禁止将系统收藏夹/红心歌单「${pName}」绑定为每日发现推送目标，请新建专属空歌单`,
+            400,
+          );
+        }
         const key = `${t.accountId}:${pid}`;
         if (dedup.has(key)) continue;
         dedup.add(key);
@@ -343,7 +380,7 @@ export class DailyDiscoveryService {
           platform: acc.platform as Platform,
           accountName: acc.displayName,
           playlistId: pid,
-          playlistName: t.playlistName?.trim() || pid,
+          playlistName: pName,
           mode,
           managedByTunesync: Boolean(t.managedByTunesync),
         });
@@ -1619,14 +1656,29 @@ export class DailyDiscoveryService {
         };
       }
 
+      if (isProtectedSystemFavoritePlaylist(activePlaylistId, activePlaylistName)) {
+        return {
+          accountId: target.accountId,
+          platform: account.platform,
+          playlistId: activePlaylistId,
+          playlistName: activePlaylistName,
+          mode: target.mode,
+          addedCount: 0,
+          removedCount: 0,
+          notFoundCount,
+          status: 'FAILED',
+          error: `安全保护：禁止将每日发现推送至系统收藏夹「${activePlaylistName}」，请改用专属日推歌单`,
+        };
+      }
+
       if (target.mode === 'replace' && typeof adapter.removeTracks === 'function') {
         const existing = await adapter.getPlaylistTracks(account, activePlaylistId);
-        // Safety fuse: never wipe a large non-managed playlist (> 120 tracks) by mistake!
-        if (existing.length > 0 && (target.managedByTunesync || existing.length <= 120)) {
+        // Safety fuse: NEVER wipe any non-managed playlist that contains existing tracks!
+        if (existing.length > 0 && target.managedByTunesync) {
           const toRemove = [...new Set(existing.map((t) => t.trackId))];
           await adapter.removeTracks(account, activePlaylistId, toRemove);
           removedCount = toRemove.length;
-        } else if (existing.length > 120 && !target.managedByTunesync) {
+        } else if (existing.length > 0 && !target.managedByTunesync) {
           return {
             accountId: target.accountId,
             platform: account.platform,
@@ -1637,7 +1689,7 @@ export class DailyDiscoveryService {
             removedCount: 0,
             notFoundCount,
             status: 'FAILED',
-            error: `安全保护：目标歌单「${activePlaylistName}」已有 ${existing.length} 首歌且非 Tunesync 托管歌单，已拒绝覆盖清空，请新建专属日推歌单`,
+            error: `安全保护：目标歌单「${activePlaylistName}」已有 ${existing.length} 首歌且非 Tunesync 托管歌单，已拒绝覆盖清空，请新建或绑定空歌单`,
           };
         }
       }
@@ -1703,6 +1755,59 @@ export class DailyDiscoveryService {
       playlistId: created.id,
       playlistName: created.name || playlistName,
       mode: defaultMode,
+      managedByTunesync: true,
+    };
+
+    const cfg = this.getConfig();
+    const updated = this.updateConfig({
+      targets: [...cfg.targets, newTarget],
+    });
+    return { target: newTarget, config: updated };
+  }
+
+  /**
+   * Safely binds an existing user-created playlist ONLY after verifying on the platform
+   * that it is NOT a system Favorites/Liked list and currently contains 0 tracks.
+   */
+  async bindEmptyTargetPlaylist(params: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    mode?: DailyDiscoveryTargetMode;
+  }): Promise<{ target: DailyDiscoveryTargetDto; config: DailyDiscoveryConfigDto }> {
+    const account = this.syncService.loadAccountContext(params.accountId);
+    const adapter = this.adapters.get(account.platform);
+    const playlistId = params.playlistId.trim();
+    const playlistName = params.playlistName?.trim() || playlistId;
+
+    if (!playlistId) {
+      throw new DailyDiscoveryError('请选择要绑定的空歌单', 400);
+    }
+    if (isProtectedSystemFavoritePlaylist(playlistId, playlistName)) {
+      throw new DailyDiscoveryError(
+        `安全保护：禁止将系统收藏夹/红心歌单「${playlistName}」绑定为每日发现目标，请使用「一键新建专属日推歌单」或手动新建普通空歌单`,
+        400,
+      );
+    }
+
+    const existingTracks = await adapter.getPlaylistTracks(account, playlistId);
+    if (existingTracks.length > 0) {
+      throw new DailyDiscoveryError(
+        `安全保护：歌单「${playlistName}」内已有 ${existingTracks.length} 首歌，为防止原有歌单被污染或误删，每日发现仅允许绑定空歌单（0 首）`,
+        400,
+      );
+    }
+
+    const resolvedMode: DailyDiscoveryTargetMode =
+      params.mode === 'append' ? 'append' : 'replace';
+
+    const newTarget: DailyDiscoveryTargetDto = {
+      accountId: account.id,
+      platform: account.platform,
+      accountName: account.displayName,
+      playlistId,
+      playlistName,
+      mode: resolvedMode,
       managedByTunesync: true,
     };
 

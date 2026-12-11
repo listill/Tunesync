@@ -74,6 +74,34 @@ function isWritableMusicAccount(acc: PlatformAccountDto): boolean {
   return true;
 }
 
+const PROTECTED_FAVORITE_IDS = new Set([
+  'liked',
+  'loved',
+  'lm',
+  'll',
+  'favorites',
+  'favorite',
+  '201',
+  'me:tracks',
+  'liked_songs',
+  'liked_tracks',
+  'library-songs',
+]);
+
+const PROTECTED_FAVORITE_NAME_RE =
+  /^(\u6211\u559c\u6b22|\u6211\u559c\u6b22\u7684\u97f3\u4e50|\u6211\u559c\u6b22\u7684\u6b4c|\u7ea2\u5fc3\u6b4c\u5355|\u559c\u7231\u6b4c\u66f2|\u8d44\u6599\u5e93\u6b4c\u66f2|\u9ed8\u8ba4\u6536\u85cf\u5939|liked\s*(songs?|tracks?|music|videos?)|favou?rite\s*(songs?|tracks?)|favou?rites?|my\s*favou?rites?|library\s*songs?)$/i;
+
+function isEligibleEmptyTargetPlaylist(pl: PlaylistSummary): boolean {
+  if (pl.editable === false) return false;
+  if (pl.trackCount !== 0) return false;
+  const pid = pl.id.trim().toLowerCase();
+  if (PROTECTED_FAVORITE_IDS.has(pid)) return false;
+  const name = pl.name.trim();
+  if (PROTECTED_FAVORITE_NAME_RE.test(name)) return false;
+  if (/\u559c\u6b22\u7684\u97f3\u4e50$/.test(name)) return false;
+  return true;
+}
+
 function getPlatformExternalUrl(platform: Platform, trackId: string, url?: string): string | null {
   if (url) return url;
   if (platform === 'qqmusic') return `https://y.qq.com/n/ryqq/songDetail/${trackId}`;
@@ -128,8 +156,9 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
   const [bindAccountId, setBindAccountId] = useState('');
   const [bindPlaylists, setBindPlaylists] = useState<PlaylistSummary[]>([]);
   const [bindPlaylistId, setBindPlaylistId] = useState('');
-  const [bindMode, setBindMode] = useState<DailyDiscoveryTargetMode>('replace');
+  const [bindMode, setBindMode] = useState<'replace' | 'append'>('replace');
   const [loadingBindPlaylists, setLoadingBindPlaylists] = useState(false);
+  const [bindingTarget, setBindingTarget] = useState(false);
 
   const writableAccounts = useMemo(
     () => accounts.filter(isWritableMusicAccount),
@@ -228,7 +257,7 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
     };
   }, [saveTargetTrack, saveAccountId]);
 
-  // Load playlists when selecting an account in Bind Existing Target
+  // Load eligible empty custom playlists when selecting an account in Bind Existing Target
   useEffect(() => {
     if (subTab !== 'settings' || !bindAccountId) return;
     let cancelled = false;
@@ -237,8 +266,9 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
       .getPlaylists(bindAccountId)
       .then((list) => {
         if (cancelled) return;
-        setBindPlaylists(list);
-        setBindPlaylistId(list[0]?.id ?? '');
+        const eligible = list.filter(isEligibleEmptyTargetPlaylist);
+        setBindPlaylists(eligible);
+        setBindPlaylistId(eligible[0]?.id ?? '');
       })
       .catch(() => {
         if (!cancelled) {
@@ -438,28 +468,22 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
 
   const handleAddExistingTarget = async () => {
     if (!config || !bindAccountId || !bindPlaylistId) return;
-    const acc = writableAccounts.find((a) => a.id === bindAccountId);
     const pl = bindPlaylists.find((p) => p.id === bindPlaylistId);
-    if (!acc || !pl) return;
+    if (!pl) return;
+    setBindingTarget(true);
     try {
-      const updated = await api.updateDailyDiscoveryConfig({
-        targets: [
-          ...config.targets,
-          {
-            accountId: acc.id,
-            platform: acc.platform,
-            accountName: acc.displayName,
-            playlistId: pl.id,
-            playlistName: pl.name,
-            mode: bindMode,
-            managedByTunesync: false,
-          },
-        ],
+      const res = await api.bindEmptyDailyDiscoveryTarget({
+        accountId: bindAccountId,
+        playlistId: pl.id,
+        playlistName: pl.name,
+        mode: bindMode,
       });
-      setConfig(updated);
-      onNotify(t('dailyDiscovery.configSaved'));
+      setConfig((prev) => (prev ? { ...res.config, nextRunAt: prev.nextRunAt } : null));
+      onNotify(t('dailyDiscovery.targetBound', { name: res.target.playlistName }));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBindingTarget(false);
     }
   };
 
@@ -1173,10 +1197,15 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                     </div>
                   </div>
 
-                  {/* Or Bind Existing Playlist */}
+                  {/* Or Bind Existing Empty Playlist (0-track custom playlists only) */}
                   <div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800 space-y-2.5">
-                    <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                      {t('dailyDiscovery.addExistingTarget')}
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                        {t('dailyDiscovery.addExistingTarget')}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                        {t('dailyDiscovery.addExistingHint')}
+                      </p>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <Select
@@ -1194,34 +1223,51 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                         disabled={loadingBindPlaylists || bindPlaylists.length === 0}
                         onChange={(e) => setBindPlaylistId(e.target.value)}
                       >
-                        {bindPlaylists.map((pl) => (
-                          <option key={pl.id} value={pl.id}>
-                            {pl.name}
-                            {typeof pl.trackCount === 'number' ? ` (${pl.trackCount})` : ''}
+                        {bindPlaylists.length === 0 ? (
+                          <option value="">
+                            {loadingBindPlaylists ? t('common.loading') : '-'}
                           </option>
-                        ))}
+                        ) : (
+                          bindPlaylists.map((pl) => (
+                            <option key={pl.id} value={pl.id}>
+                              {pl.name} (0)
+                            </option>
+                          ))
+                        )}
                       </Select>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <Select
-                        value={bindMode}
-                        onChange={(e) => setBindMode(e.target.value as DailyDiscoveryTargetMode)}
-                        className="max-w-xs"
-                      >
-                        <option value="replace">{t('dailyDiscovery.modeReplace')}</option>
-                        <option value="daily_new">{t('dailyDiscovery.modeDailyNew')}</option>
-                        <option value="append">{t('dailyDiscovery.modeAppend')}</option>
-                      </Select>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={!bindPlaylistId}
-                        onClick={() => void handleAddExistingTarget()}
-                      >
-                        <Plus className="size-3.5" />
-                        {t('dailyDiscovery.addTargetBtn')}
-                      </Button>
-                    </div>
+                    {!loadingBindPlaylists && bindPlaylists.length === 0 ? (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/50 rounded-lg px-2.5 py-2 leading-relaxed">
+                        {t('dailyDiscovery.noEligibleEmptyPlaylists')}
+                      </p>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <Select
+                          value={bindMode}
+                          onChange={(e) => setBindMode(e.target.value as 'replace' | 'append')}
+                          className="max-w-xs"
+                        >
+                          <option value="replace">{t('dailyDiscovery.modeReplace')}</option>
+                          <option value="append">{t('dailyDiscovery.modeAppend')}</option>
+                        </Select>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!bindPlaylistId || bindingTarget}
+                          onClick={() => void handleAddExistingTarget()}
+                          className="shrink-0"
+                        >
+                          {bindingTarget ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="size-3.5" />
+                          )}
+                          {bindingTarget
+                            ? t('dailyDiscovery.bindingTarget')
+                            : t('dailyDiscovery.addTargetBtn')}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

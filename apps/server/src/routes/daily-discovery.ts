@@ -56,6 +56,13 @@ const CreateManagedTargetSchema = z.object({
   mode: z.enum(['replace', 'append', 'daily_new']).optional(),
 });
 
+const BindEmptyTargetSchema = z.object({
+  accountId: z.string().min(1),
+  playlistId: z.string().min(1),
+  playlistName: z.string().max(200).optional(),
+  mode: z.enum(['replace', 'append']).optional(),
+});
+
 const SaveTrackSchema = z.object({
   accountId: z.string().min(1),
   playlistId: z.string().min(1),
@@ -196,6 +203,25 @@ export function registerDailyDiscoveryRoutes(
     }
     try {
       const result = await dailyDiscoveryService.createManagedTargetPlaylist(parsed.data);
+      scheduler.reloadDailyDiscovery();
+      return reply.code(201).send(result);
+    } catch (err) {
+      if (err instanceof DailyDiscoveryError) {
+        return reply.code(err.statusCode).send({ error: err.message });
+      }
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post('/api/daily-discovery/targets/bind-empty', async (req, reply) => {
+    const parsed = BindEmptyTargetSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: '绑定空歌单参数无效' });
+    }
+    try {
+      const result = await dailyDiscoveryService.bindEmptyTargetPlaylist(parsed.data);
       scheduler.reloadDailyDiscovery();
       return reply.code(201).send(result);
     } catch (err) {
