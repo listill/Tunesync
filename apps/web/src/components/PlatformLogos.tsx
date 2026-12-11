@@ -47,13 +47,15 @@ const PLATFORM_ASSETS: Record<
 export function PlatformLogo({ platform, className }: PlatformLogoProps) {
   const { t } = useI18n();
   const { src, altKey, rounded } = PLATFORM_ASSETS[platform];
+  const hasExplicitSize = Boolean(className && /\b(?:size|w|h)-/.test(className));
   return (
     <img
       src={src}
       alt={t(altKey)}
       draggable={false}
       className={cn(
-        'size-5 shrink-0 object-contain select-none',
+        !hasExplicitSize && 'size-5',
+        'shrink-0 object-contain select-none',
         rounded && 'rounded-[22%] object-cover',
         className,
       )}

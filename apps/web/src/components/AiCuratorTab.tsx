@@ -897,20 +897,13 @@ export function AiCuratorTab({
                     type="button"
                     onClick={() => toggleVerifyPlatform(plat)}
                     className={cn(
-                      'inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                       checked
                         ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                         : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
                     )}
                   >
-                    <span
-                      className={cn(
-                        'size-4 rounded-full inline-grid place-items-center shrink-0',
-                        checked && 'bg-white/95',
-                      )}
-                    >
-                      <PlatformLogo platform={plat} className="size-3.5" />
-                    </span>
+                    <PlatformLogo platform={plat} className="size-4" />
                     <span>{getPlatformLabel(plat, isEn)}</span>
                   </button>
                 );
@@ -1253,20 +1246,13 @@ export function AiCuratorTab({
                         type="button"
                         onClick={() => toggleExportAccount(acc.id)}
                         className={cn(
-                          'inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
                           checked
                             ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                             : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
                         )}
                       >
-                        <span
-                          className={cn(
-                            'size-4 rounded-full inline-grid place-items-center shrink-0',
-                            checked && 'bg-white/95',
-                          )}
-                        >
-                          <PlatformLogo platform={acc.platform} className="size-3.5" />
-                        </span>
+                        <PlatformLogo platform={acc.platform} className="size-4" />
                         <span>{platLabel}</span>
                         {showDisplayName && (
                           <span
