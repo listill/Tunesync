@@ -3,6 +3,8 @@ import {
   Ban,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Compass,
   ExternalLink,
@@ -169,6 +171,9 @@ export function AiCuratorTab({
   const [status, setStatus] = useState<AiCuratorStatusDto | null>(null);
   const [history, setHistory] = useState<AiCuratedPlaylistDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [studioExpanded, setStudioExpanded] = useState(false);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const initializedStudioRef = useRef(false);
 
   // Dimension filters (auto-restored from localStorage)
   const initialSaved = useMemo(() => loadSavedCuratorFilters(), []);
@@ -345,6 +350,10 @@ export function AiCuratorTab({
       setStatus(st);
       setHistory(hist.playlists);
       setSelectedId((prev) => prev ?? hist.playlists[0]?.id ?? null);
+      if (!initializedStudioRef.current) {
+        initializedStudioRef.current = true;
+        setStudioExpanded(hist.playlists.length === 0);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -501,6 +510,8 @@ export function AiCuratorTab({
       setVerifyPlatforms(filters.verifyPlatforms);
     }
     if (notify) {
+      setStudioExpanded(true);
+      setWizardStep(1);
       onNotify(t('aiCurator.filtersLoadedToast'));
     }
   };
@@ -541,6 +552,8 @@ export function AiCuratorTab({
       });
       setHistory((prev) => [pending, ...prev.filter((p) => p.id !== pending.id)]);
       setSelectedId(pending.id);
+      setStudioExpanded(false);
+      setWizardStep(1);
       onNotify(t('aiCurator.startedBackground'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
@@ -771,205 +784,459 @@ export function AiCuratorTab({
         )
       )}
 
-      {/* Multi-Dimensional Taste Curation Studio */}
-      <Card>
-        <CardHeader
-          title={t('aiCurator.panelTitle')}
-          description={t('aiCurator.panelDesc')}
-          action={
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                setLanguages([]);
-                setEras([]);
-                setGenres([]);
-                setMoods([]);
-                setCustomPrompt('');
-              }}
-            >
-              <X className="size-3" />
-              {t('aiCurator.clearAll')}
-            </Button>
-          }
-        />
-        <CardBody className="space-y-4">
-          {/* Quick Presets */}
-          <div className="flex items-center gap-2 flex-wrap pb-3 border-b border-slate-100 dark:border-zinc-800">
-            <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-              {t('aiCurator.presetsLabel')}:
-            </span>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('millennium')}>
-              <Sparkles className="size-3 text-amber-500" />
-              {t('aiCurator.presetMillennium')}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('latenight')}>
-              <Sparkles className="size-3 text-indigo-500" />
-              {t('aiCurator.presetLateNight')}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('anime')}>
-              <Sparkles className="size-3 text-sky-500" />
-              {t('aiCurator.presetAnime')}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('gameost')}>
-              <Sparkles className="size-3 text-violet-500" />
-              {t('aiCurator.presetGameOst')}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('live')}>
-              <Sparkles className="size-3 text-rose-500" />
-              {t('aiCurator.presetHighLive')}
-            </Button>
-            <Button variant="secondary" size="xs" onClick={() => applyPreset('gufeng')}>
-              <Sparkles className="size-3 text-emerald-500" />
-              {t('aiCurator.presetGufeng')}
-            </Button>
-          </div>
+      {/* Collapsible 3-Step Guided Taste Curation Studio */}
+      {(() => {
+        const currentFilters: AiCuratorFiltersDto = {
+          languages,
+          eras,
+          genres,
+          moods,
+          versionPref,
+          libraryBlend,
+          excludeLibrary,
+          trackCount,
+          verifyPlatforms,
+          ...(customPrompt.trim() ? { customPrompt: customPrompt.trim() } : {}),
+        };
+        const step1Count = languages.length + eras.length + genres.length;
+        const step2Count = moods.length;
+        const totalTagCount = step1Count + step2Count;
+        const previewTags = [...languages, ...eras, ...genres, ...moods];
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {renderChipGroup(t('aiCurator.dimLanguages'), LANGUAGE_CHIPS, languages, setLanguages)}
-            {renderChipGroup(t('aiCurator.dimEras'), ERA_CHIPS, eras, setEras)}
-            {renderChipGroup(t('aiCurator.dimGenres'), GENRE_CHIPS, genres, setGenres)}
-            {renderChipGroup(t('aiCurator.dimMoods'), MOOD_CHIPS, moods, setMoods)}
-          </div>
-
-          {/* Version Preference & Library Blend */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-zinc-800">
-            <div className="space-y-1.5">
-              <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                {t('aiCurator.dimVersion')}
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {VERSION_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setVersionPref(opt.value)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
-                      versionPref === opt.value
-                        ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
-                        : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400',
-                    )}
+        if (!studioExpanded) {
+          return (
+            <Card>
+              <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="size-8 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 inline-grid place-items-center shrink-0">
+                    <Wand2 className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                      {t('aiCurator.panelTitle')}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                      {previewTags.slice(0, 4).map((tag) => {
+                        const key = ALL_CHIP_LABEL_MAP.get(tag);
+                        return (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
+                          >
+                            {key ? t(key) : tag}
+                          </span>
+                        );
+                      })}
+                      {previewTags.length > 4 && (
+                        <span className="text-slate-400 dark:text-zinc-500">
+                          +{previewTags.length - 4}
+                        </span>
+                      )}
+                      {verifyPlatforms.map((plat) => (
+                        <span
+                          key={plat}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
+                        >
+                          <PlatformLogo platform={plat} className="size-3.5" />
+                          <span>{getPlatformLabel(plat, isEn)}</span>
+                        </span>
+                      ))}
+                      <span className="text-slate-400 dark:text-zinc-500 font-mono">
+                        {t('dailyDiscovery.trackCountOption', { count: trackCount })}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={generating || !status?.cloudReady}
+                    onClick={() => void handleGenerate()}
                   >
-                    {t(opt.labelKey)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                {t('aiCurator.dimBlend')}
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {BLEND_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setLibraryBlend(opt.value)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
-                      libraryBlend === opt.value
-                        ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
-                        : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400',
+                    {generating ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="size-3.5" />
                     )}
+                    {t('aiCurator.quickGenerateBtn')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setWizardStep(1);
+                      setStudioExpanded(true);
+                    }}
                   >
-                    {t(opt.labelKey)}
-                  </button>
-                ))}
+                    <SlidersHorizontal className="size-3.5" />
+                    {t('aiCurator.newPlaylistBtn')}
+                    <ChevronDown className="size-3.5" />
+                  </Button>
+                </div>
               </div>
-            </div>
-          </div>
+            </Card>
+          );
+        }
 
-          {/* Preferred Catalog Verification Platforms (Multi-Select) */}
-          <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-zinc-800">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                {t('aiCurator.dimVerifyPlatforms')}
-              </div>
-              <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-                {t('aiCurator.verifyPlatformsHint')}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {availableVerifyPlatforms.map((plat) => {
-                const checked = verifyPlatforms.includes(plat);
-                return (
-                  <button
-                    key={plat}
-                    type="button"
-                    onClick={() => toggleVerifyPlatform(plat)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
-                      checked
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                        : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
-                    )}
+        const steps: Array<{
+          id: 1 | 2 | 3;
+          title: string;
+          meta: string;
+        }> = [
+          {
+            id: 1,
+            title: t('aiCurator.step1Title'),
+            meta: t('aiCurator.selectedCount', { count: step1Count }),
+          },
+          {
+            id: 2,
+            title: t('aiCurator.step2Title'),
+            meta:
+              step2Count > 0
+                ? t('aiCurator.selectedCount', { count: step2Count })
+                : t(VERSION_OPTIONS.find((v) => v.value === versionPref)?.labelKey ?? 'aiCurator.verStudio'),
+          },
+          {
+            id: 3,
+            title: t('aiCurator.step3Title'),
+            meta: t('dailyDiscovery.trackCountOption', { count: trackCount }),
+          },
+        ];
+
+        return (
+          <Card>
+            <CardHeader
+              title={t('aiCurator.panelTitle')}
+              description={t('aiCurator.panelDesc')}
+              action={
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      setLanguages([]);
+                      setEras([]);
+                      setGenres([]);
+                      setMoods([]);
+                      setCustomPrompt('');
+                    }}
                   >
-                    <PlatformLogo platform={plat} className="size-4" />
-                    <span>{getPlatformLabel(plat, isEn)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Prompt + Track Count + Generate CTA */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-slate-100 dark:border-zinc-800 items-end">
-            <div className="lg:col-span-7 space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                {t('aiCurator.customPromptLabel')}
-              </label>
-              <Input
-                value={customPrompt}
-                onChange={(e) => setCustomPrompt(e.target.value)}
-                placeholder={t('aiCurator.customPromptPlaceholder')}
-              />
-            </div>
-
-            <div className="lg:col-span-2 space-y-1">
-              <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                {t('aiCurator.trackCountLabel')} ({trackCount})
-              </label>
-              <Select
-                value={String(trackCount)}
-                onChange={(e) => setTrackCount(Number(e.target.value))}
-              >
-                <option value="12">12</option>
-                <option value="15">15</option>
-                <option value="20">20</option>
-                <option value="30">30</option>
-              </Select>
-            </div>
-
-            <div className="lg:col-span-3 flex justify-end">
-              <Button
-                variant="primary"
-                disabled={generating || !status?.cloudReady}
-                onClick={() => void handleGenerate()}
-                className="w-full"
-              >
-                {generating ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Wand2 className="size-4" />
-                )}
-                {generating ? t('aiCurator.generating') : t('aiCurator.generateBtn')}
-              </Button>
-            </div>
-          </div>
-
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-400 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={excludeLibrary}
-              onChange={(e) => setExcludeLibrary(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    <X className="size-3" />
+                    {t('aiCurator.clearAll')}
+                  </Button>
+                  {history.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setStudioExpanded(false)}
+                    >
+                      <ChevronUp className="size-3.5" />
+                      {t('aiCurator.collapseStudio')}
+                    </Button>
+                  )}
+                </div>
+              }
             />
-            <span>{t('aiCurator.excludeLibrary')}</span>
-          </label>
-        </CardBody>
-      </Card>
+
+            {/* Stepper Navigation */}
+            <div className="px-5 pt-4">
+              <div className="grid grid-cols-3 gap-2">
+                {steps.map((s) => {
+                  const active = wizardStep === s.id;
+                  const completed = wizardStep > s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setWizardStep(s.id)}
+                      className={cn(
+                        'px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center gap-2.5 min-w-0',
+                        active
+                          ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                          : completed
+                            ? 'border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 text-slate-700 dark:text-zinc-200 hover:border-blue-300'
+                            : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-500 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'size-5 rounded-full text-[11px] font-semibold inline-grid place-items-center shrink-0',
+                          active
+                            ? 'bg-blue-600 text-white'
+                            : completed
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400',
+                        )}
+                      >
+                        {s.id}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate">{s.title}</div>
+                        <div className="text-[11px] opacity-75 truncate">{s.meta}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <CardBody className="space-y-4">
+              {/* Step 1: Quick Presets + Languages + Eras + Genres */}
+              {wizardStep === 1 && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 flex-wrap pb-3 border-b border-slate-100 dark:border-zinc-800">
+                    <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                      {t('aiCurator.presetsLabel')}:
+                    </span>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('millennium')}>
+                      <Sparkles className="size-3 text-amber-500" />
+                      {t('aiCurator.presetMillennium')}
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('latenight')}>
+                      <Sparkles className="size-3 text-indigo-500" />
+                      {t('aiCurator.presetLateNight')}
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('anime')}>
+                      <Sparkles className="size-3 text-sky-500" />
+                      {t('aiCurator.presetAnime')}
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('gameost')}>
+                      <Sparkles className="size-3 text-violet-500" />
+                      {t('aiCurator.presetGameOst')}
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('live')}>
+                      <Sparkles className="size-3 text-rose-500" />
+                      {t('aiCurator.presetHighLive')}
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => applyPreset('gufeng')}>
+                      <Sparkles className="size-3 text-emerald-500" />
+                      {t('aiCurator.presetGufeng')}
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {renderChipGroup(t('aiCurator.dimLanguages'), LANGUAGE_CHIPS, languages, setLanguages)}
+                    {renderChipGroup(t('aiCurator.dimEras'), ERA_CHIPS, eras, setEras)}
+                  </div>
+
+                  {renderChipGroup(t('aiCurator.dimGenres'), GENRE_CHIPS, genres, setGenres)}
+                </div>
+              )}
+
+              {/* Step 2: Moods + Version + Library Blend */}
+              {wizardStep === 2 && (
+                <div className="space-y-4">
+                  {renderChipGroup(t('aiCurator.dimMoods'), MOOD_CHIPS, moods, setMoods)}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-zinc-800">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                        {t('aiCurator.dimVersion')}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {VERSION_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setVersionPref(opt.value)}
+                            className={cn(
+                              'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                              versionPref === opt.value
+                                ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400',
+                            )}
+                          >
+                            {t(opt.labelKey)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                        {t('aiCurator.dimBlend')}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {BLEND_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setLibraryBlend(opt.value)}
+                            className={cn(
+                              'px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                              libraryBlend === opt.value
+                                ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400',
+                            )}
+                          >
+                            {t(opt.labelKey)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 3: Preferred Platforms + Prompt + Track Count + Summary */}
+              {wizardStep === 3 && (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                        {t('aiCurator.dimVerifyPlatforms')}
+                      </div>
+                      <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                        {t('aiCurator.verifyPlatformsHint')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {availableVerifyPlatforms.map((plat) => {
+                        const checked = verifyPlatforms.includes(plat);
+                        return (
+                          <button
+                            key={plat}
+                            type="button"
+                            onClick={() => toggleVerifyPlatform(plat)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                              checked
+                                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400 dark:hover:border-blue-500',
+                            )}
+                          >
+                            <PlatformLogo platform={plat} className="size-4" />
+                            <span>{getPlatformLabel(plat, isEn)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100 dark:border-zinc-800 items-end">
+                    <div className="lg:col-span-8 space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                        {t('aiCurator.customPromptLabel')}
+                      </label>
+                      <Input
+                        value={customPrompt}
+                        onChange={(e) => setCustomPrompt(e.target.value)}
+                        placeholder={t('aiCurator.customPromptPlaceholder')}
+                      />
+                    </div>
+
+                    <div className="lg:col-span-4 space-y-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                        {t('aiCurator.trackCountLabel')}
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        {[12, 15, 20, 30].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setTrackCount(n)}
+                            className={cn(
+                              'flex-1 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                              trackCount === n
+                                ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-slate-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400',
+                            )}
+                          >
+                            {t('dailyDiscovery.trackCountOption', { count: n })}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={excludeLibrary}
+                      onChange={(e) => setExcludeLibrary(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>{t('aiCurator.excludeLibrary')}</span>
+                  </label>
+
+                  {(() => {
+                    const summary = renderUsedFilters(currentFilters);
+                    if (!summary) return null;
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-zinc-950/60 border border-slate-200/70 dark:border-zinc-800">
+                        {summary}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Wizard Footer Controls */}
+              <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  {wizardStep > 1 ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setWizardStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
+                    >
+                      <ChevronLeft className="size-3.5" />
+                      {t('aiCurator.prevStep')}
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-slate-400 dark:text-zinc-500">
+                      {t('aiCurator.selectedCount', { count: totalTagCount })}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {wizardStep < 3 ? (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={generating || !status?.cloudReady}
+                        onClick={() => void handleGenerate()}
+                      >
+                        {generating ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="size-3.5" />
+                        )}
+                        {t('aiCurator.quickGenerateBtn')}
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setWizardStep((s) => (s < 3 ? ((s + 1) as 1 | 2 | 3) : s))}
+                      >
+                        {t('aiCurator.nextStep')}
+                        <ChevronRight className="size-3.5" />
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={generating || !status?.cloudReady}
+                      onClick={() => void handleGenerate()}
+                    >
+                      {generating ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <Wand2 className="size-4" />
+                      )}
+                      {generating ? t('aiCurator.generating') : t('aiCurator.generateBtn')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </CardBody>
+          </Card>
+        );
+      })()}
 
       {/* Curated History Selector */}
       {history.length > 0 && (
