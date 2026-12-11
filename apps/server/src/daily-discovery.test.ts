@@ -516,7 +516,7 @@ describe('Daily Discovery (每日发现)', () => {
     expect(overlap).toHaveLength(0);
   });
 
-  it('QQMusicAdapter.createPlaylist uses PlaylistBaseWrite.AddPlaylist and reports clear Cookie-expired message on code=1000', async () => {
+  it('QQMusicAdapter.createPlaylist parses nested data.result, handles code=80081 safely, and reports code=1000 Cookie expiry', async () => {
     const adapter = new QQMusicAdapter();
     const qqAccount = {
       id: 'acc-qq-real',
@@ -542,13 +542,57 @@ describe('Daily Discovery (每日发现)', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (req0?.method === 'AddPlaylist' && req0.param?.dirName === 'Existing Empty') {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            req_0: {
+              code: 80081,
+              data: { retCode: 0, result: { dirId: 22, tid: 9820769487 } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (req0?.method === 'AddPlaylist' && req0.param?.dirName === 'Existing NonEmpty') {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            req_0: {
+              code: 80081,
+              data: { retCode: 0, result: { dirId: 23, tid: 9820769488 } },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (req0?.method === 'GetPlaylistByUin') {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            req_0: {
+              code: 0,
+              data: {
+                v_playlist: [
+                  { dirId: 22, tid: 9820769487, dirName: 'Existing Empty', songNum: 0 },
+                  { dirId: 23, tid: 9820769488, dirName: 'Existing NonEmpty', songNum: 42 },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (req0?.method === 'AddPlaylist') {
         return new Response(
           JSON.stringify({
             code: 0,
             req_0: {
               code: 0,
-              data: { retCode: 0, dirId: 18, tid: 9876543210 },
+              data: {
+                retCode: 0,
+                result: { dirId: 18, tid: 9876543210, dirName: 'Tunesync 每日发现' },
+              },
             },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -571,13 +615,12 @@ describe('Daily Discovery (每日发现)', () => {
     const firstReq = capturedPayloads[0]?.body.req_0 as {
       module: string;
       method: string;
-      param: { bFmtUtf8: boolean; dirName: string; dirShow?: number };
+      param: { bFmtUtf8: boolean; dirName: string };
     };
     expect(firstReq.module).toBe('music.musicasset.PlaylistBaseWrite');
     expect(firstReq.method).toBe('AddPlaylist');
     expect(firstReq.param.bFmtUtf8).toBe(true);
     expect(firstReq.param.dirName).toBe('Tunesync 每日发现');
-    expect(firstReq.param.dirShow).toBe(2);
 
     // Subsequent addTracks should reuse cached dirId=18 directly without calling fcg_user_created_diss
     await adapter.addTracks(qqAccount, '9876543210', ['100001']);
@@ -585,6 +628,15 @@ describe('Daily Discovery (每日发现)', () => {
       (c) => (c.body.req_0 as { method?: string } | undefined)?.method === 'AddSonglist',
     );
     expect((addCall?.body.req_0 as { param?: { dirId?: number } } | undefined)?.param?.dirId).toBe(18);
+
+    // code=80081 on an empty same-name playlist safely reuses it
+    const reused = await adapter.createPlaylist(qqAccount, { name: 'Existing Empty' });
+    expect(reused.id).toBe('9820769487');
+
+    // code=80081 on a non-empty same-name playlist refuses to overwrite
+    await expect(
+      adapter.createPlaylist(qqAccount, { name: 'Existing NonEmpty' }),
+    ).rejects.toThrow(/已存在同名歌单.*42.*80081/);
 
     // Expired Cookie (code=1000) throws a clear actionable message
     await expect(

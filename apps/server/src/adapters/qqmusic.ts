@@ -1016,10 +1016,14 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
         param: {
           bFmtUtf8: true,
           dirName,
-          ...(dirDesc ? { dirDesc } : {}),
-          ...(params.isPublic === false ? { dirShow: 2 } : {}),
         },
       },
+    };
+
+    type CreateResultFields = {
+      dirId?: number;
+      dirid?: number;
+      tid?: number | string;
     };
 
     type CreateRes = {
@@ -1033,46 +1037,127 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
           dirId?: number;
           dirid?: number;
           tid?: number | string;
+          result?: CreateResultFields;
         };
       };
     };
 
-    let res = await this.postMusicu<CreateRes>(creds, payload, false);
-    let outerCode = res.code ?? 0;
-    let reqCode = res.req_0?.code ?? 0;
-    let retCode = res.req_0?.data?.retCode ?? 0;
-    let dirId = Number(res.req_0?.data?.dirId ?? res.req_0?.data?.dirid ?? 0);
-    let tid = String(res.req_0?.data?.tid ?? '').trim();
+    const parseCreateRes = (r: CreateRes) => {
+      const resultObj = r.req_0?.data?.result;
+      const dirId = Number(
+        resultObj?.dirId ??
+          resultObj?.dirid ??
+          r.req_0?.data?.dirId ??
+          r.req_0?.data?.dirid ??
+          0,
+      );
+      const tid = String(resultObj?.tid ?? r.req_0?.data?.tid ?? '').trim();
+      return {
+        outerCode: r.code ?? 0,
+        reqCode: r.req_0?.code ?? 0,
+        retCode: r.req_0?.data?.retCode ?? 0,
+        dirId,
+        tid,
+      };
+    };
 
-    if (outerCode === 0 && reqCode !== 0 && reqCode !== 1000 && !tid && !dirId) {
+    let res = await this.postMusicu<CreateRes>(creds, payload, false);
+    let parsed = parseCreateRes(res);
+
+    if (
+      parsed.outerCode === 0 &&
+      parsed.reqCode !== 0 &&
+      parsed.reqCode !== 1000 &&
+      parsed.reqCode !== 80081 &&
+      !parsed.tid &&
+      !parsed.dirId
+    ) {
       res = await this.postMusicu<CreateRes>(creds, payload, true);
-      outerCode = res.code ?? 0;
-      reqCode = res.req_0?.code ?? 0;
-      retCode = res.req_0?.data?.retCode ?? 0;
-      dirId = Number(res.req_0?.data?.dirId ?? res.req_0?.data?.dirid ?? 0);
-      tid = String(res.req_0?.data?.tid ?? '').trim();
+      parsed = parseCreateRes(res);
     }
 
-    if (outerCode === 1000 || reqCode === 1000 || retCode === 1000) {
+    if (parsed.outerCode === 1000 || parsed.reqCode === 1000 || parsed.retCode === 1000) {
       throw new Error(
         'QQ 音乐登录态已过期 (code=1000)，当前 Cookie 仅能读取公开歌单，无法创建或写入歌单。请前往「账号管理」重新更新 QQ 音乐 Cookie 后重试。',
       );
     }
 
-    const id =
-      (tid && tid !== '0' ? tid : '') ||
-      (Number.isFinite(dirId) && dirId > 0 ? String(dirId) : '');
-    if (outerCode !== 0 || reqCode !== 0 || retCode !== 0 || !id) {
-      const detail =
-        res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否有效或稍后重试';
+    const uin = resolveUin(creds);
+
+    // code=80081 means a playlist with the exact same name already exists (and QQ returns its dirId/tid in data.result).
+    // Safely reuse it ONLY if it is currently empty (0 tracks, e.g. from an earlier retry); otherwise refuse to avoid overwriting user data.
+    if (parsed.reqCode === 80081) {
+      const existingId =
+        (parsed.tid && parsed.tid !== '0' ? parsed.tid : '') ||
+        (Number.isFinite(parsed.dirId) && parsed.dirId > 0 ? String(parsed.dirId) : '');
+      let existingSongCount: number | null = null;
+      try {
+        const listRes = await this.postMusicu<{
+          req_0?: {
+            code?: number;
+            data?: {
+              v_playlist?: Array<{
+                dirId?: number;
+                tid?: number | string;
+                dirName?: string;
+                songNum?: number;
+              }>;
+            };
+          };
+        }>(creds, {
+          req_0: {
+            module: 'music.musicasset.PlaylistBaseRead',
+            method: 'GetPlaylistByUin',
+            param: { uin },
+          },
+        });
+        const match = (listRes.req_0?.data?.v_playlist ?? []).find(
+          (p) =>
+            (existingId && (String(p.tid ?? '') === existingId || String(p.dirId ?? '') === existingId)) ||
+            p.dirName === dirName,
+        );
+        if (match && typeof match.songNum === 'number') {
+          existingSongCount = match.songNum;
+        }
+      } catch {
+        // If verification lookup fails, do not assume it's empty
+      }
+
+      if (existingId && existingSongCount === 0) {
+        if (parsed.tid && parsed.tid !== '0' && Number.isFinite(parsed.dirId) && parsed.dirId > 0) {
+          this.dirIdByTid.set(`${uin}:${parsed.tid}`, parsed.dirId);
+        }
+        return {
+          id: existingId,
+          name: dirName,
+          description: dirDesc,
+          trackCount: 0,
+          editable: true,
+        };
+      }
+
+      const countHint =
+        existingSongCount !== null && existingSongCount > 0
+          ? `（内含 ${existingSongCount} 首歌）`
+          : '';
       throw new Error(
-        `QQ 音乐创建歌单失败 (code=${outerCode || reqCode || retCode}): ${detail}`,
+        `QQ 音乐已存在同名歌单「${dirName}」${countHint} (code=80081)，请更换歌单名称，或改用下方「绑定已有歌单」。`,
       );
     }
 
-    const uin = resolveUin(creds);
-    if (tid && tid !== '0' && Number.isFinite(dirId) && dirId > 0) {
-      this.dirIdByTid.set(`${uin}:${tid}`, dirId);
+    const id =
+      (parsed.tid && parsed.tid !== '0' ? parsed.tid : '') ||
+      (Number.isFinite(parsed.dirId) && parsed.dirId > 0 ? String(parsed.dirId) : '');
+    if (parsed.outerCode !== 0 || parsed.reqCode !== 0 || parsed.retCode !== 0 || !id) {
+      const detail =
+        res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否有效或稍后重试';
+      throw new Error(
+        `QQ 音乐创建歌单失败 (code=${parsed.outerCode || parsed.reqCode || parsed.retCode}): ${detail}`,
+      );
+    }
+
+    if (parsed.tid && parsed.tid !== '0' && Number.isFinite(parsed.dirId) && parsed.dirId > 0) {
+      this.dirIdByTid.set(`${uin}:${parsed.tid}`, parsed.dirId);
     }
 
     return {
