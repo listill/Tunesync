@@ -904,7 +904,7 @@ export function App() {
                     title={t('version.aboutTitle')}
                   >
                     <span className="font-mono truncate">
-                      v{versionStatus?.currentVersion ?? '1.0.0-beta.4'}
+                      v{versionStatus?.currentVersion ?? '1.0.0-beta.5'}
                     </span>
                     {versionStatus?.hasUpdate && versionStatus.latestVersion && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 font-medium leading-none shrink-0">

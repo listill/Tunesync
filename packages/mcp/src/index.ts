@@ -42,7 +42,7 @@ export async function createTunesyncStdioBridge(options: TunesyncStdioBridgeOpti
     throw new Error('Missing TUNESYNC_MCP_TOKEN. Generate one in Tunesync Settings -> MCP.');
   }
 
-  const version = options.version ?? '1.0.0-beta.4';
+  const version = options.version ?? '1.0.0-beta.5';
 
   const httpTransport = new StreamableHTTPClientTransport(endpointUrl, {
     requestInit: {
