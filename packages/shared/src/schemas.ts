@@ -717,6 +717,10 @@ export const UpdateSyncRuleSchema = CreateSyncRuleSchema.partial().extend({
   resetMappingsOnEndpointChange: z.boolean().optional(),
 });
 
+export const ReorderSyncRulesSchema = z.object({
+  ruleIds: z.array(z.string().min(1)).min(1).max(500),
+});
+
 export const ResetRuleStateSchema = z.object({
   mode: z.enum(['unmatched', 'snapshots', 'all']),
 });
@@ -820,6 +824,7 @@ export const BackupRuleSchema = z.object({
   deleteCircuitRatio: z.number().int().min(10).max(100).optional().default(30),
   notFoundRetryDays: z.number().int().min(1).max(90).optional().default(7),
   videoOptions: VideoMatchOptionsSchema.nullable().optional(),
+  sortOrder: z.number().int().optional(),
   createdAt: z.number().int().optional(),
 });
 

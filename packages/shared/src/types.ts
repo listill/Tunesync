@@ -94,6 +94,7 @@ export interface SyncRuleDto {
   deleteCircuitRatio?: number;
   notFoundRetryDays?: number;
   videoOptions?: VideoMatchOptions | null;
+  sortOrder?: number;
   lastRunAt: number | null;
   lastRunStatus: SyncRunStatus | null;
   isRunning?: boolean;

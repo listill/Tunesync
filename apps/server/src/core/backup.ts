@@ -159,6 +159,7 @@ export function exportBackupData(
       deleteCircuitRatio: r.deleteCircuitRatio,
       notFoundRetryDays: r.notFoundRetryDays,
       videoOptions: parseBackupVideoOptions(r.videoOptionsJson),
+      sortOrder: r.sortOrder ?? 0,
       createdAt: r.createdAt,
     }));
 
@@ -544,6 +545,7 @@ export function importBackupData(
           deleteCircuitRatio: rule.deleteCircuitRatio ?? 30,
           notFoundRetryDays: rule.notFoundRetryDays ?? 7,
           videoOptionsJson: rule.videoOptions ? JSON.stringify(rule.videoOptions) : null,
+          sortOrder: rule.sortOrder ?? 0,
           createdAt: rule.createdAt ?? now,
         })
         .onConflictDoUpdate({
@@ -575,6 +577,7 @@ export function importBackupData(
             excludeKeywords: rule.excludeKeywords ?? null,
             deleteCircuitRatio: rule.deleteCircuitRatio ?? 30,
             notFoundRetryDays: rule.notFoundRetryDays ?? 7,
+            sortOrder: rule.sortOrder ?? 0,
           },
         })
         .run();

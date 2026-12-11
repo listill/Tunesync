@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   delete_circuit_ratio INTEGER NOT NULL DEFAULT 30,
   not_found_retry_days INTEGER NOT NULL DEFAULT 7,
   video_options_json TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -428,6 +429,16 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
     sqlite.exec(
       'ALTER TABLE sync_rules ADD COLUMN review_on_version_fallback INTEGER NOT NULL DEFAULT 0',
     );
+  }
+  if (!ruleColNames.has('sort_order')) {
+    sqlite.exec('ALTER TABLE sync_rules ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+    const existingRuleIds = sqlite
+      .prepare('SELECT id FROM sync_rules ORDER BY created_at DESC')
+      .all() as Array<{ id: string }>;
+    const updateSort = sqlite.prepare('UPDATE sync_rules SET sort_order = ? WHERE id = ?');
+    existingRuleIds.forEach((row, idx) => {
+      updateSort.run(idx, row.id);
+    });
   }
 
   const db = drizzle(sqlite, { schema });

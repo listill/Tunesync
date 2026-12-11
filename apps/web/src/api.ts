@@ -624,6 +624,11 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ mode }) },
     ),
   deleteRule: (id: string) => request<void>(`/api/rules/${id}`, { method: 'DELETE' }),
+  reorderRules: (ruleIds: string[]) =>
+    request<{ ok: boolean; ruleIds: string[] }>('/api/rules/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ ruleIds }),
+    }),
   dryRunRule: (id: string, maxTracks = 30) =>
     requestAsync<DryRunResultDto>(`/api/rules/${id}/dry-run`, {
       method: 'POST',

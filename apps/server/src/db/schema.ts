@@ -44,6 +44,7 @@ export const syncRules = sqliteTable('sync_rules', {
   deleteCircuitRatio: integer('delete_circuit_ratio').notNull().default(30),
   notFoundRetryDays: integer('not_found_retry_days').notNull().default(7),
   videoOptionsJson: text('video_options_json'),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 });
 

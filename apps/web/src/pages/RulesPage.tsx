@@ -13,6 +13,7 @@ import {
   FolderOutput,
   FolderPlus,
   GitCompareArrows,
+  GripVertical,
   Layers,
   ListMusic,
   Pencil,
@@ -220,6 +221,61 @@ export function RulesPage({
     }
     return 'standard';
   });
+
+  // Optimistic rule ordering state (supports drag-and-drop & up/down arrows)
+  const [orderedRules, setOrderedRules] = useState<SyncRuleDto[]>(rules);
+  const [draggingRuleId, setDraggingRuleId] = useState<string | null>(null);
+  const [dragOverRuleId, setDragOverRuleId] = useState<string | null>(null);
+  const [reorderingRules, setReorderingRules] = useState(false);
+
+  useEffect(() => {
+    if (!reorderingRules) {
+      setOrderedRules(rules);
+    }
+  }, [rules, reorderingRules]);
+
+  const commitRuleOrder = async (nextList: SyncRuleDto[]) => {
+    const prevList = orderedRules;
+    setOrderedRules(nextList);
+    setReorderingRules(true);
+    try {
+      await api.reorderRules(nextList.map((r) => r.id));
+      await onRefresh();
+    } catch (err) {
+      setOrderedRules(prevList);
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setReorderingRules(false);
+    }
+  };
+
+  const moveRuleByOffset = (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= orderedRules.length || reorderingRules) return;
+    const next = [...orderedRules];
+    const [moved] = next.splice(index, 1);
+    if (!moved) return;
+    next.splice(targetIdx, 0, moved);
+    void commitRuleOrder(next);
+  };
+
+  const handleRuleDrop = (targetRuleId: string) => {
+    if (!draggingRuleId || draggingRuleId === targetRuleId || reorderingRules) {
+      setDraggingRuleId(null);
+      setDragOverRuleId(null);
+      return;
+    }
+    const fromIdx = orderedRules.findIndex((r) => r.id === draggingRuleId);
+    const toIdx = orderedRules.findIndex((r) => r.id === targetRuleId);
+    setDraggingRuleId(null);
+    setDragOverRuleId(null);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    const next = [...orderedRules];
+    const [moved] = next.splice(fromIdx, 1);
+    if (!moved) return;
+    next.splice(toIdx, 0, moved);
+    void commitRuleOrder(next);
+  };
 
   const handleRulesTabChange = (next: 'standard' | 'smart' | 'ephemeral') => {
     setRulesTab(next);
@@ -2186,7 +2242,7 @@ export function RulesPage({
           />
 
           <div className="divide-y divide-slate-200 dark:divide-zinc-800">
-            {rules.map((rule) => {
+            {orderedRules.map((rule, ruleIdx) => {
               const isDryRunning = dryRunLoadingId === rule.id;
               const isDiffLoading = diffLoadingId === rule.id;
               const isRetryingNotFound = retryingNotFoundRuleId === rule.id;
@@ -2200,13 +2256,73 @@ export function RulesPage({
               const countGap = hasCounts
                 ? rule.sourceTrackCount! - rule.targetTrackCount!
                 : null;
+              const isDragging = draggingRuleId === rule.id;
+              const isDragOver = dragOverRuleId === rule.id && draggingRuleId !== rule.id;
 
               return (
                 <div
                   key={rule.id}
-                  className="px-4 py-4 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50 dark:hover:bg-zinc-800/50"
+                  draggable={orderedRules.length > 1 && !reorderingRules}
+                  onDragStart={(e) => {
+                    setDraggingRuleId(rule.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', rule.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggingRuleId || draggingRuleId === rule.id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverRuleId !== rule.id) setDragOverRuleId(rule.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverRuleId === rule.id) setDragOverRuleId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleRuleDrop(rule.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingRuleId(null);
+                    setDragOverRuleId(null);
+                  }}
+                  className={cn(
+                    'px-4 py-4 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors',
+                    isDragging && 'opacity-50',
+                    isDragOver && 'border-t-2 border-t-blue-500 bg-blue-50/40 dark:bg-blue-950/20',
+                  )}
                 >
-                  <div className="min-w-0 space-y-1.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    {orderedRules.length > 1 && (
+                      <div className="flex flex-col items-center gap-0.5 pt-0.5 shrink-0 select-none">
+                        <button
+                          type="button"
+                          disabled={ruleIdx === 0 || reorderingRules}
+                          onClick={() => moveRuleByOffset(ruleIdx, -1)}
+                          title={t('rules.moveUp')}
+                          aria-label={t('rules.moveUp')}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <ChevronUp className="size-3.5" />
+                        </button>
+                        <span
+                          title={t('rules.dragToReorder')}
+                          className="p-0.5 text-slate-300 dark:text-zinc-600 cursor-grab active:cursor-grabbing"
+                        >
+                          <GripVertical className="size-3.5" />
+                        </span>
+                        <button
+                          type="button"
+                          disabled={ruleIdx === orderedRules.length - 1 || reorderingRules}
+                          onClick={() => moveRuleByOffset(ruleIdx, 1)}
+                          title={t('rules.moveDown')}
+                          aria-label={t('rules.moveDown')}
+                          className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-zinc-700/70 disabled:opacity-25 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <ChevronDown className="size-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-1.5 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                         {rule.name}
@@ -2361,6 +2477,7 @@ export function RulesPage({
                         {rule.notes}
                       </div>
                     )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap shrink-0">

@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import {
   CopyDiffTracksSchema,
   CreateSyncRuleSchema,
   RemoveDiffTracksSchema,
+  ReorderSyncRulesSchema,
   ResetRuleStateSchema,
   ResyncMissingTracksSchema,
   RetryNotFoundRequestSchema,
@@ -247,7 +248,11 @@ export function registerRuleRoutes(
   scheduler: SyncScheduler,
 ): void {
   app.get('/api/rules', async () => {
-    const rules = ctx.db.select().from(syncRules).orderBy(desc(syncRules.createdAt)).all();
+    const rules = ctx.db
+      .select()
+      .from(syncRules)
+      .orderBy(asc(syncRules.sortOrder), desc(syncRules.createdAt))
+      .all();
     const accounts = ctx.db.select().from(platformAccounts).all();
     const accMap = new Map(accounts.map((a) => [a.id, a]));
     const runs = ctx.db.select().from(syncRuns).orderBy(desc(syncRuns.startedAt)).all();
@@ -368,6 +373,7 @@ export function registerRuleRoutes(
         deleteCircuitRatio: r.deleteCircuitRatio ?? 30,
         notFoundRetryDays: r.notFoundRetryDays ?? 7,
         videoOptions: parseVideoOptionsJson(r.videoOptionsJson),
+        sortOrder: r.sortOrder ?? 0,
         lastRunAt: lastRun?.startedAt ?? null,
         lastRunStatus: (lastRun?.status as SyncRunStatus) ?? null,
         isRunning: syncService.isRuleRunning(r.id),
@@ -403,6 +409,14 @@ export function registerRuleRoutes(
 
     const id = crypto.randomUUID();
     const now = Date.now();
+    const existingSortOrders = ctx.db
+      .select({ sortOrder: syncRules.sortOrder })
+      .from(syncRules)
+      .all();
+    const nextSortOrder =
+      existingSortOrders.length > 0
+        ? Math.min(...existingSortOrders.map((r) => r.sortOrder ?? 0)) - 1
+        : 0;
 
     ctx.db
       .insert(syncRules)
@@ -434,6 +448,7 @@ export function registerRuleRoutes(
         deleteCircuitRatio: data.deleteCircuitRatio ?? 30,
         notFoundRetryDays: data.notFoundRetryDays ?? 7,
         videoOptionsJson: data.videoOptions ? JSON.stringify(data.videoOptions) : null,
+        sortOrder: nextSortOrder,
         createdAt: now,
       })
       .run();
@@ -457,6 +472,41 @@ export function registerRuleRoutes(
       reviewOnVersionFallback: Boolean(created.reviewOnVersionFallback),
       videoOptions: parseVideoOptionsJson(created.videoOptionsJson),
     });
+  });
+
+  app.put('/api/rules/reorder', async (req, reply) => {
+    const parsed = ReorderSyncRulesSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const existing = ctx.db
+      .select({ id: syncRules.id })
+      .from(syncRules)
+      .orderBy(asc(syncRules.sortOrder), desc(syncRules.createdAt))
+      .all();
+    const existingSet = new Set(existing.map((r) => r.id));
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of parsed.data.ruleIds) {
+      if (existingSet.has(id) && !seen.has(id)) {
+        seen.add(id);
+        orderedIds.push(id);
+      }
+    }
+    for (const r of existing) {
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        orderedIds.push(r.id);
+      }
+    }
+    const stmt = ctx.sqlite.prepare('UPDATE sync_rules SET sort_order = ? WHERE id = ?');
+    const tx = ctx.sqlite.transaction((ids: string[]) => {
+      ids.forEach((ruleId, idx) => {
+        stmt.run(idx, ruleId);
+      });
+    });
+    tx(orderedIds);
+    return { ok: true, ruleIds: orderedIds };
   });
 
   app.patch('/api/rules/:id', async (req, reply) => {
