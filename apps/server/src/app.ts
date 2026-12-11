@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static';
 import { createDb, type DbContext } from './db/index.js';
 import { AdapterRegistry } from './adapters/index.js';
 import { AuthManager } from './core/auth.js';
+import { AiCuratorService } from './core/ai-curator.js';
 import { AutoBackupService } from './core/auto-backup.js';
 import { DailyDiscoveryService } from './core/daily-discovery.js';
 import { DeadTrackMonitorService } from './core/dead-track-monitor.js';
@@ -75,6 +76,7 @@ export interface ServerBundle {
   smartPlaylistService: SmartPlaylistService;
   localFolderService: LocalMusicFolderService;
   dailyDiscoveryService: DailyDiscoveryService;
+  aiCuratorService: AiCuratorService;
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<ServerBundle> {
@@ -104,6 +106,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     playlistTransferService,
   );
   const dailyDiscoveryService = new DailyDiscoveryService(ctx, adapters, syncService);
+  const aiCuratorService = new AiCuratorService(
+    ctx,
+    adapters,
+    syncService,
+    dailyDiscoveryService,
+  );
   const scheduler = new SyncScheduler(
     ctx,
     syncService,
@@ -179,7 +187,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     playlistTransferService,
   );
   registerSmartPlaylistRoutes(app, ctx, adapters, syncService, smartPlaylistService, scheduler);
-  registerDailyDiscoveryRoutes(app, dailyDiscoveryService, scheduler);
+  registerDailyDiscoveryRoutes(app, dailyDiscoveryService, scheduler, aiCuratorService);
   registerInsightsRoutes(app, ctx, adapters, syncService, playlistTransferService);
   registerTransferRoutes(app, playlistTransferService);
   registerJobRoutes(app);
@@ -223,5 +231,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     smartPlaylistService,
     localFolderService,
     dailyDiscoveryService,
+    aiCuratorService,
   };
 }

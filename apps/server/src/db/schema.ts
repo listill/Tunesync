@@ -308,3 +308,18 @@ export const artistDiscoveryCache = sqliteTable('artist_discovery_cache', {
   payloadJson: text('payload_json').notNull(),
   fetchedAt: integer('fetched_at').notNull(),
 });
+
+export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  tasteAnalysis: text('taste_analysis').notNull().default(''),
+  modelName: text('model_name').notNull().default(''),
+  filtersJson: text('filters_json').notNull().default('{}'),
+  requestedCount: integer('requested_count').notNull().default(20),
+  verifiedCount: integer('verified_count').notNull().default(0),
+  droppedUnverifiedCount: integer('dropped_unverified_count').notNull().default(0),
+  tracksJson: text('tracks_json').notNull().default('[]'),
+  exportedTargetsJson: text('exported_targets_json').notNull().default('[]'),
+  createdAt: integer('created_at').notNull(),
+});

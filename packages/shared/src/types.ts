@@ -1578,3 +1578,70 @@ export interface DailyDiscoveryHistoryResponseDto {
   matchedTracks?: DailyDiscoveryTrackDto[];
   totalRuns: number;
 }
+
+// AI Taste Curator / Mood & Era Playlist Discovery DTOs (requires external Cloud LLM)
+export type AiCuratorVersionPref = 'STUDIO' | 'LIVE' | 'DJ_REMIX' | 'ACOUSTIC' | 'ANY';
+export type AiCuratorLibraryBlend = 'close' | 'balanced' | 'adventurous';
+
+export interface AiCuratorFiltersDto {
+  languages: string[];
+  eras: string[];
+  genres: string[];
+  moods: string[];
+  versionPref: AiCuratorVersionPref;
+  libraryBlend: AiCuratorLibraryBlend;
+  excludeLibrary: boolean;
+  trackCount: number;
+  customPrompt?: string;
+}
+
+export interface AiCuratedTrackDto {
+  id: string;
+  position: number;
+  title: string;
+  artists: string[];
+  album?: string | null;
+  durationMs?: number | null;
+  isrc?: string | null;
+  coverUrl?: string | null;
+  previewUrl?: string | null;
+  reason: string;
+  eraTag?: string | null;
+  genreTag?: string | null;
+  platformLinks: Partial<Record<Platform, DailyDiscoveryTrackLinkDto>>;
+}
+
+export interface AiCuratedExportRecordDto {
+  accountId: string;
+  platform: Platform;
+  accountName?: string;
+  playlistId: string;
+  playlistName: string;
+  addedCount: number;
+  notFoundCount: number;
+  exportedAt: number;
+}
+
+export interface AiCuratedPlaylistDto {
+  id: string;
+  title: string;
+  description: string;
+  tasteAnalysis: string;
+  modelName: string;
+  filters: AiCuratorFiltersDto;
+  requestedCount: number;
+  verifiedCount: number;
+  droppedUnverifiedCount: number;
+  tracks: AiCuratedTrackDto[];
+  exportedTargets: AiCuratedExportRecordDto[];
+  createdAt: number;
+}
+
+export interface AiCuratorStatusDto {
+  cloudReady: boolean;
+  cloudModel: string | null;
+  cloudBaseUrl: string | null;
+  totalLibraryTracks: number;
+  topArtists: string[];
+  languageSummary: string;
+}

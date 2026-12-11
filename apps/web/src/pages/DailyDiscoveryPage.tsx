@@ -22,6 +22,7 @@ import {
   Star,
   Trash2,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -36,6 +37,7 @@ import type {
   PlaylistSummary,
 } from '@tunesync/shared';
 import { api } from '../api';
+import { AiCuratorTab } from '../components/AiCuratorTab';
 import { PlatformBadge, formatDuration } from '../components/Badges';
 import {
   Button,
@@ -67,7 +69,7 @@ function formatRunDateTime(ts: number): string {
   });
 }
 
-type DiscoveryTab = 'today' | 'artists' | 'settings';
+type DiscoveryTab = 'today' | 'curator' | 'artists' | 'settings';
 
 function isWritableMusicAccount(acc: PlatformAccountDto): boolean {
   if (acc.platform === 'bilibili' || acc.platform === 'youtube') return false;
@@ -699,6 +701,11 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
             badge: runs.length || undefined,
           },
           {
+            value: 'curator',
+            label: t('dailyDiscovery.tabCurator'),
+            icon: Wand2,
+          },
+          {
             value: 'artists',
             label: t('dailyDiscovery.tabArtists'),
             icon: Users,
@@ -930,6 +937,20 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
             </Card>
           )}
         </div>
+      ) : subTab === 'curator' ? (
+        <AiCuratorTab
+          writableAccounts={writableAccounts}
+          onNotify={onNotify}
+          onBlockTrack={async (title, artist) => {
+            try {
+              const res = await api.blockDailyDiscoveryTrack(title, artist);
+              setConfig((prev) => (prev ? { ...res.config, nextRunAt: prev.nextRunAt } : null));
+              onNotify(t('dailyDiscovery.trackBlockedMsg', { title }));
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : String(err), true);
+            }
+          }}
+        />
       ) : subTab === 'artists' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Top Library Artists Affinity List */}

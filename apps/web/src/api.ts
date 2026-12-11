@@ -1,5 +1,9 @@
 import type {
   AccountRetryNotFoundResultDto,
+  AiCuratedExportRecordDto,
+  AiCuratedPlaylistDto,
+  AiCuratorFiltersDto,
+  AiCuratorStatusDto,
   AiSettings,
   AuthStatusDto,
   AutoBackupRunRecord,
@@ -1523,6 +1527,50 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+
+  // AI Taste Curator (inside Daily Discovery, Cloud LLM required)
+  getAiCuratorStatus: () => request<AiCuratorStatusDto>('/api/daily-discovery/curator/status'),
+  getAiCuratorHistory: (limit = 30) =>
+    request<{ playlists: AiCuratedPlaylistDto[] }>(
+      `/api/daily-discovery/curator/history?limit=${limit}`,
+    ),
+  generateAiCuratedPlaylist: (body: Partial<AiCuratorFiltersDto>) =>
+    requestAsync<AiCuratedPlaylistDto>('/api/daily-discovery/curator/generate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  exportAiCuratedPlaylist: (
+    curatedId: string,
+    body: {
+      accountId: string;
+      playlistName?: string;
+      existingEmptyPlaylistId?: string;
+      existingEmptyPlaylistName?: string;
+    },
+  ) =>
+    requestAsync<{ record: AiCuratedExportRecordDto; playlist: AiCuratedPlaylistDto }>(
+      `/api/daily-discovery/curator/${encodeURIComponent(curatedId)}/export`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  saveAiCuratedTrack: (
+    curatedId: string,
+    trackId: string,
+    body: { accountId: string; playlistId: string; playlistName?: string },
+  ) =>
+    request<{ matchedPlatformTrackId: string; playlistName: string }>(
+      `/api/daily-discovery/curator/${encodeURIComponent(curatedId)}/tracks/${encodeURIComponent(trackId)}/save`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteAiCuratedPlaylist: (curatedId: string) =>
+    request<{ ok: boolean }>(`/api/daily-discovery/curator/${encodeURIComponent(curatedId)}`, {
+      method: 'DELETE',
+    }),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

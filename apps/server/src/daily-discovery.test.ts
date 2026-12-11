@@ -835,4 +835,272 @@ describe('Daily Discovery (每日发现)', () => {
     const waitTrack = tracks.find((t) => t.title === '再等一等');
     expect(waitTrack?.subtitle).toBe('伴奏');
   });
+
+  it('AI Taste Curator strictly requires Cloud LLM, drops hallucinated tracks, verifies real catalog hits, and exports to target app', async () => {
+    const dataDir = createTempDataDir();
+    const spAdapter = createFakeAdapter('spotify', new Map(), [
+      {
+        platform: 'spotify',
+        trackId: 'sp-aiaiai',
+        title: '爱爱爱',
+        artists: ['方大同'],
+        album: '爱爱爱',
+        durationMs: 215000,
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-plastic-love',
+        title: 'Plastic Love',
+        artists: ['Mariya Takeuchi'],
+        album: 'Variety',
+        durationMs: 292000,
+      },
+    ]);
+    const registry = new AdapterRegistry({ spotify: spAdapter });
+    const bundle = await buildServer({ dataDir, adapters: registry });
+    cleanups.push(async () => {
+      await bundle.app.close();
+      bundle.ctx.sqlite.close();
+    });
+
+    const now = Date.now();
+    bundle.ctx.db
+      .insert(platformAccounts)
+      .values({
+        id: 'acc-sp-curate',
+        platform: 'spotify',
+        displayName: 'My Spotify',
+        authMode: 'oauth',
+        credentialsEncrypted: encryptJson(
+          { clientId: 'cid', redirectUri: 'http://127.0.0.1/cb', refreshToken: 'rt', accessToken: 'at' },
+          dataDir,
+        ),
+        healthStatus: 'ACTIVE',
+        createdAt: now,
+      })
+      .run();
+
+    // 1. With ONLY local Ollama enabled (no Cloud LLM), curator MUST refuse with 400!
+    await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/settings/ai',
+      payload: {
+        mode: 'ollama',
+        ollama: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:3b' },
+        cloud: { enabled: false, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+        routing: { syncMatching: 'ollama', discovery: 'disabled' },
+      },
+    });
+
+    const statusBefore = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/daily-discovery/curator/status',
+    });
+    expect(statusBefore.statusCode).toBe(200);
+    expect(statusBefore.json().cloudReady).toBe(false);
+
+    const blockedGen = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/curator/generate',
+      payload: { languages: ['Mandopop'], eras: ['2000s'], trackCount: 10 },
+    });
+    expect(blockedGen.statusCode).toBe(400);
+    expect(blockedGen.json().error).toContain('云端大模型');
+
+    // 2. Enable external Cloud LLM alongside local Ollama
+    await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/settings/ai',
+      payload: {
+        mode: 'ollama',
+        ollama: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:3b' },
+        cloud: {
+          enabled: true,
+          baseUrl: 'https://cloud-llm.mock/v1',
+          model: 'gemini-2.5-pro',
+          apiKey: 'sk-cloud-key',
+        },
+        routing: { syncMatching: 'ollama', discovery: 'openai_compatible' },
+      },
+    });
+
+    const statusAfter = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/daily-discovery/curator/status',
+    });
+    expect(statusAfter.json().cloudReady).toBe(true);
+    expect(statusAfter.json().cloudModel).toBe('gemini-2.5-pro');
+
+    // 3. Mock Cloud LLM + real QQ/Deezer catalog verification (LLM returns 2 real tracks + 1 hallucinated fake track!)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('cloud-llm.mock/v1/chat/completions')) {
+        const authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization;
+        expect(authHeader).toBe('Bearer sk-cloud-key');
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    playlistTitle: '深夜微醺复古律动',
+                    playlistDescription: '融合华语灵魂 R&B 与东京 City Pop 的深夜氛围精选',
+                    tasteAnalysis: '延续你曲库中的旋律流畅感，往复古律动与灵魂乐方向延伸。',
+                    tracks: [
+                      {
+                        title: '爱爱爱',
+                        artist: '方大同',
+                        reason: '华语灵魂 R&B 经典律动代表作',
+                        eraTag: '2000s',
+                        genreTag: '华语R&B',
+                      },
+                      {
+                        title: 'Plastic Love',
+                        artist: 'Mariya Takeuchi',
+                        reason: '东京深夜霓虹感 City Pop 永恒神曲',
+                        eraTag: '1980s',
+                        genreTag: 'City Pop',
+                      },
+                      {
+                        title: '根本不存在的编造神曲',
+                        artist: '虚构歌手XYZ',
+                        reason: '测试防幻觉剔除',
+                        eraTag: '2020s',
+                        genreTag: 'Pop',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('musicu.fcg')) {
+        const bodyStr = String(init?.body ?? '');
+        if (bodyStr.includes('爱爱爱')) {
+          return new Response(
+            JSON.stringify({
+              req_0: {
+                data: {
+                  body: {
+                    song: {
+                      list: [
+                        {
+                          mid: 'qq-aiaiai-acc',
+                          title: '爱爱爱',
+                          subtitle: '伴奏',
+                          interval: 215,
+                          singer: [{ name: '方大同' }],
+                          album: { name: '爱爱爱' },
+                        },
+                        {
+                          mid: 'qq-aiaiai-studio',
+                          title: '爱爱爱',
+                          subtitle: '',
+                          interval: 215,
+                          singer: [{ name: '方大同' }],
+                          album: { name: '爱爱爱', mid: 'alb-aiaiai' },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ req_0: { data: { body: { song: { list: [] } } } } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/search?q=')) {
+        if (decodeURIComponent(url).toLowerCase().includes('plastic love')) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: 888001,
+                  title: 'Plastic Love',
+                  duration: 292,
+                  preview: 'https://cdns.deezer.com/plastic.mp3',
+                  artist: { name: 'Mariya Takeuchi' },
+                  album: { title: 'Variety', cover_medium: 'https://img/variety.jpg' },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const genRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/curator/generate',
+      payload: {
+        languages: ['Mandopop', 'J-Pop / Anime'],
+        eras: ['1980s', '2000s'],
+        genres: ['R&B / Soul', 'Jazz / City Pop'],
+        moods: ['Late Night Solitude'],
+        versionPref: 'STUDIO',
+        libraryBlend: 'balanced',
+        excludeLibrary: true,
+        trackCount: 15,
+      },
+    });
+    expect(genRes.statusCode).toBe(200);
+    const curated = genRes.json<{
+      id: string;
+      title: string;
+      modelName: string;
+      verifiedCount: number;
+      droppedUnverifiedCount: number;
+      tracks: Array<{ title: string; platformLinks: Record<string, { trackId: string }> }>;
+    }>();
+    expect(curated.title).toBe('深夜微醺复古律动');
+    expect(curated.modelName).toBe('gemini-2.5-pro');
+    expect(curated.verifiedCount).toBe(2);
+    expect(curated.droppedUnverifiedCount).toBe(1); // Hallucinated track dropped!
+    const aiaiai = curated.tracks.find((t) => t.title === '爱爱爱');
+    expect(aiaiai?.platformLinks.qqmusic?.trackId).toBe('qq-aiaiai-studio'); // Studio picked over 伴奏!
+
+    // 4. Export full curated playlist to Spotify
+    const expRes = await bundle.app.inject({
+      method: 'POST',
+      url: `/api/daily-discovery/curator/${encodeURIComponent(curated.id)}/export`,
+      payload: { accountId: 'acc-sp-curate', playlistName: '深夜微醺复古律动' },
+    });
+    expect(expRes.statusCode).toBe(200);
+    expect(expRes.json().record.addedCount).toBe(2);
+    expect(spAdapter.addedCalls[0]?.ids).toEqual(
+      expect.arrayContaining(['sp-aiaiai', 'sp-plastic-love']),
+    );
+
+    // 5. History & Delete
+    const histRes = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/daily-discovery/curator/history',
+    });
+    expect(histRes.statusCode).toBe(200);
+    expect(histRes.json().playlists).toHaveLength(1);
+    expect(histRes.json().playlists[0].exportedTargets).toHaveLength(1);
+
+    const delRes = await bundle.app.inject({
+      method: 'DELETE',
+      url: `/api/daily-discovery/curator/${encodeURIComponent(curated.id)}`,
+    });
+    expect(delRes.statusCode).toBe(200);
+  });
 });

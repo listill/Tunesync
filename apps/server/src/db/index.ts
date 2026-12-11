@@ -322,6 +322,24 @@ CREATE TABLE IF NOT EXISTS artist_discovery_cache (
   payload_json TEXT NOT NULL,
   fetched_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ai_curated_playlists (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  taste_analysis TEXT NOT NULL DEFAULT '',
+  model_name TEXT NOT NULL DEFAULT '',
+  filters_json TEXT NOT NULL DEFAULT '{}',
+  requested_count INTEGER NOT NULL DEFAULT 20,
+  verified_count INTEGER NOT NULL DEFAULT 0,
+  dropped_unverified_count INTEGER NOT NULL DEFAULT 0,
+  tracks_json TEXT NOT NULL DEFAULT '[]',
+  exported_targets_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_curated_playlists_created
+  ON ai_curated_playlists(created_at DESC);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

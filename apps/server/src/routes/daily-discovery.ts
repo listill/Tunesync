@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { runMaybeAsync } from '../core/async-jobs.js';
+import { AiCuratorService } from '../core/ai-curator.js';
 import {
   DailyDiscoveryError,
   type DailyDiscoveryService,
@@ -74,10 +75,30 @@ const BlockTrackBodySchema = z.object({
   artist: z.string().default(''),
 });
 
+const CuratorGenerateSchema = z.object({
+  languages: z.array(z.string().max(40)).max(8).default([]),
+  eras: z.array(z.string().max(40)).max(8).default([]),
+  genres: z.array(z.string().max(40)).max(10).default([]),
+  moods: z.array(z.string().max(40)).max(8).default([]),
+  versionPref: z.enum(['STUDIO', 'LIVE', 'DJ_REMIX', 'ACOUSTIC', 'ANY']).default('STUDIO'),
+  libraryBlend: z.enum(['close', 'balanced', 'adventurous']).default('balanced'),
+  excludeLibrary: z.boolean().default(true),
+  trackCount: z.number().int().min(8).max(40).default(20),
+  customPrompt: z.string().max(400).optional(),
+});
+
+const CuratorExportSchema = z.object({
+  accountId: z.string().min(1),
+  playlistName: z.string().max(120).optional(),
+  existingEmptyPlaylistId: z.string().optional(),
+  existingEmptyPlaylistName: z.string().max(200).optional(),
+});
+
 export function registerDailyDiscoveryRoutes(
   app: FastifyInstance,
   dailyDiscoveryService: DailyDiscoveryService,
   scheduler: SyncScheduler,
+  aiCuratorService?: AiCuratorService,
 ): void {
   app.get('/api/daily-discovery/config', async () => {
     const config = dailyDiscoveryService.getConfig();
@@ -286,4 +307,83 @@ export function registerDailyDiscoveryRoutes(
       });
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // AI Taste Curator / Mood & Era Playlist Discovery (strictly requires Cloud LLM)
+  // ---------------------------------------------------------------------------
+  if (aiCuratorService) {
+    app.get('/api/daily-discovery/curator/status', async () => {
+      return aiCuratorService.getStatus();
+    });
+
+    app.get('/api/daily-discovery/curator/history', async (req) => {
+      const query = req.query as { limit?: string };
+      const limit = query.limit ? Number(query.limit) : 30;
+      return { playlists: aiCuratorService.listHistory(limit) };
+    });
+
+    app.post('/api/daily-discovery/curator/generate', async (req, reply) => {
+      const parsed = CuratorGenerateSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'AI 灵感歌单参数无效' });
+      }
+      // Check Cloud LLM availability synchronously before kicking off async job so user gets instant 400
+      if (!aiCuratorService.getStatus().cloudReady) {
+        return reply.code(400).send({
+          error:
+            '「AI 灵感歌单」强制要求启用外部云端大模型（OpenAI 兼容 API），请先前往「系统设置 -> AI 设置」开启并配置云端大模型后再使用。',
+        });
+      }
+      return runMaybeAsync(req, reply, 'daily-discovery:curator-generate', async () =>
+        aiCuratorService.generateCuratedPlaylist(parsed.data),
+      );
+    });
+
+    app.post('/api/daily-discovery/curator/:id/export', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const parsed = CuratorExportSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: '导出参数无效，请选择目标音乐账号' });
+      }
+      return runMaybeAsync(req, reply, 'daily-discovery:curator-export', async () =>
+        aiCuratorService.exportToTarget({
+          curatedId: id,
+          ...parsed.data,
+        }),
+      );
+    });
+
+    app.post('/api/daily-discovery/curator/:id/tracks/:trackId/save', async (req, reply) => {
+      const { id, trackId } = req.params as { id: string; trackId: string };
+      const parsed = SaveTrackSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: '请选择要收藏到的目标账号与歌单' });
+      }
+      try {
+        return await aiCuratorService.saveCuratedTrackToPlaylist({
+          curatedId: id,
+          trackId,
+          accountId: parsed.data.accountId,
+          playlistId: parsed.data.playlistId,
+          playlistName: parsed.data.playlistName,
+        });
+      } catch (err) {
+        if (err instanceof DailyDiscoveryError) {
+          return reply.code(err.statusCode).send({ error: err.message });
+        }
+        return reply.code(502).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
+
+    app.delete('/api/daily-discovery/curator/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const deleted = aiCuratorService.deletePlaylist(id);
+      if (!deleted) {
+        return reply.code(404).send({ error: '未找到该 AI 灵感歌单记录' });
+      }
+      return { ok: true };
+    });
+  }
 }
