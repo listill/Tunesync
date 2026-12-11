@@ -347,6 +347,119 @@ describe('Async Job Polling & 504 Gateway Timeout Resilience', () => {
     expect(tracks).toHaveLength(totalSongs);
     expect(tracks[0]?.trackId).toBe('qqmid_0');
     expect(tracks[2349]?.trackId).toBe('qqmid_2349');
-    expect(requestedBegins).toEqual([0, 1000, 2000]);
+    expect(requestedBegins).toEqual([0, 500, 1000, 1500, 2000]);
+  });
+
+  it('rescues QQ Music personal playlists truncated at 1,000 tracks via fcg_ucc songids and CgiGetTrackInfo', async () => {
+    const totalSongs = 1350;
+    const allIds = Array.from({ length: totalSongs }, (_, i) => 100_000 + i);
+    const hydratedBatches: number[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (urlStr.includes('fcg_ucc_getcdinfo_byids_cp.fcg')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            cdlist: [
+              {
+                total_song_num: totalSongs,
+                songnum: totalSongs,
+                songids: allIds.join(','),
+                songtypes: allIds.map(() => 0).join(','),
+                songlist: [
+                  {
+                    songid: allIds[0],
+                    songmid: 'qqmid_0',
+                    songname: 'Song 0',
+                    singer: [{ name: 'Singer 0' }],
+                    albumname: 'Album 0',
+                    interval: 210,
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        req_0?: {
+          method?: string;
+          param?: { song_begin?: number; song_num?: number; ids?: number[] };
+        };
+      };
+
+      if (body.req_0?.method === 'CgiGetTrackInfo') {
+        const ids = body.req_0.param?.ids ?? [];
+        hydratedBatches.push(ids.length);
+        const tracks = ids.map((id) => {
+          const idx = id - 100_000;
+          return {
+            id,
+            mid: `qqmid_${idx}`,
+            name: `Song ${idx}`,
+            singer: [{ name: `Singer ${idx}` }],
+            album: { name: `Album ${idx}` },
+            interval: 210,
+          };
+        });
+        return new Response(
+          JSON.stringify({ req_0: { code: 0, data: { tracks } } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      // Simulate uniform_get_Dissinfo hard-capping a private "我喜欢" playlist at 1,000 songs
+      // and even misreporting total_song_num as 1,000!
+      const begin = body.req_0?.param?.song_begin ?? 0;
+      const num = body.req_0?.param?.song_num ?? 500;
+      const cappedEnd = Math.min(1000, begin + num);
+      const songlist = [];
+      for (let i = begin; i < cappedEnd; i++) {
+        songlist.push({
+          id: allIds[i],
+          mid: `qqmid_${i}`,
+          name: `Song ${i}`,
+          singer: [{ name: `Singer ${i}` }],
+          album: { name: `Album ${i}` },
+          interval: 210,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          req_0: {
+            code: 0,
+            data: {
+              total_song_num: 1000,
+              dirinfo: { songnum: 1000, dirid: 201 },
+              hasmore: cappedEnd < 1000 ? 1 : 0,
+              songlist,
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const adapter = new QQMusicAdapter();
+    const account: AccountContext<QQMusicCredentials> = {
+      id: 'qq-fav-truncated',
+      platform: 'qqmusic',
+      displayName: 'QQ Fav',
+      storefront: 'cn',
+      authMode: 'cookie',
+      credentials: { mode: 'cookie', cookie: 'uin=123456; qm_keyst=testkey' },
+    };
+
+    const tracks = await adapter.getPlaylistTracks(account, '2752689146');
+    expect(tracks).toHaveLength(totalSongs);
+    expect(tracks[0]?.trackId).toBe('qqmid_0');
+    expect(tracks[999]?.trackId).toBe('qqmid_999');
+    expect(tracks[1000]?.trackId).toBe('qqmid_1000');
+    expect(tracks[1349]?.trackId).toBe('qqmid_1349');
+    expect(hydratedBatches).toEqual([100, 100, 100, 50]);
   });
 });

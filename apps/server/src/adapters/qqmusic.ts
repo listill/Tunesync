@@ -179,6 +179,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
   );
   private readonly songMetaByMid = new Map<string, { songId: number; songType: number }>();
   private readonly dirIdByTid = new Map<string, number>();
+  private readonly expectedCountByTid = new Map<string, number>();
 
   private cacheRawSongs(songs: QQRawSong[]): void {
     for (const raw of songs) {
@@ -443,6 +444,9 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       if (tid && tid !== '0' && Number.isFinite(dirid) && dirid > 0) {
         this.dirIdByTid.set(`${uin}:${tid}`, dirid);
       }
+      if (tid && tid !== '0' && typeof item.song_cnt === 'number' && item.song_cnt > 0) {
+        this.expectedCountByTid.set(`${uin}:${tid}`, item.song_cnt);
+      }
     }
     return list
       .filter((item) => item.tid && String(item.tid) !== '0')
@@ -531,21 +535,72 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
     return computeTrackListFingerprint(tracks.map((t) => t.trackId));
   }
 
+  private async fetchTracksBySongIds(
+    creds: QQMusicCredentials,
+    entries: Array<{ id: number; type: number }>,
+  ): Promise<QQRawSong[]> {
+    const out: QQRawSong[] = [];
+    const batchSize = 100;
+    for (let i = 0; i < entries.length; i += batchSize) {
+      const chunk = entries.slice(i, i + batchSize);
+      const res = await this.postMusicu<{
+        req_0?: {
+          code?: number;
+          data?: { tracks?: QQRawSong[] };
+        };
+      }>(creds, {
+        req_0: {
+          module: 'music.trackInfo.UniformRuleCtrl',
+          method: 'CgiGetTrackInfo',
+          param: {
+            ids: chunk.map((e) => e.id),
+            types: chunk.map((e) => e.type),
+          },
+        },
+      });
+      const tracks = res.req_0?.data?.tracks;
+      if (Array.isArray(tracks) && tracks.length > 0) {
+        out.push(...tracks);
+      }
+    }
+    return out;
+  }
+
   async getPlaylistTracks(
     account: AccountContext<QQMusicCredentials>,
     playlistId: string,
   ): Promise<CanonicalTrack[]> {
     const dissid = extractQQPlaylistId(playlistId);
     const creds = account.credentials;
-    const pageSize = 1000;
+    const uin = resolveUin(creds);
+    const pageSize = 500;
     const maxPages = 100;
+    const expectedCountHint = this.expectedCountByTid.get(`${uin}:${dissid}`) ?? 0;
+
+    const allRawSongs: QQRawSong[] = [];
+    const seenKeys = new Set<string>();
+    const seenNumericIds = new Set<number>();
+
+    const pushSong = (s: QQRawSong): boolean => {
+      const dedupKey = String(s.mid || s.songmid || s.id || s.songid || '').trim();
+      const numericId = Number(s.id ?? s.songid ?? 0);
+      if (dedupKey && seenKeys.has(dedupKey)) return false;
+      if (Number.isFinite(numericId) && numericId > 0 && seenNumericIds.has(numericId)) {
+        return false;
+      }
+      if (dedupKey) seenKeys.add(dedupKey);
+      if (Number.isFinite(numericId) && numericId > 0) seenNumericIds.add(numericId);
+      allRawSongs.push(s);
+      return true;
+    };
+
+    let totalSongNum = expectedCountHint;
+    let resolvedDirId = this.dirIdByTid.get(`${uin}:${dissid}`) ?? 0;
+    let stage1Error: unknown = null;
 
     // 1. Try modern musicu endpoint with full pagination (supports >1,000 tracks cleanly)
-    const allRawSongs: QQRawSong[] = [];
     try {
-      const seenKeys = new Set<string>();
       let songBegin = 0;
-      let totalSongNum = 0;
 
       for (let page = 0; page < maxPages; page++) {
         const musicuRes = await this.postMusicu<{
@@ -553,7 +608,8 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
             code?: number;
             data?: {
               total_song_num?: number;
-              dirinfo?: { songnum?: number };
+              hasmore?: number;
+              dirinfo?: { songnum?: number; dirid?: number };
               songlist?: QQRawSong[];
             };
           };
@@ -566,6 +622,8 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
               enc_host_uin: '',
               tag: 1,
               userinfo: 1,
+              onlysonglist: page > 0 ? 1 : 0,
+              orderlist: 1,
               song_begin: songBegin,
               song_num: pageSize,
             },
@@ -573,9 +631,16 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
         });
 
         const data = musicuRes.req_0?.data;
-        const reportedTotal = Number(data?.total_song_num ?? data?.dirinfo?.songnum ?? 0);
-        if (Number.isFinite(reportedTotal) && reportedTotal > totalSongNum) {
+        const reportedTotal = Math.max(
+          Number(data?.total_song_num ?? 0) || 0,
+          Number(data?.dirinfo?.songnum ?? 0) || 0,
+        );
+        if (reportedTotal > totalSongNum) {
           totalSongNum = reportedTotal;
+        }
+        const dirIdFromResp = Number(data?.dirinfo?.dirid ?? 0);
+        if (Number.isFinite(dirIdFromResp) && dirIdFromResp > 0) {
+          resolvedDirId = dirIdFromResp;
         }
 
         const pageSongs = data?.songlist;
@@ -585,13 +650,7 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
 
         let addedThisPage = 0;
         for (const s of pageSongs) {
-          const dedupKey = String(s.mid || s.songmid || s.id || s.songid || '');
-          if (dedupKey) {
-            if (seenKeys.has(dedupKey)) continue;
-            seenKeys.add(dedupKey);
-          }
-          allRawSongs.push(s);
-          addedThisPage += 1;
+          if (pushSong(s)) addedThisPage += 1;
         }
 
         songBegin += pageSongs.length;
@@ -600,89 +659,188 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
         if (addedThisPage === 0) {
           break;
         }
-        if (totalSongNum > 0) {
-          if (songBegin >= totalSongNum) break;
-        } else if (pageSongs.length < pageSize) {
-          break;
+        const hasMore = data?.hasmore === 1;
+        if (!hasMore) {
+          if (totalSongNum > 0) {
+            if (songBegin >= totalSongNum) break;
+          } else if (pageSongs.length < pageSize) {
+            break;
+          }
         }
-      }
-
-      if (allRawSongs.length > 0) {
-        this.cacheRawSongs(allRawSongs);
-        return allRawSongs.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
       }
     } catch (err) {
-      // Only fall back to legacy web endpoint if the very first page failed
-      if (allRawSongs.length > 0) {
-        throw err;
-      }
+      stage1Error = err;
     }
 
-    // 2. Fallback to classic web playlist endpoint (also supports song_begin / song_num pagination)
-    const fallbackSongs: QQRawSong[] = [];
-    const fallbackSeen = new Set<string>();
-    let fbBegin = 0;
-    let fbTotal = 0;
+    // 2. Truncation rescue & classic fallback:
+    // Some QQ Music personal playlists (e.g. "我喜欢" / dirid=201 with >1,000 songs) may truncate
+    // uniform_get_Dissinfo at 1,000 tracks. Whenever Stage 1 returned 0 songs, fewer than reported/hinted
+    // total, or stopped right on the suspicious 1,000 boundary, consult fcg_ucc_getcdinfo_byids_cp.fcg
+    // (which exposes the complete `songids` + `songtypes` list) and hydrate any missing tracks via
+    // CgiGetTrackInfo, with CgiGetDiss as an additional continuation fallback.
+    const needsRescue =
+      allRawSongs.length === 0 ||
+      (totalSongNum > 0 && allRawSongs.length < totalSongNum) ||
+      allRawSongs.length === 1000;
 
-    for (let page = 0; page < maxPages; page++) {
-      await this.limiter.wait();
-      const url = new URL('https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg');
-      url.searchParams.set('type', '1');
-      url.searchParams.set('json', '1');
-      url.searchParams.set('utf8', '1');
-      url.searchParams.set('onlysong', '0');
-      url.searchParams.set('disstid', dissid);
-      url.searchParams.set('song_begin', String(fbBegin));
-      url.searchParams.set('song_num', String(pageSize));
-      url.searchParams.set('format', 'json');
-      url.searchParams.set('inCharset', 'utf8');
-      url.searchParams.set('outCharset', 'utf-8');
+    if (needsRescue) {
+      try {
+        let fbBegin = 0;
+        let fbTotal = totalSongNum;
+        let allSongIdEntries: Array<{ id: number; type: number }> = [];
+        const probeOnlyFirstCall = allRawSongs.length > 0;
 
-      const res = await fetchWithRetry(url, { headers: this.buildHeaders(creds) });
-      if (!res.ok) {
-        if (fallbackSongs.length > 0) break;
-        throw new Error(`拉取 QQ 音乐歌单 ${dissid} 失败 HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as {
-        code?: number;
-        cdlist?: Array<{ total_song_num?: number; songnum?: number; songlist?: QQRawSong[] }>;
-      };
-      if (json.code && json.code !== 0) {
-        if (fallbackSongs.length > 0) break;
-        throw new Error(`QQ 音乐歌单接口返回错误码 ${json.code}`);
-      }
+        for (let page = 0; page < maxPages; page++) {
+          await this.limiter.wait();
+          const url = new URL('https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg');
+          url.searchParams.set('type', '1');
+          url.searchParams.set('json', '1');
+          url.searchParams.set('utf8', '1');
+          url.searchParams.set('onlysong', '0');
+          url.searchParams.set('disstid', dissid);
+          url.searchParams.set('song_begin', String(fbBegin));
+          url.searchParams.set('song_num', String(probeOnlyFirstCall ? 1 : pageSize));
+          url.searchParams.set('format', 'json');
+          url.searchParams.set('inCharset', 'utf8');
+          url.searchParams.set('outCharset', 'utf-8');
 
-      const cd = json.cdlist?.[0];
-      const reportedTotal = Number(cd?.total_song_num ?? cd?.songnum ?? 0);
-      if (Number.isFinite(reportedTotal) && reportedTotal > fbTotal) {
-        fbTotal = reportedTotal;
-      }
+          const res = await fetchWithRetry(url, { headers: this.buildHeaders(creds) });
+          if (!res.ok) {
+            if (allRawSongs.length > 0) break;
+            throw new Error(`拉取 QQ 音乐歌单 ${dissid} 失败 HTTP ${res.status}`);
+          }
+          const json = (await res.json()) as {
+            code?: number;
+            cdlist?: Array<{
+              total_song_num?: number;
+              songnum?: number;
+              songids?: string;
+              songtypes?: string;
+              songlist?: QQRawSong[];
+            }>;
+          };
+          if (json.code && json.code !== 0) {
+            if (allRawSongs.length > 0) break;
+            throw new Error(`QQ 音乐歌单接口返回错误码 ${json.code}`);
+          }
 
-      const pageSongs = cd?.songlist ?? [];
-      if (pageSongs.length === 0) break;
+          const cd = json.cdlist?.[0];
+          const reportedTotal = Math.max(
+            Number(cd?.total_song_num ?? 0) || 0,
+            Number(cd?.songnum ?? 0) || 0,
+          );
+          if (reportedTotal > fbTotal) {
+            fbTotal = reportedTotal;
+            totalSongNum = Math.max(totalSongNum, reportedTotal);
+          }
 
-      let addedThisPage = 0;
-      for (const s of pageSongs) {
-        const dedupKey = String(s.mid || s.songmid || s.id || s.songid || '');
-        if (dedupKey) {
-          if (fallbackSeen.has(dedupKey)) continue;
-          fallbackSeen.add(dedupKey);
+          if (page === 0 && typeof cd?.songids === 'string' && cd.songids.trim()) {
+            const rawIds = cd.songids
+              .split(',')
+              .map((v) => Number(v.trim()))
+              .filter((n) => Number.isFinite(n) && n > 0);
+            const rawTypes =
+              typeof cd.songtypes === 'string'
+                ? cd.songtypes.split(',').map((v) => Number(v.trim()) || 0)
+                : [];
+            allSongIdEntries = rawIds.map((id, idx) => ({
+              id,
+              type: rawTypes[idx] ?? 0,
+            }));
+            if (allSongIdEntries.length > totalSongNum) {
+              totalSongNum = allSongIdEntries.length;
+              fbTotal = Math.max(fbTotal, allSongIdEntries.length);
+            }
+          }
+
+          const pageSongs = cd?.songlist ?? [];
+          let addedThisPage = 0;
+          for (const s of pageSongs) {
+            if (pushSong(s)) addedThisPage += 1;
+          }
+
+          if (probeOnlyFirstCall) {
+            break;
+          }
+          if (pageSongs.length === 0) break;
+          fbBegin += pageSongs.length;
+          if (addedThisPage === 0) break;
+          if (fbTotal > 0) {
+            if (fbBegin >= fbTotal) break;
+          } else if (pageSongs.length < pageSize) {
+            break;
+          }
         }
-        fallbackSongs.push(s);
-        addedThisPage += 1;
+
+        // Hydrate any songids beyond what songlist returned (bypasses any 1,000-track songlist cap)
+        if (allSongIdEntries.length > 0) {
+          const missingEntries = allSongIdEntries.filter((e) => !seenNumericIds.has(e.id));
+          if (missingEntries.length > 0) {
+            const hydrated = await this.fetchTracksBySongIds(creds, missingEntries);
+            for (const s of hydrated) {
+              pushSong(s);
+            }
+          }
+        }
+      } catch (err) {
+        if (allRawSongs.length === 0) {
+          throw err;
+        }
       }
 
-      fbBegin += pageSongs.length;
-      if (addedThisPage === 0) break;
-      if (fbTotal > 0) {
-        if (fbBegin >= fbTotal) break;
-      } else if (pageSongs.length < pageSize) {
-        break;
+      // 3. Final continuation fallback via music.srfDissInfo.DissInfo / CgiGetDiss (supports dirid=201)
+      if (totalSongNum > 0 && allRawSongs.length < totalSongNum) {
+        try {
+          let cgiBegin = allRawSongs.length;
+          for (let page = 0; page < maxPages; page++) {
+            const res = await this.postMusicu<{
+              req_0?: {
+                code?: number;
+                data?: {
+                  total_song_num?: number;
+                  hasmore?: number;
+                  dirinfo?: { songnum?: number };
+                  songlist?: QQRawSong[];
+                };
+              };
+            }>(creds, {
+              req_0: {
+                module: 'music.srfDissInfo.DissInfo',
+                method: 'CgiGetDiss',
+                param: {
+                  disstid: Number(dissid),
+                  ...(resolvedDirId > 0 ? { dirid: resolvedDirId } : {}),
+                  song_begin: cgiBegin,
+                  song_num: 300,
+                  tag: true,
+                  userinfo: true,
+                },
+              },
+            });
+            const data = res.req_0?.data;
+            const pageSongs = data?.songlist;
+            if (!Array.isArray(pageSongs) || pageSongs.length === 0) break;
+
+            let addedThisPage = 0;
+            for (const s of pageSongs) {
+              if (pushSong(s)) addedThisPage += 1;
+            }
+            cgiBegin += pageSongs.length;
+            if (addedThisPage === 0) break;
+            if (cgiBegin >= totalSongNum && data?.hasmore !== 1) break;
+          }
+        } catch {
+          // Best-effort continuation; preserve already-collected tracks
+        }
       }
     }
 
-    this.cacheRawSongs(fallbackSongs);
-    return fallbackSongs.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
+    if (allRawSongs.length === 0 && stage1Error) {
+      throw stage1Error;
+    }
+
+    this.cacheRawSongs(allRawSongs);
+    return allRawSongs.map(mapQQSong).filter((t): t is CanonicalTrack => t !== null);
   }
 
   async searchByIsrc(
