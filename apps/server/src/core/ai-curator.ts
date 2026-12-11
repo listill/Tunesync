@@ -396,7 +396,7 @@ export class AiCuratorService {
       status,
       progressMessage: row.progressMessage ?? null,
       errorMessage: row.errorMessage ?? null,
-      title: row.title,
+      title: row.title === 'AI 灵感歌单生成中...' ? '' : row.title,
       description: row.description,
       tasteAnalysis: row.tasteAnalysis,
       modelName: row.modelName,
@@ -930,8 +930,8 @@ export class AiCuratorService {
   ): AiCuratedPlaylistDto {
     const now = Date.now();
     const id = `curate_${crypto.randomBytes(8).toString('hex')}`;
-    const placeholderTitle = 'AI 灵感歌单生成中...';
-    const progressMessage = `正在分析曲库 DNA 并请求云端大模型（${cloud.model}）策划选曲...`;
+    const placeholderTitle = '';
+    const progressMessage = '正在策划歌单曲目...';
     const dto: AiCuratedPlaylistDto = {
       id,
       status: 'GENERATING',
@@ -976,11 +976,14 @@ export class AiCuratorService {
     return dto;
   }
 
-  private updateProgress(id: string, message: string): void {
+  private updateProgress(id: string, message: string, title?: string): void {
     try {
       this.ctx.db
         .update(aiCuratedPlaylists)
-        .set({ progressMessage: message })
+        .set({
+          progressMessage: message,
+          ...(title ? { title } : {}),
+        })
         .where(eq(aiCuratedPlaylists.id, id))
         .run();
     } catch {
@@ -1060,7 +1063,7 @@ export class AiCuratorService {
       const recentExcluded = this.collectExcludedFromCurated(excludeCuratedId);
 
       const dna = this.buildLibraryDna();
-      this.updateProgress(id, `正在调用云端大模型（${cloud.model}）策划选曲...`);
+      this.updateProgress(id, '正在策划歌单曲目...');
 
       const llmResult = await this.callCloudLlmCurator({
         cloud,
@@ -1086,7 +1089,8 @@ export class AiCuratorService {
       let checkedCount = 0;
       this.updateProgress(
         id,
-        `大模型已生成「${llmResult.playlistTitle}」(${totalCandidates} 首候选)，正在核验 ${verifyLabel} (0/${totalCandidates})...`,
+        `正在匹配 ${verifyLabel}（0/${totalCandidates}）`,
+        llmResult.playlistTitle,
       );
 
       const concurrency = verifyPlatforms.some((p) => p !== 'qqmusic' && p !== 'deezer') ? 2 : 4;
@@ -1120,7 +1124,7 @@ export class AiCuratorService {
             if (checkedCount % 4 === 0 || checkedCount === totalCandidates) {
               this.updateProgress(
                 id,
-                `正在核验 ${verifyLabel}（${checkedCount}/${totalCandidates}）· 已通过 ${verifiedItems.length + (outcome.verified ? 1 : 0)} 首...`,
+                `正在匹配 ${verifyLabel}（${checkedCount}/${totalCandidates}）· 已收录 ${verifiedItems.length + (outcome.verified ? 1 : 0)} 首`,
               );
             }
             if (!outcome.verified) {
@@ -1167,7 +1171,7 @@ export class AiCuratorService {
             title: catalog.title,
             artist: catalog.artists.join(' / '),
             reason: 'DUPLICATE_OR_CAP',
-            detail: '上一批灵感歌单刚推荐过（已自动避重）',
+            detail: '上一批已推荐',
           });
           continue;
         }
@@ -1206,7 +1210,7 @@ export class AiCuratorService {
               title: catalog.title,
               artist: catalog.artists.join(' / '),
               reason: 'IN_LIBRARY',
-              detail: '已在你的现有曲库中（已按排除设置跳过）',
+              detail: '已在曲库中',
             });
             continue;
           }
@@ -1238,7 +1242,7 @@ export class AiCuratorService {
 
       if (interleaved.length === 0) {
         throw new DailyDiscoveryError(
-          '大模型生成的候选曲目未能通过真实曲库核验（可能条件过窄或全部已在曲库内），请适当放宽筛选维度后重试。',
+          '当前条件下未匹配到可用曲目，请调整筛选条件后重试。',
           422,
         );
       }
@@ -1425,14 +1429,14 @@ export class AiCuratorService {
     if (targetPlaylistId) {
       if (isProtectedSystemFavoritePlaylist(targetPlaylistId, targetPlaylistName)) {
         throw new DailyDiscoveryError(
-          `安全保护：禁止将 AI 灵感歌单直接写入系统收藏夹「${targetPlaylistName}」，请新建歌单或选择空白普通歌单`,
+          `系统收藏夹「${targetPlaylistName}」不支持直接写入，请新建歌单或选择普通空歌单`,
           400,
         );
       }
       const existingTracks = await adapter.getPlaylistTracks(account, targetPlaylistId);
       if (existingTracks.length > 0) {
         throw new DailyDiscoveryError(
-          `安全保护：歌单「${targetPlaylistName}」已有 ${existingTracks.length} 首歌，为防止歌单污染仅允许写入空歌单（0 首）或自动新建歌单`,
+          `歌单「${targetPlaylistName}」已有 ${existingTracks.length} 首歌，请选择空歌单或新建歌单`,
           400,
         );
       }

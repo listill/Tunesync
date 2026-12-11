@@ -545,7 +545,7 @@ describe('Daily Discovery (每日发现)', () => {
       },
     });
     expect(bindFav.statusCode).toBe(400);
-    expect(bindFav.json().error).toContain('安全保护');
+    expect(bindFav.json().error).toContain('系统收藏夹');
 
     // 8b. Reject non-empty playlist (acc-sp's created daily playlist already has tracks from Day 1!)
     const spCreatedId = createSp.json<{ target: { playlistId: string } }>().target.playlistId;
@@ -560,7 +560,7 @@ describe('Daily Discovery (每日发现)', () => {
       },
     });
     expect(bindNonEmpty.statusCode).toBe(400);
-    expect(bindNonEmpty.json().error).toContain('仅允许绑定空歌单');
+    expect(bindNonEmpty.json().error).toContain('仅支持绑定空歌单');
 
     // 8c. Allow a genuinely empty custom playlist and mark it managedByTunesync=true
     const bindEmptyOk = await bundle.app.inject({

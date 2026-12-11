@@ -384,7 +384,7 @@ export class DailyDiscoveryService {
         const pName = t.playlistName?.trim() || pid;
         if (isProtectedSystemFavoritePlaylist(pid, pName)) {
           throw new DailyDiscoveryError(
-            `安全保护：禁止将系统收藏夹/红心歌单「${pName}」绑定为每日发现推送目标，请新建专属空歌单`,
+            `系统收藏夹「${pName}」不支持设为每日发现目标，请新建专属空歌单`,
             400,
           );
         }
@@ -1727,7 +1727,7 @@ export class DailyDiscoveryService {
           removedCount: 0,
           notFoundCount,
           status: 'FAILED',
-          error: `安全保护：禁止将每日发现推送至系统收藏夹「${activePlaylistName}」，请改用专属日推歌单`,
+          error: `系统收藏夹「${activePlaylistName}」不支持设为每日发现目标，请改用专属日推歌单`,
         };
       }
 
@@ -1749,7 +1749,7 @@ export class DailyDiscoveryService {
             removedCount: 0,
             notFoundCount,
             status: 'FAILED',
-            error: `安全保护：目标歌单「${activePlaylistName}」已有 ${existing.length} 首歌且非 Tunesync 托管歌单，已拒绝覆盖清空，请新建或绑定空歌单`,
+            error: `目标歌单「${activePlaylistName}」已有 ${existing.length} 首歌且非托管歌单，请新建或绑定空歌单`,
           };
         }
       }
@@ -1845,7 +1845,7 @@ export class DailyDiscoveryService {
     }
     if (isProtectedSystemFavoritePlaylist(playlistId, playlistName)) {
       throw new DailyDiscoveryError(
-        `安全保护：禁止将系统收藏夹/红心歌单「${playlistName}」绑定为每日发现目标，请使用「一键新建专属日推歌单」或手动新建普通空歌单`,
+        `系统收藏夹「${playlistName}」不支持设为每日发现目标，请新建专属日推歌单或选择普通空歌单`,
         400,
       );
     }
@@ -1853,7 +1853,7 @@ export class DailyDiscoveryService {
     const existingTracks = await adapter.getPlaylistTracks(account, playlistId);
     if (existingTracks.length > 0) {
       throw new DailyDiscoveryError(
-        `安全保护：歌单「${playlistName}」内已有 ${existingTracks.length} 首歌，为防止原有歌单被污染或误删，每日发现仅允许绑定空歌单（0 首）`,
+        `歌单「${playlistName}」已有 ${existingTracks.length} 首歌，每日发现仅支持绑定空歌单`,
         400,
       );
     }

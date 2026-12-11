@@ -678,6 +678,44 @@ export function AiCuratorTab({
     </div>
   );
 
+  const renderUsedFilters = (f: AiCuratorFiltersDto) => {
+    const rawTags = [
+      ...(f.languages ?? []),
+      ...(f.eras ?? []),
+      ...(f.genres ?? []),
+      ...(f.moods ?? []),
+    ];
+    if (rawTags.length === 0 && !f.customPrompt && !(f.verifyPlatforms?.length)) {
+      return null;
+    }
+    return (
+      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <span className="font-medium text-slate-500 dark:text-zinc-400">
+          {t('aiCurator.usedFiltersLabel')}:
+        </span>
+        {rawTags.map((tag) => {
+          const key = ALL_CHIP_LABEL_MAP.get(tag);
+          return (
+            <span
+              key={tag}
+              className="px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 text-slate-600 dark:text-zinc-300"
+            >
+              {key ? t(key) : tag}
+            </span>
+          );
+        })}
+        {f.verifyPlatforms?.map((plat) => (
+          <PlatformBadge key={plat} platform={plat} />
+        ))}
+        {f.customPrompt && (
+          <span className="px-2 py-0.5 rounded-md bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-900/50 text-blue-700 dark:text-blue-300">
+            "{f.customPrompt}"
+          </span>
+        )}
+      </div>
+    );
+  };
+
   if (loading) {
     return (
       <Card>
@@ -968,19 +1006,17 @@ export function AiCuratorTab({
                 ) : (
                   <Sparkles className="size-3" />
                 )}
-                <span>{pl.title}</span>
-                <span
-                  className={cn(
-                    'text-[11px] font-mono',
-                    active ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
-                  )}
-                >
-                  {isGen
-                    ? `(${t('aiCurator.statusGenerating')})`
-                    : isFail
-                      ? `(${t('aiCurator.statusFailed')})`
-                      : `(${pl.verifiedCount})`}
-                </span>
+                <span>{pl.title || t('aiCurator.pendingTitle')}</span>
+                {!isGen && (
+                  <span
+                    className={cn(
+                      'text-[11px] font-mono',
+                      active ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
+                    )}
+                  >
+                    {isFail ? `(${t('aiCurator.statusFailed')})` : `(${pl.verifiedCount})`}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1001,7 +1037,7 @@ export function AiCuratorTab({
       ) : (
         <Card>
           <CardHeader
-            title={selectedPlaylist.title}
+            title={selectedPlaylist.title || t('aiCurator.pendingTitle')}
             description={selectedPlaylist.description || undefined}
             action={
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1009,18 +1045,13 @@ export function AiCuratorTab({
                   <Sparkles className="size-3" />
                   {selectedPlaylist.modelName}
                 </Pill>
-                {selectedPlaylist.status === 'GENERATING' ? (
-                  <Pill tone="warning">
-                    <Loader2 className="size-3 animate-spin" />
-                    {t('aiCurator.statusGenerating')}
-                  </Pill>
-                ) : selectedPlaylist.status === 'FAILED' ? (
+                {selectedPlaylist.status === 'FAILED' ? (
                   <Pill tone="error">{t('aiCurator.statusFailed')}</Pill>
-                ) : (
+                ) : selectedPlaylist.status !== 'GENERATING' ? (
                   <Pill tone="success">
                     {t('aiCurator.verifiedBadge', { count: selectedPlaylist.verifiedCount })}
                   </Pill>
-                )}
+                ) : null}
                 {selectedPlaylist.droppedUnverifiedCount > 0 && (
                   <button
                     type="button"
@@ -1073,24 +1104,25 @@ export function AiCuratorTab({
           />
 
           {selectedPlaylist.status === 'GENERATING' ? (
-            <CardBody className="py-12 flex flex-col items-center justify-center text-center gap-3">
-              <div className="size-11 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 inline-grid place-items-center">
-                <Loader2 className="size-5 animate-spin" />
-              </div>
-              <div className="space-y-1 max-w-md">
-                <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                  {t('aiCurator.generatingCardTitle')}
+            <div>
+              {(() => {
+                const used = renderUsedFilters(selectedPlaylist.filters);
+                if (!used) return null;
+                return (
+                  <div className="px-5 py-3 bg-slate-50/70 dark:bg-zinc-950/50 border-b border-slate-100 dark:border-zinc-800">
+                    {used}
+                  </div>
+                );
+              })()}
+              <CardBody className="py-10 flex items-center justify-center gap-3">
+                <div className="size-9 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 inline-grid place-items-center shrink-0">
+                  <Loader2 className="size-4 animate-spin" />
                 </div>
-                {selectedPlaylist.progressMessage && (
-                  <p className="text-xs font-medium text-blue-600 dark:text-blue-400">
-                    {selectedPlaylist.progressMessage}
-                  </p>
-                )}
-                <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
-                  {t('aiCurator.generatingCardHint')}
-                </p>
-              </div>
-            </CardBody>
+                <span className="text-sm font-medium text-slate-700 dark:text-zinc-200">
+                  {selectedPlaylist.progressMessage || t('aiCurator.generatingCardTitle')}
+                </span>
+              </CardBody>
+            </div>
           ) : selectedPlaylist.status === 'FAILED' ? (
             <CardBody>
               <AlertBanner
@@ -1175,44 +1207,7 @@ export function AiCuratorTab({
 
           {/* AI Taste Analysis + Saved Filters Summary + One-Click Export Bar */}
           <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-zinc-950/50 border-b border-slate-100 dark:border-zinc-800 space-y-3">
-            {(() => {
-              const f = selectedPlaylist.filters;
-              const rawTags = [
-                ...(f.languages ?? []),
-                ...(f.eras ?? []),
-                ...(f.genres ?? []),
-                ...(f.moods ?? []),
-              ];
-              if (rawTags.length === 0 && !f.customPrompt && !(f.verifyPlatforms?.length)) {
-                return null;
-              }
-              return (
-                <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                  <span className="font-medium text-slate-500 dark:text-zinc-400">
-                    {t('aiCurator.usedFiltersLabel')}:
-                  </span>
-                  {rawTags.map((tag) => {
-                    const key = ALL_CHIP_LABEL_MAP.get(tag);
-                    return (
-                      <span
-                        key={tag}
-                        className="px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 text-slate-600 dark:text-zinc-300"
-                      >
-                        {key ? t(key) : tag}
-                      </span>
-                    );
-                  })}
-                  {f.verifyPlatforms?.map((plat) => (
-                    <PlatformBadge key={plat} platform={plat} />
-                  ))}
-                  {f.customPrompt && (
-                    <span className="px-2 py-0.5 rounded-md bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-900/50 text-blue-700 dark:text-blue-300">
-                      "{f.customPrompt}"
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
+            {renderUsedFilters(selectedPlaylist.filters)}
             {selectedPlaylist.tasteAnalysis && (
               <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
                 <span className="font-semibold text-slate-800 dark:text-zinc-100">
