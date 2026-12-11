@@ -1453,3 +1453,128 @@ export interface MusicPurifyExtractResultDto {
   notFoundCount: number;
   message: string;
 }
+
+// ---------------------------------------------------------------------------
+// Daily Discovery (每日发现：高关注歌手热门漏网曲 + AI/图谱相似歌手每日编排)
+// ---------------------------------------------------------------------------
+
+export type DailyDiscoveryTargetMode = 'replace' | 'append' | 'daily_new';
+
+export type DailyDiscoverySourceKind =
+  | 'FAVORITE_ARTIST'
+  | 'SIMILAR_GRAPH'
+  | 'AI_EXPLORE';
+
+export interface DailyDiscoveryTargetDto {
+  accountId: string;
+  platform: Platform;
+  accountName?: string;
+  playlistId: string;
+  playlistName: string;
+  mode: DailyDiscoveryTargetMode;
+  managedByTunesync?: boolean;
+}
+
+export interface DailyDiscoveryBlockedTrackDto {
+  key: string;
+  title: string;
+  artist: string;
+  blockedAt: number;
+}
+
+export interface DailyDiscoveryConfigDto {
+  id: string;
+  enabled: boolean;
+  scheduleTime: string; // HH:mm
+  trackCount: number;
+  maxPerArtist: number;
+  cooldownDays: number;
+  exploreRatio: number; // 0..80 (%)
+  minArtistTracks: number;
+  useAiExplore: boolean;
+  preferStudioOnly: boolean;
+  targets: DailyDiscoveryTargetDto[];
+  pinnedArtists: string[];
+  blockedArtists: string[];
+  blockedTracks: DailyDiscoveryBlockedTrackDto[];
+  lastRunDate: string | null;
+  lastRunAt: number | null;
+  updatedAt: number;
+}
+
+export interface DailyDiscoveryTrackLinkDto {
+  trackId: string;
+  url?: string;
+}
+
+export interface DailyDiscoverySavedRecordDto {
+  accountId: string;
+  platform: Platform;
+  playlistId: string;
+  playlistName: string;
+  savedAt: number;
+}
+
+export interface DailyDiscoveryTrackDto {
+  id: string;
+  runId: string;
+  runDate: string;
+  position: number;
+  title: string;
+  artists: string[];
+  album?: string | null;
+  durationMs?: number | null;
+  isrc?: string | null;
+  coverUrl?: string | null;
+  previewUrl?: string | null;
+  sourceKind: DailyDiscoverySourceKind;
+  seedArtist: string;
+  reason: string;
+  platformLinks: Partial<Record<Platform, DailyDiscoveryTrackLinkDto>>;
+  savedToPlaylists: DailyDiscoverySavedRecordDto[];
+  createdAt: number;
+}
+
+export interface DailyDiscoveryPushResultDto {
+  accountId: string;
+  platform: Platform;
+  playlistId: string;
+  playlistName: string;
+  mode: DailyDiscoveryTargetMode;
+  addedCount: number;
+  removedCount: number;
+  notFoundCount: number;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  error?: string;
+}
+
+export interface DailyDiscoveryRunDto {
+  id: string;
+  runDate: string;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  trackCount: number;
+  familiarArtistCount: number;
+  exploreArtistCount: number;
+  aiUsed: boolean;
+  pushedTargets: DailyDiscoveryPushResultDto[];
+  summary: string;
+  createdAt: number;
+  tracks?: DailyDiscoveryTrackDto[];
+}
+
+export interface DailyDiscoveryArtistAffinityDto {
+  name: string;
+  trackCount: number;
+  starredCount: number;
+  affinityScore: number;
+  platforms: Platform[];
+  sampleTitles: string[];
+  pinned: boolean;
+  blocked: boolean;
+}
+
+export interface DailyDiscoveryHistoryResponseDto {
+  runs: DailyDiscoveryRunDto[];
+  matchedTracks?: DailyDiscoveryTrackDto[];
+  totalRuns: number;
+}

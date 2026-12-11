@@ -254,6 +254,74 @@ CREATE TABLE IF NOT EXISTS video_playlist_cache (
   videos_json TEXT NOT NULL,
   fetched_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS daily_discovery_configs (
+  id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  schedule_time TEXT NOT NULL DEFAULT '07:30',
+  track_count INTEGER NOT NULL DEFAULT 25,
+  max_per_artist INTEGER NOT NULL DEFAULT 2,
+  cooldown_days INTEGER NOT NULL DEFAULT 30,
+  explore_ratio INTEGER NOT NULL DEFAULT 25,
+  min_artist_tracks INTEGER NOT NULL DEFAULT 2,
+  use_ai_explore INTEGER NOT NULL DEFAULT 1,
+  prefer_studio_only INTEGER NOT NULL DEFAULT 1,
+  targets_json TEXT NOT NULL DEFAULT '[]',
+  pinned_artists_json TEXT NOT NULL DEFAULT '[]',
+  blocked_artists_json TEXT NOT NULL DEFAULT '[]',
+  blocked_tracks_json TEXT NOT NULL DEFAULT '[]',
+  last_run_date TEXT,
+  last_run_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_discovery_runs (
+  id TEXT PRIMARY KEY,
+  run_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'SUCCESS',
+  track_count INTEGER NOT NULL DEFAULT 0,
+  familiar_artist_count INTEGER NOT NULL DEFAULT 0,
+  explore_artist_count INTEGER NOT NULL DEFAULT 0,
+  ai_used INTEGER NOT NULL DEFAULT 0,
+  pushed_targets_json TEXT NOT NULL DEFAULT '[]',
+  summary TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_discovery_runs_date
+  ON daily_discovery_runs(run_date DESC, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS daily_discovery_tracks (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES daily_discovery_runs(id) ON DELETE CASCADE,
+  run_date TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  artists_json TEXT NOT NULL,
+  album TEXT,
+  duration_ms INTEGER,
+  isrc TEXT,
+  cover_url TEXT,
+  preview_url TEXT,
+  source_kind TEXT NOT NULL,
+  seed_artist TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  platform_links_json TEXT NOT NULL DEFAULT '{}',
+  saved_to_playlists_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_discovery_tracks_run
+  ON daily_discovery_tracks(run_id, position);
+
+CREATE INDEX IF NOT EXISTS idx_daily_discovery_tracks_date
+  ON daily_discovery_tracks(run_date DESC);
+
+CREATE TABLE IF NOT EXISTS artist_discovery_cache (
+  cache_key TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

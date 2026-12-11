@@ -1,0 +1,513 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
+import { AdapterRegistry, type MusicPlatformAdapter, type PlatformCredentials } from './adapters/index.js';
+import { buildServer } from './app.js';
+import {
+  encryptJson,
+  libraryTrackAnnotations,
+  platformAccounts,
+  syncRules,
+  syncTrackMappings,
+  trackCatalogCache,
+} from './db/index.js';
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void>> = [];
+
+function createTempDataDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-daily-discovery-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function createFakeAdapter(
+  platform: 'qqmusic' | 'spotify',
+  playlists: Map<string, CanonicalTrack[]>,
+  catalog: CanonicalTrack[],
+): MusicPlatformAdapter<PlatformCredentials> & {
+  addedCalls: Array<{ playlistId: string; ids: string[] }>;
+  removedCalls: Array<{ playlistId: string; ids: string[] }>;
+} {
+  const addedCalls: Array<{ playlistId: string; ids: string[] }> = [];
+  const removedCalls: Array<{ playlistId: string; ids: string[] }> = [];
+  let nextCreated = 1;
+
+  return {
+    platform,
+    addedCalls,
+    removedCalls,
+    async checkAuthHealth() {
+      return { status: 'ACTIVE', message: 'ok' };
+    },
+    async listUserPlaylists(): Promise<PlaylistSummary[]> {
+      return Array.from(playlists.entries()).map(([id, tracks]) => ({
+        id,
+        name: `Playlist ${id}`,
+        trackCount: tracks.length,
+        editable: true,
+      }));
+    },
+    async getPlaylistFingerprint(_acc, playlistId) {
+      return (playlists.get(playlistId) ?? []).map((t) => t.trackId).join(',');
+    },
+    async getPlaylistTracks(_acc, playlistId) {
+      return [...(playlists.get(playlistId) ?? [])];
+    },
+    async searchByIsrc(_acc, isrcs) {
+      const map = new Map<string, CanonicalTrack[]>();
+      for (const isrc of isrcs) {
+        const up = isrc.toUpperCase();
+        const hits = catalog.filter((t) => t.isrc?.toUpperCase() === up);
+        if (hits.length > 0) map.set(up, hits);
+      }
+      return map;
+    },
+    async searchTracks(_acc, query) {
+      const titleLower = (query.title || '').toLowerCase();
+      return catalog.filter((t) => t.title.toLowerCase().includes(titleLower));
+    },
+    async addTracks(_acc, playlistId, trackIds) {
+      addedCalls.push({ playlistId, ids: [...trackIds] });
+      const list = playlists.get(playlistId) ?? [];
+      for (const id of trackIds) {
+        const found = catalog.find((t) => t.trackId === id);
+        if (found) list.push(found);
+      }
+      playlists.set(playlistId, list);
+    },
+    async removeTracks(_acc, playlistId, trackIds) {
+      removedCalls.push({ playlistId, ids: [...trackIds] });
+      const removeSet = new Set(trackIds);
+      playlists.set(
+        playlistId,
+        (playlists.get(playlistId) ?? []).filter((t) => !removeSet.has(t.trackId)),
+      );
+    },
+    async createPlaylist(_acc, params) {
+      const id = `${platform}-managed-${nextCreated++}`;
+      playlists.set(id, []);
+      if (params.initialTrackIds?.length) {
+        await this.addTracks(_acc, id, params.initialTrackIds);
+      }
+      return {
+        id,
+        name: params.name,
+        description: params.description,
+        trackCount: params.initialTrackIds?.length ?? 0,
+        editable: true,
+      };
+    },
+  };
+}
+
+describe('Daily Discovery (每日发现)', () => {
+  it('ranks library artists, mines uncollected popular hits with cooldown & blacklist, pushes to QQ + Spotify, archives history, and saves tracks to playlists', async () => {
+    const dataDir = createTempDataDir();
+    const qqPlaylists = new Map<string, CanonicalTrack[]>([
+      ['qq-fav', []],
+    ]);
+    const spPlaylists = new Map<string, CanonicalTrack[]>([
+      ['sp-liked', []],
+    ]);
+
+    const spCatalog: CanonicalTrack[] = [
+      {
+        platform: 'spotify',
+        trackId: 'sp-track-qilixiang',
+        title: '七里香',
+        artists: ['周杰伦'],
+        album: '七里香',
+        durationMs: 299_000,
+        isrc: 'TWK970400201',
+        externalUrl: 'https://open.spotify.com/track/sp-track-qilixiang',
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-track-geqian',
+        title: '搁浅',
+        artists: ['周杰伦'],
+        album: '七里香',
+        durationMs: 240_000,
+        isrc: 'TWK970400202',
+        externalUrl: 'https://open.spotify.com/track/sp-track-geqian',
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-track-jiangnan',
+        title: '江南',
+        artists: ['林俊杰'],
+        album: '第二天堂',
+        durationMs: 267_000,
+        isrc: 'TWB510400101',
+        externalUrl: 'https://open.spotify.com/track/sp-track-jiangnan',
+      },
+      {
+        platform: 'spotify',
+        trackId: 'sp-track-taohua',
+        title: '温柔',
+        artists: ['五月天'],
+        album: '爱情万岁',
+        durationMs: 270_000,
+        isrc: 'TWA450000101',
+        externalUrl: 'https://open.spotify.com/track/sp-track-taohua',
+      },
+    ];
+
+    const qqAdapter = createFakeAdapter('qqmusic', qqPlaylists, []);
+    const spAdapter = createFakeAdapter('spotify', spPlaylists, spCatalog);
+    const registry = new AdapterRegistry({
+      qqmusic: qqAdapter,
+      spotify: spAdapter,
+    });
+
+    // Mock QQ Music & Deezer public artist APIs (zero Last.fm!)
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+
+      if (url.includes('smartbox_new.fcg')) {
+        const key = new URL(url).searchParams.get('key') ?? '';
+        const midMap: Record<string, string> = {
+          周杰伦: 'mid-jay',
+          林俊杰: 'mid-jj',
+          五月天: 'mid-mayday',
+          屏蔽歌手: 'mid-blocked',
+        };
+        const mid = midMap[key];
+        return new Response(
+          JSON.stringify({
+            data: { singer: { itemlist: mid ? [{ mid, name: key }] : [] } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('musicu.fcg')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          req_0?: { param?: { singerMid?: string } };
+        };
+        const sMid = body.req_0?.param?.singerMid ?? '';
+        const songsByMid: Record<string, Array<Record<string, unknown>>> = {
+          'mid-jay': [
+            // Already owned in library -> MUST be excluded!
+            {
+              songInfo: {
+                mid: 'qq-mid-qingtian',
+                name: '晴天',
+                singer: [{ name: '周杰伦' }],
+                album: { name: '叶惠美', mid: 'alb1' },
+                interval: 269,
+              },
+            },
+            // Instrumental junk -> MUST be excluded!
+            {
+              songInfo: {
+                mid: 'qq-mid-qilixiang-inst',
+                name: '七里香 (伴奏)',
+                singer: [{ name: '周杰伦' }],
+                album: { name: '七里香', mid: 'alb2' },
+                interval: 299,
+              },
+            },
+            // Uncollected hit #1
+            {
+              songInfo: {
+                mid: 'qq-mid-qilixiang',
+                name: '七里香',
+                singer: [{ name: '周杰伦' }],
+                album: { name: '七里香', mid: 'alb2' },
+                interval: 299,
+                isrc: 'TWK970400201',
+              },
+            },
+            // Uncollected hit #2
+            {
+              songInfo: {
+                mid: 'qq-mid-geqian',
+                name: '搁浅',
+                singer: [{ name: '周杰伦' }],
+                album: { name: '七里香', mid: 'alb2' },
+                interval: 240,
+                isrc: 'TWK970400202',
+              },
+            },
+          ],
+          'mid-jj': [
+            {
+              songInfo: {
+                mid: 'qq-mid-jiangnan',
+                name: '江南',
+                singer: [{ name: '林俊杰' }],
+                album: { name: '第二天堂', mid: 'alb3' },
+                interval: 267,
+                isrc: 'TWB510400101',
+              },
+            },
+          ],
+          'mid-mayday': [
+            {
+              songInfo: {
+                mid: 'qq-mid-wenrou',
+                name: '温柔',
+                singer: [{ name: '五月天' }],
+                album: { name: '爱情万岁', mid: 'alb4' },
+                interval: 270,
+                isrc: 'TWA450000101',
+              },
+            },
+          ],
+        };
+        return new Response(
+          JSON.stringify({
+            req_0: { code: 0, data: { songList: songsByMid[sMid] ?? [] } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('fcg_v8_simsinger.fcg')) {
+        return new Response(
+          JSON.stringify({
+            singers: {
+              items: [
+                { mid: 'mid-mayday', name: '五月天' },
+                { mid: 'mid-blocked', name: '屏蔽歌手' },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const bundle = await buildServer({
+      dataDir,
+      adapters: registry,
+      enableScheduler: false,
+    });
+    cleanups.push(async () => {
+      await bundle.app.close();
+    });
+
+    const now = Date.now();
+    // Seed QQ + Spotify accounts
+    bundle.ctx.db
+      .insert(platformAccounts)
+      .values([
+        {
+          id: 'acc-qq',
+          platform: 'qqmusic',
+          displayName: 'My QQ',
+          authMode: 'cookie',
+          credentialsEncrypted: encryptJson({ mode: 'cookie', cookie: 'uin=1; qm_keyst=k' }, dataDir),
+          healthStatus: 'ACTIVE',
+          createdAt: now,
+        },
+        {
+          id: 'acc-sp',
+          platform: 'spotify',
+          displayName: 'My Spotify',
+          authMode: 'oauth',
+          credentialsEncrypted: encryptJson(
+            { clientId: 'cid', redirectUri: 'http://127.0.0.1/cb', refreshToken: 'rt', accessToken: 'at' },
+            dataDir,
+          ),
+          healthStatus: 'ACTIVE',
+          createdAt: now,
+        },
+      ])
+      .run();
+
+    // Seed library tracks: 3 tracks by 周杰伦 (including 晴天), 2 tracks by 林俊杰
+    bundle.ctx.db
+      .insert(syncRules)
+      .values({
+        id: 'rule-1',
+        name: 'QQ -> Spotify',
+        sourceAccountId: 'acc-qq',
+        sourcePlaylistId: 'qq-fav',
+        sourcePlaylistName: '我喜欢',
+        targetAccountId: 'acc-sp',
+        targetPlaylistId: 'sp-liked',
+        targetPlaylistName: 'Liked Songs',
+        syncMode: 'APPEND_ONLY',
+        versionPolicy: 'PREFER_STUDIO',
+        pollIntervalMinutes: 60,
+        enabled: true,
+        createdAt: now,
+      })
+      .run();
+
+    const seedTracks = [
+      { key: 'qqmusic:qq-mid-qingtian', id: 'qq-mid-qingtian', title: '晴天', artist: '周杰伦' },
+      { key: 'qqmusic:qq-mid-daoxiang', id: 'qq-mid-daoxiang', title: '稻香', artist: '周杰伦' },
+      { key: 'qqmusic:qq-mid-yequ', id: 'qq-mid-yequ', title: '夜曲', artist: '周杰伦' },
+      { key: 'qqmusic:qq-mid-caocao', id: 'qq-mid-caocao', title: '曹操', artist: '林俊杰' },
+      { key: 'qqmusic:qq-mid-kexi', id: 'qq-mid-kexi', title: '可惜没如果', artist: '林俊杰' },
+    ];
+    for (const s of seedTracks) {
+      bundle.ctx.db
+        .insert(trackCatalogCache)
+        .values({
+          cacheKey: s.key,
+          platform: 'qqmusic',
+          trackId: s.id,
+          title: s.title,
+          artistsJson: JSON.stringify([s.artist]),
+          versionType: 'STUDIO',
+          versionConfidence: 0.95,
+          classifierSource: 'RULE',
+          updatedAt: now,
+        })
+        .run();
+      bundle.ctx.db
+        .insert(syncTrackMappings)
+        .values({
+          id: `map-${s.id}`,
+          ruleId: 'rule-1',
+          sourceTrackKey: s.key,
+          targetTrackKey: s.key,
+          status: 'SYNCED',
+          matchScore: 1,
+          lastSyncedAt: now,
+          direction: 'FORWARD',
+        })
+        .run();
+    }
+    // Star one 周杰伦 track to verify starred weighting
+    bundle.ctx.db
+      .insert(libraryTrackAnnotations)
+      .values({
+        cacheKey: 'qqmusic:qq-mid-qingtian',
+        starred: true,
+        tagsJson: '[]',
+        updatedAt: now,
+      })
+      .run();
+
+    // 1. Check artist affinity API
+    const artRes = await bundle.app.inject({ method: 'GET', url: '/api/daily-discovery/artists' });
+    expect(artRes.statusCode).toBe(200);
+    const artBody = artRes.json<{ artists: Array<{ name: string; trackCount: number }> }>();
+    expect(artBody.artists[0]?.name).toBe('周杰伦');
+    expect(artBody.artists[0]?.trackCount).toBe(3);
+
+    // 2. Create 1-click managed Daily Discovery playlists on QQ Music AND Spotify
+    const createQQ = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/targets/create-playlist',
+      payload: { accountId: 'acc-qq', name: 'Tunesync 每日发现', mode: 'replace' },
+    });
+    expect(createQQ.statusCode).toBe(201);
+    const createSp = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/targets/create-playlist',
+      payload: { accountId: 'acc-sp', name: 'Tunesync Daily Discovery', mode: 'replace' },
+    });
+    expect(createSp.statusCode).toBe(201);
+
+    // 3. Block an artist + configure exploration ratio & schedule
+    const blockRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/artists/block',
+      payload: { artist: '屏蔽歌手', active: true },
+    });
+    expect(blockRes.statusCode).toBe(200);
+
+    const putCfg = await bundle.app.inject({
+      method: 'PUT',
+      url: '/api/daily-discovery/config',
+      payload: {
+        enabled: true,
+        scheduleTime: '08:00',
+        trackCount: 10,
+        maxPerArtist: 2,
+        cooldownDays: 30,
+        exploreRatio: 30,
+        useAiExplore: false,
+        preferStudioOnly: true,
+      },
+    });
+    expect(putCfg.statusCode).toBe(200);
+    expect(putCfg.json().nextRunAt).toBeTypeOf('number');
+
+    // 4. Generate Day 1 Daily Discovery & verify multi-target push + exclusions
+    const gen1 = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/generate',
+      payload: { pushToTargets: true, runDate: '2026-12-10' },
+    });
+    expect(gen1.statusCode).toBe(200);
+    const run1 = gen1.json<{
+      id: string;
+      trackCount: number;
+      tracks: Array<{ id: string; title: string; artists: string[]; sourceKind: string }>;
+      pushedTargets: Array<{ platform: string; addedCount: number; status: string }>;
+    }>();
+
+    const titles1 = run1.tracks.map((t) => t.title);
+    expect(titles1).toContain('七里香');
+    expect(titles1).toContain('江南');
+    expect(titles1).toContain('温柔'); // from similar-artist graph (五月天)
+    expect(titles1).not.toContain('晴天'); // already in library
+    expect(titles1).not.toContain('七里香 (伴奏)'); // instrumental junk filtered
+    expect(run1.tracks.every((t) => !t.artists.includes('屏蔽歌手'))).toBe(true);
+
+    // Both QQ Music and Spotify received the pushed tracks!
+    expect(run1.pushedTargets).toHaveLength(2);
+    expect(qqAdapter.addedCalls.length).toBeGreaterThan(0);
+    expect(spAdapter.addedCalls.length).toBeGreaterThan(0);
+
+    // 5. Historical search ("时光机反查")
+    const histSearch = await bundle.app.inject({
+      method: 'GET',
+      url: `/api/daily-discovery/history?search=${encodeURIComponent('七里香')}`,
+    });
+    expect(histSearch.statusCode).toBe(200);
+    const histBody = histSearch.json<{ matchedTracks: Array<{ id: string; title: string; runDate: string }> }>();
+    const qilixiangHist = histBody.matchedTracks.find((t) => t.title === '七里香');
+    expect(qilixiangHist).toBeDefined();
+    expect(qilixiangHist?.runDate).toBe('2026-12-10');
+
+    // 6. One-click save a historical recommended track into Spotify Liked Songs
+    const targetTrackId = qilixiangHist!.id;
+    const saveRes = await bundle.app.inject({
+      method: 'POST',
+      url: `/api/daily-discovery/tracks/${encodeURIComponent(targetTrackId)}/save`,
+      payload: { accountId: 'acc-sp', playlistId: 'sp-liked', playlistName: 'Liked Songs' },
+    });
+    expect(saveRes.statusCode).toBe(200);
+    expect(saveRes.json().matchedPlatformTrackId).toBe('sp-track-qilixiang');
+    expect(saveRes.json().track.savedToPlaylists[0]?.playlistName).toBe('Liked Songs');
+
+    // 7. Cooldown enforcement: generating Day 2 immediately does NOT repeat any Day 1 track!
+    const gen2 = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/daily-discovery/generate',
+      payload: { pushToTargets: false, runDate: '2026-12-11' },
+    });
+    expect(gen2.statusCode).toBe(200);
+    const run2 = gen2.json<{ tracks: Array<{ title: string }> }>();
+    const overlap = run2.tracks.filter((t) => titles1.includes(t.title));
+    expect(overlap).toHaveLength(0);
+  });
+});

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronRight,
+  Compass,
   Disc3,
   History,
   Languages,
@@ -47,6 +48,7 @@ import { getPlatformLabel } from './components/Badges';
 import { LoginScreen } from './components/LoginScreen';
 import tunesyncLogoSvg from './assets/tunesync-logo.svg';
 import { DashboardPage } from './pages/DashboardPage';
+import { DailyDiscoveryPage } from './pages/DailyDiscoveryPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { InsightsPage } from './pages/InsightsPage';
@@ -60,6 +62,7 @@ import { SettingsPage } from './pages/SettingsPage';
 
 type Tab =
   | 'dashboard'
+  | 'daily-discovery'
   | 'library'
   | 'video-library'
   | 'insights'
@@ -91,6 +94,7 @@ const SIDEBAR_STORAGE_KEY = 'tunesync:sidebar-collapsed';
 
 const TAB_PATHS: Record<Tab, string> = {
   dashboard: '/',
+  'daily-discovery': '/daily-discovery',
   library: '/library',
   'video-library': '/video-library',
   insights: '/insights',
@@ -105,6 +109,7 @@ const TAB_PATHS: Record<Tab, string> = {
 
 function resolveTabFromLocation(pathname: string, search: string): Tab {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  if (cleanPath === '/daily-discovery') return 'daily-discovery';
   if (cleanPath === '/library') return 'library';
   if (cleanPath === '/video-library') return 'video-library';
   if (cleanPath === '/insights') return 'insights';
@@ -121,6 +126,7 @@ function resolveTabFromLocation(pathname: string, search: string): Tab {
   const param = new URLSearchParams(search).get('tab');
   if (
     param === 'dashboard' ||
+    param === 'daily-discovery' ||
     param === 'library' ||
     param === 'video-library' ||
     param === 'insights' ||
@@ -561,6 +567,7 @@ export function App() {
       id: 'library',
       label: t('app.library'),
       items: [
+        { id: 'daily-discovery', label: t('app.dailyDiscovery'), icon: Compass },
         { id: 'library', label: t('common.myLibrary'), icon: Disc3 },
         { id: 'video-library', label: t('app.videoLibrary'), icon: Video },
         { id: 'insights', label: t('app.insights'), icon: BarChart3 },
@@ -1164,6 +1171,9 @@ export function App() {
                 onNavigate={handleNavigate}
                 busyRuleIds={busyRuleIds}
               />
+            )}
+            {tab === 'daily-discovery' && (
+              <DailyDiscoveryPage accounts={accounts} onNotify={notify} />
             )}
             {tab === 'library' && (
               <LibraryPage accounts={accounts} rules={rules} onNotify={notify} />

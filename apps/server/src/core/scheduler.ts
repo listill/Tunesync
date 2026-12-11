@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { AutoBackupSettings } from '@tunesync/shared';
 import { smartPlaylistRules, syncRules, type DbContext } from '../db/index.js';
 import type { AutoBackupService } from './auto-backup.js';
+import type { DailyDiscoveryService } from './daily-discovery.js';
 import type { DeadTrackMonitorService } from './dead-track-monitor.js';
 import type { SmartPlaylistService } from './smart-playlists.js';
 import type { SyncService } from './sync-engine.js';
@@ -36,6 +37,7 @@ export class SyncScheduler {
   private readonly smartJobs = new Map<string, Cron>();
   private autoBackupJob: Cron | null = null;
   private deadTrackJob: Cron | null = null;
+  private dailyDiscoveryJob: Cron | null = null;
 
   constructor(
     private readonly ctx: DbContext,
@@ -43,6 +45,7 @@ export class SyncScheduler {
     private readonly autoBackupService?: AutoBackupService,
     private readonly deadTrackMonitor?: DeadTrackMonitorService,
     private readonly smartPlaylistService?: SmartPlaylistService,
+    private readonly dailyDiscoveryService?: DailyDiscoveryService,
   ) {}
 
   startAll(): void {
@@ -62,6 +65,7 @@ export class SyncScheduler {
     }
     this.reloadAutoBackup();
     this.reloadDeadTrackMonitor();
+    this.reloadDailyDiscovery();
   }
 
   scheduleRule(ruleId: string, pollIntervalMinutes: number): void {
@@ -209,6 +213,52 @@ export class SyncScheduler {
     return next;
   }
 
+  reloadDailyDiscovery(): void {
+    if (this.dailyDiscoveryJob) {
+      this.dailyDiscoveryJob.stop();
+      this.dailyDiscoveryJob = null;
+    }
+    if (!this.dailyDiscoveryService) {
+      return;
+    }
+    const cfg = this.dailyDiscoveryService.getConfig();
+    if (!cfg.enabled) {
+      return;
+    }
+    const expr = autoBackupToCron({
+      frequency: 'daily',
+      timeOfDay: cfg.scheduleTime || '07:30',
+      dayOfWeek: 0,
+    });
+    this.dailyDiscoveryJob = new Cron(expr, { protect: true }, async () => {
+      try {
+        await this.dailyDiscoveryService?.generateDailyMix({ pushToTargets: true });
+      } catch (err) {
+        console.error('[scheduler] Daily discovery run failed:', err);
+      }
+    });
+  }
+
+  getNextDailyDiscoveryAt(): number | null {
+    if (this.dailyDiscoveryJob) {
+      return this.dailyDiscoveryJob.nextRun()?.getTime() ?? null;
+    }
+    if (!this.dailyDiscoveryService) return null;
+    const cfg = this.dailyDiscoveryService.getConfig();
+    if (!cfg.enabled) return null;
+    const probe = new Cron(
+      autoBackupToCron({
+        frequency: 'daily',
+        timeOfDay: cfg.scheduleTime || '07:30',
+        dayOfWeek: 0,
+      }),
+      { paused: true },
+    );
+    const next = probe.nextRun()?.getTime() ?? null;
+    probe.stop();
+    return next;
+  }
+
   stopAll(): void {
     for (const job of this.jobs.values()) {
       job.stop();
@@ -225,6 +275,10 @@ export class SyncScheduler {
     if (this.deadTrackJob) {
       this.deadTrackJob.stop();
       this.deadTrackJob = null;
+    }
+    if (this.dailyDiscoveryJob) {
+      this.dailyDiscoveryJob.stop();
+      this.dailyDiscoveryJob = null;
     }
   }
 }

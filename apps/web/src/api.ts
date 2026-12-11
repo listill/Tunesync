@@ -19,6 +19,13 @@ import type {
   CreateEphemeralArchiveInput,
   CreateLocalMusicFolderInput,
   CreateSmartPlaylistRuleInput,
+  DailyDiscoveryArtistAffinityDto,
+  DailyDiscoveryConfigDto,
+  DailyDiscoveryHistoryResponseDto,
+  DailyDiscoveryRunDto,
+  DailyDiscoveryTargetDto,
+  DailyDiscoveryTargetMode,
+  DailyDiscoveryTrackDto,
   DeadTrackAlternativesDto,
   DeadTrackFindingDto,
   DeadTrackMonitorSettings,
@@ -1403,6 +1410,95 @@ export const api = {
   matchPlaylistToLocalFolder: (id: string, body: MatchPlaylistToLocalFolderInput) =>
     requestAsync<MatchPlaylistToLocalFolderResultDto>(
       `/api/local-folders/${encodeURIComponent(id)}/match-playlist`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+
+  // Daily Discovery (每日发现)
+  getDailyDiscoveryConfig: () =>
+    request<DailyDiscoveryConfigDto & { nextRunAt: number | null }>('/api/daily-discovery/config'),
+  updateDailyDiscoveryConfig: (
+    body: Partial<
+      Pick<
+        DailyDiscoveryConfigDto,
+        | 'enabled'
+        | 'scheduleTime'
+        | 'trackCount'
+        | 'maxPerArtist'
+        | 'cooldownDays'
+        | 'exploreRatio'
+        | 'minArtistTracks'
+        | 'useAiExplore'
+        | 'preferStudioOnly'
+        | 'targets'
+        | 'pinnedArtists'
+        | 'blockedArtists'
+        | 'blockedTracks'
+      >
+    >,
+  ) =>
+    request<DailyDiscoveryConfigDto & { nextRunAt: number | null }>('/api/daily-discovery/config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  getDailyDiscoveryArtists: (limit = 60) =>
+    request<{ artists: DailyDiscoveryArtistAffinityDto[]; totalLibraryTracks: number }>(
+      `/api/daily-discovery/artists?limit=${limit}`,
+    ),
+  toggleDailyDiscoveryPinArtist: (artist: string, active: boolean) =>
+    request<{ config: DailyDiscoveryConfigDto }>('/api/daily-discovery/artists/pin', {
+      method: 'POST',
+      body: JSON.stringify({ artist, active }),
+    }),
+  toggleDailyDiscoveryBlockArtist: (artist: string, active: boolean) =>
+    request<{ config: DailyDiscoveryConfigDto }>('/api/daily-discovery/artists/block', {
+      method: 'POST',
+      body: JSON.stringify({ artist, active }),
+    }),
+  blockDailyDiscoveryTrack: (title: string, artist: string) =>
+    request<{ config: DailyDiscoveryConfigDto }>('/api/daily-discovery/tracks/block', {
+      method: 'POST',
+      body: JSON.stringify({ title, artist }),
+    }),
+  unblockDailyDiscoveryTrack: (key: string) =>
+    request<{ config: DailyDiscoveryConfigDto }>(
+      `/api/daily-discovery/tracks/block/${encodeURIComponent(key)}`,
+      { method: 'DELETE' },
+    ),
+  createDailyDiscoveryTargetPlaylist: (body: {
+    accountId: string;
+    name?: string;
+    mode?: DailyDiscoveryTargetMode;
+  }) =>
+    request<{ target: DailyDiscoveryTargetDto; config: DailyDiscoveryConfigDto }>(
+      '/api/daily-discovery/targets/create-playlist',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  generateDailyDiscovery: (body?: { pushToTargets?: boolean; runDate?: string }) =>
+    requestAsync<DailyDiscoveryRunDto>('/api/daily-discovery/generate', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  getDailyDiscoveryHistory: (params?: { search?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<DailyDiscoveryHistoryResponseDto>(`/api/daily-discovery/history${suffix}`);
+  },
+  getDailyDiscoveryRun: (runId: string) =>
+    request<DailyDiscoveryRunDto>(`/api/daily-discovery/runs/${encodeURIComponent(runId)}`),
+  saveDailyDiscoveryTrack: (
+    trackId: string,
+    body: { accountId: string; playlistId: string; playlistName?: string },
+  ) =>
+    request<{ track: DailyDiscoveryTrackDto; matchedPlatformTrackId: string }>(
+      `/api/daily-discovery/tracks/${encodeURIComponent(trackId)}/save`,
       {
         method: 'POST',
         body: JSON.stringify(body),

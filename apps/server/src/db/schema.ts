@@ -247,3 +247,64 @@ export const videoPlaylistCache = sqliteTable('video_playlist_cache', {
   videosJson: text('videos_json').notNull(),
   fetchedAt: integer('fetched_at').notNull(),
 });
+
+export const dailyDiscoveryConfigs = sqliteTable('daily_discovery_configs', {
+  id: text('id').primaryKey(), // 'default'
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+  scheduleTime: text('schedule_time').notNull().default('07:30'),
+  trackCount: integer('track_count').notNull().default(25),
+  maxPerArtist: integer('max_per_artist').notNull().default(2),
+  cooldownDays: integer('cooldown_days').notNull().default(30),
+  exploreRatio: integer('explore_ratio').notNull().default(25),
+  minArtistTracks: integer('min_artist_tracks').notNull().default(2),
+  useAiExplore: integer('use_ai_explore', { mode: 'boolean' }).notNull().default(true),
+  preferStudioOnly: integer('prefer_studio_only', { mode: 'boolean' }).notNull().default(true),
+  targetsJson: text('targets_json').notNull().default('[]'),
+  pinnedArtistsJson: text('pinned_artists_json').notNull().default('[]'),
+  blockedArtistsJson: text('blocked_artists_json').notNull().default('[]'),
+  blockedTracksJson: text('blocked_tracks_json').notNull().default('[]'),
+  lastRunDate: text('last_run_date'),
+  lastRunAt: integer('last_run_at'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const dailyDiscoveryRuns = sqliteTable('daily_discovery_runs', {
+  id: text('id').primaryKey(),
+  runDate: text('run_date').notNull(), // YYYY-MM-DD
+  status: text('status').notNull().default('SUCCESS'),
+  trackCount: integer('track_count').notNull().default(0),
+  familiarArtistCount: integer('familiar_artist_count').notNull().default(0),
+  exploreArtistCount: integer('explore_artist_count').notNull().default(0),
+  aiUsed: integer('ai_used', { mode: 'boolean' }).notNull().default(false),
+  pushedTargetsJson: text('pushed_targets_json').notNull().default('[]'),
+  summary: text('summary').notNull().default(''),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const dailyDiscoveryTracks = sqliteTable('daily_discovery_tracks', {
+  id: text('id').primaryKey(),
+  runId: text('run_id')
+    .notNull()
+    .references(() => dailyDiscoveryRuns.id, { onDelete: 'cascade' }),
+  runDate: text('run_date').notNull(),
+  position: integer('position').notNull(),
+  title: text('title').notNull(),
+  artistsJson: text('artists_json').notNull(),
+  album: text('album'),
+  durationMs: integer('duration_ms'),
+  isrc: text('isrc'),
+  coverUrl: text('cover_url'),
+  previewUrl: text('preview_url'),
+  sourceKind: text('source_kind').notNull(),
+  seedArtist: text('seed_artist').notNull(),
+  reason: text('reason').notNull(),
+  platformLinksJson: text('platform_links_json').notNull().default('{}'),
+  savedToPlaylistsJson: text('saved_to_playlists_json').notNull().default('[]'),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const artistDiscoveryCache = sqliteTable('artist_discovery_cache', {
+  cacheKey: text('cache_key').primaryKey(),
+  payloadJson: text('payload_json').notNull(),
+  fetchedAt: integer('fetched_at').notNull(),
+});
