@@ -1546,19 +1546,22 @@ export const api = {
   exportAiCuratedPlaylist: (
     curatedId: string,
     body: {
-      accountId: string;
+      accountId?: string;
+      accountIds?: string[];
       playlistName?: string;
       existingEmptyPlaylistId?: string;
       existingEmptyPlaylistName?: string;
     },
   ) =>
-    requestAsync<{ record: AiCuratedExportRecordDto; playlist: AiCuratedPlaylistDto }>(
-      `/api/daily-discovery/curator/${encodeURIComponent(curatedId)}/export`,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-    ),
+    requestAsync<{
+      record?: AiCuratedExportRecordDto;
+      records: AiCuratedExportRecordDto[];
+      failed: Array<{ accountId: string; accountName: string; platform: Platform; error: string }>;
+      playlist: AiCuratedPlaylistDto;
+    }>(`/api/daily-discovery/curator/${encodeURIComponent(curatedId)}/export`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   saveAiCuratedTrack: (
     curatedId: string,
     trackId: string,

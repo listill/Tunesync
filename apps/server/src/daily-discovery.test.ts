@@ -868,7 +868,25 @@ describe('Daily Discovery (每日发现)', () => {
         durationMs: 292000,
       },
     ]);
-    const registry = new AdapterRegistry({ spotify: spAdapter });
+    const qqCurateAdapter = createFakeAdapter('qqmusic', new Map(), [
+      {
+        platform: 'qqmusic',
+        trackId: 'qq-aiaiai-studio',
+        title: '爱爱爱',
+        artists: ['方大同'],
+        album: '爱爱爱',
+        durationMs: 215000,
+      },
+      {
+        platform: 'qqmusic',
+        trackId: 'qq-plastic-love',
+        title: 'Plastic Love',
+        artists: ['Mariya Takeuchi'],
+        album: 'Variety',
+        durationMs: 292000,
+      },
+    ]);
+    const registry = new AdapterRegistry({ spotify: spAdapter, qqmusic: qqCurateAdapter });
     const bundle = await buildServer({ dataDir, adapters: registry });
     cleanups.push(async () => {
       await bundle.app.close();
@@ -878,18 +896,29 @@ describe('Daily Discovery (每日发现)', () => {
     const now = Date.now();
     bundle.ctx.db
       .insert(platformAccounts)
-      .values({
-        id: 'acc-sp-curate',
-        platform: 'spotify',
-        displayName: 'My Spotify',
-        authMode: 'oauth',
-        credentialsEncrypted: encryptJson(
-          { clientId: 'cid', redirectUri: 'http://127.0.0.1/cb', refreshToken: 'rt', accessToken: 'at' },
-          dataDir,
-        ),
-        healthStatus: 'ACTIVE',
-        createdAt: now,
-      })
+      .values([
+        {
+          id: 'acc-sp-curate',
+          platform: 'spotify',
+          displayName: 'My Spotify',
+          authMode: 'oauth',
+          credentialsEncrypted: encryptJson(
+            { clientId: 'cid', redirectUri: 'http://127.0.0.1/cb', refreshToken: 'rt', accessToken: 'at' },
+            dataDir,
+          ),
+          healthStatus: 'ACTIVE',
+          createdAt: now,
+        },
+        {
+          id: 'acc-qq-curate',
+          platform: 'qqmusic',
+          displayName: 'My QQ',
+          authMode: 'cookie',
+          credentialsEncrypted: encryptJson({ mode: 'cookie', cookie: 'uin=1; qm_keyst=k' }, dataDir),
+          healthStatus: 'ACTIVE',
+          createdAt: now,
+        },
+      ])
       .run();
 
     // 1. With ONLY local Ollama enabled (no Cloud LLM), curator MUST refuse with 400!
@@ -1098,16 +1127,23 @@ describe('Daily Discovery (每日发现)', () => {
     const aiaiai = curated.tracks.find((t) => t.title === '爱爱爱');
     expect(aiaiai?.platformLinks.qqmusic?.trackId).toBe('qq-aiaiai-studio'); // Studio picked over 伴奏!
 
-    // 4. Export full curated playlist to Spotify
+    // 4. Export full curated playlist to BOTH Spotify AND QQ Music in one batch call!
     const expRes = await bundle.app.inject({
       method: 'POST',
       url: `/api/daily-discovery/curator/${encodeURIComponent(curated.id)}/export`,
-      payload: { accountId: 'acc-sp-curate', playlistName: '深夜微醺复古律动' },
+      payload: {
+        accountIds: ['acc-sp-curate', 'acc-qq-curate'],
+        playlistName: '深夜微醺复古律动',
+      },
     });
     expect(expRes.statusCode).toBe(200);
-    expect(expRes.json().record.addedCount).toBe(2);
+    expect(expRes.json().records).toHaveLength(2);
+    expect(expRes.json().failed).toHaveLength(0);
     expect(spAdapter.addedCalls[0]?.ids).toEqual(
       expect.arrayContaining(['sp-aiaiai', 'sp-plastic-love']),
+    );
+    expect(qqCurateAdapter.addedCalls[0]?.ids).toEqual(
+      expect.arrayContaining(['qq-aiaiai-studio', 'qq-plastic-love']),
     );
 
     // 5. History & Delete
@@ -1117,7 +1153,7 @@ describe('Daily Discovery (每日发现)', () => {
     });
     expect(histRes.statusCode).toBe(200);
     expect(histRes.json().playlists).toHaveLength(1);
-    expect(histRes.json().playlists[0].exportedTargets).toHaveLength(1);
+    expect(histRes.json().playlists[0].exportedTargets).toHaveLength(2);
 
     const delRes = await bundle.app.inject({
       method: 'DELETE',

@@ -87,12 +87,17 @@ const CuratorGenerateSchema = z.object({
   customPrompt: z.string().max(400).optional(),
 });
 
-const CuratorExportSchema = z.object({
-  accountId: z.string().min(1),
-  playlistName: z.string().max(120).optional(),
-  existingEmptyPlaylistId: z.string().optional(),
-  existingEmptyPlaylistName: z.string().max(200).optional(),
-});
+const CuratorExportSchema = z
+  .object({
+    accountId: z.string().min(1).optional(),
+    accountIds: z.array(z.string().min(1)).min(1).max(20).optional(),
+    playlistName: z.string().max(120).optional(),
+    existingEmptyPlaylistId: z.string().optional(),
+    existingEmptyPlaylistName: z.string().max(200).optional(),
+  })
+  .refine((v) => Boolean(v.accountId || (v.accountIds && v.accountIds.length > 0)), {
+    message: '请选择至少一个目标音乐账号',
+  });
 
 export function registerDailyDiscoveryRoutes(
   app: FastifyInstance,
@@ -352,14 +357,33 @@ export function registerDailyDiscoveryRoutes(
       const { id } = req.params as { id: string };
       const parsed = CuratorExportSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        return reply.code(400).send({ error: '导出参数无效，请选择目标音乐账号' });
+        return reply.code(400).send({ error: '导出参数无效，请至少选择一个目标音乐账号' });
       }
-      return runMaybeAsync(req, reply, 'daily-discovery:curator-export', async () =>
-        aiCuratorService.exportToTarget({
+      return runMaybeAsync(req, reply, 'daily-discovery:curator-export', async () => {
+        if (parsed.data.accountIds && parsed.data.accountIds.length > 0 && !parsed.data.existingEmptyPlaylistId) {
+          const batch = await aiCuratorService.exportToTargets({
+            curatedId: id,
+            accountIds: parsed.data.accountIds,
+            playlistName: parsed.data.playlistName,
+          });
+          return {
+            ...batch,
+            ...(batch.records[0] ? { record: batch.records[0] } : {}),
+          };
+        }
+        const single = await aiCuratorService.exportToTarget({
           curatedId: id,
-          ...parsed.data,
-        }),
-      );
+          accountId: parsed.data.accountId || parsed.data.accountIds![0]!,
+          playlistName: parsed.data.playlistName,
+          existingEmptyPlaylistId: parsed.data.existingEmptyPlaylistId,
+          existingEmptyPlaylistName: parsed.data.existingEmptyPlaylistName,
+        });
+        return {
+          ...single,
+          records: [single.record],
+          failed: [],
+        };
+      });
     });
 
     app.post('/api/daily-discovery/curator/:id/tracks/:trackId/save', async (req, reply) => {

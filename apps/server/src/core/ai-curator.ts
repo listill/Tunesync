@@ -1131,6 +1131,72 @@ export class AiCuratorService {
     };
   }
 
+  async exportToTargets(params: {
+    curatedId: string;
+    accountIds: string[];
+    playlistName?: string;
+  }): Promise<{
+    records: AiCuratedExportRecordDto[];
+    failed: Array<{ accountId: string; accountName: string; platform: Platform; error: string }>;
+    playlist: AiCuratedPlaylistDto;
+  }> {
+    const uniqueAccountIds = [...new Set(params.accountIds.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueAccountIds.length === 0) {
+      throw new DailyDiscoveryError('请至少选择一个目标音乐账号', 400);
+    }
+
+    const records: AiCuratedExportRecordDto[] = [];
+    const failed: Array<{
+      accountId: string;
+      accountName: string;
+      platform: Platform;
+      error: string;
+    }> = [];
+    let latestPlaylist = this.getById(params.curatedId);
+    if (!latestPlaylist) {
+      throw new DailyDiscoveryError('未找到该 AI 灵感歌单记录', 404);
+    }
+
+    for (const accountId of uniqueAccountIds) {
+      try {
+        const res = await this.exportToTarget({
+          curatedId: params.curatedId,
+          accountId,
+          playlistName: params.playlistName,
+        });
+        records.push(res.record);
+        latestPlaylist = res.playlist;
+      } catch (err) {
+        let accountName = accountId;
+        let platform: Platform = 'spotify';
+        try {
+          const ctx = this.syncService.loadAccountContext(accountId);
+          accountName = ctx.displayName;
+          platform = ctx.platform;
+        } catch {
+          // keep fallback
+        }
+        failed.push({
+          accountId,
+          accountName,
+          platform,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (records.length === 0 && failed.length > 0) {
+      const summary = failed.map((f) => `${f.accountName}: ${f.error}`).join('；');
+      throw new DailyDiscoveryError(summary, 502);
+    }
+
+    return {
+      records,
+      failed,
+      playlist: latestPlaylist,
+    };
+  }
+
   async saveCuratedTrackToPlaylist(params: {
     curatedId: string;
     trackId: string;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -147,8 +148,8 @@ export function AiCuratorTab({
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [generating, setGenerating] = useState(false);
 
-  // Full playlist export
-  const [exportAccountId, setExportAccountId] = useState('');
+  // Full playlist multi-platform export
+  const [exportAccountIds, setExportAccountIds] = useState<string[]>([]);
   const [exportName, setExportName] = useState('');
   const [exporting, setExporting] = useState(false);
   const [showDroppedDetails, setShowDroppedDetails] = useState(false);
@@ -167,10 +168,13 @@ export function AiCuratorTab({
 
   useEffect(() => {
     if (writableAccounts.length > 0) {
-      if (!exportAccountId) setExportAccountId(writableAccounts[0]!.id);
+      setExportAccountIds((prev) => {
+        const valid = prev.filter((id) => writableAccounts.some((a) => a.id === id));
+        return valid.length > 0 ? valid : [writableAccounts[0]!.id];
+      });
       if (!saveAccountId) setSaveAccountId(writableAccounts[0]!.id);
     }
-  }, [writableAccounts, exportAccountId, saveAccountId]);
+  }, [writableAccounts, saveAccountId]);
 
   const stopPreview = useCallback(() => {
     if (audioRef.current) {
@@ -324,23 +328,52 @@ export function AiCuratorTab({
     }
   };
 
+  const toggleExportAccount = (accountId: string) => {
+    setExportAccountIds((prev) =>
+      prev.includes(accountId) ? prev.filter((id) => id !== accountId) : [...prev, accountId],
+    );
+  };
+
   const handleExport = async () => {
-    if (!selectedPlaylist || !exportAccountId) return;
+    if (!selectedPlaylist || exportAccountIds.length === 0) return;
     setExporting(true);
     try {
       const res = await api.exportAiCuratedPlaylist(selectedPlaylist.id, {
-        accountId: exportAccountId,
+        accountIds: exportAccountIds,
         playlistName: exportName.trim() || selectedPlaylist.title,
       });
       setHistory((prev) =>
         prev.map((p) => (p.id === res.playlist.id ? res.playlist : p)),
       );
-      onNotify(
-        t('aiCurator.exportedSuccess', {
-          name: res.record.playlistName,
-          added: res.record.addedCount,
-        }),
-      );
+      if (res.failed.length > 0) {
+        const detail = res.failed.map((f) => `${f.accountName}: ${f.error}`).join(' / ');
+        onNotify(
+          t('aiCurator.exportedBatchPartial', {
+            ok: res.records.length,
+            fail: res.failed.length,
+            detail,
+          }),
+          true,
+        );
+      } else if (res.records.length === 1) {
+        const rec = res.records[0]!;
+        onNotify(
+          t('aiCurator.exportedSuccess', {
+            name: rec.playlistName,
+            added: rec.addedCount,
+          }),
+        );
+      } else {
+        const summary = res.records
+          .map((r) => `${r.accountName || r.platform} (${r.addedCount})`)
+          .join(', ');
+        onNotify(
+          t('aiCurator.exportedBatchSuccess', {
+            count: res.records.length,
+            summary,
+          }),
+        );
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -800,32 +833,74 @@ export function AiCuratorTab({
             )}
 
             {writableAccounts.length > 0 && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
-                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300 shrink-0">
-                  {t('aiCurator.exportBarTitle')}
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    {t('aiCurator.exportBarTitle')}
+                  </div>
+                  {writableAccounts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (exportAccountIds.length === writableAccounts.length) {
+                          setExportAccountIds([writableAccounts[0]!.id]);
+                        } else {
+                          setExportAccountIds(writableAccounts.map((a) => a.id));
+                        }
+                      }}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {exportAccountIds.length === writableAccounts.length
+                        ? t('aiCurator.exportUnselectAll')
+                        : t('aiCurator.exportSelectAll')}
+                    </button>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 flex-1 flex-wrap sm:flex-nowrap">
-                  <Select
-                    value={exportAccountId}
-                    onChange={(e) => setExportAccountId(e.target.value)}
-                    className="sm:w-44"
-                  >
-                    {writableAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.displayName} ({acc.platform})
-                      </option>
-                    ))}
-                  </Select>
+
+                {/* Multi-select platform account chips */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {writableAccounts.map((acc) => {
+                    const checked = exportAccountIds.includes(acc.id);
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => toggleExportAccount(acc.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer',
+                          checked
+                            ? 'border-blue-500 dark:border-blue-400 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 ring-1 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-zinc-700',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'size-3.5 rounded inline-grid place-items-center border shrink-0',
+                            checked
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'border-slate-300 dark:border-zinc-600',
+                          )}
+                        >
+                          {checked && <Check className="size-2.5" />}
+                        </span>
+                        <PlatformBadge platform={acc.platform} />
+                        <span>{acc.displayName}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
                   <Input
                     value={exportName}
                     onChange={(e) => setExportName(e.target.value)}
                     placeholder={t('aiCurator.exportNamePlaceholder')}
-                    className="flex-1 min-w-[160px]"
+                    className="flex-1 min-w-[200px]"
                   />
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={exporting || !exportAccountId}
+                    disabled={exporting || exportAccountIds.length === 0}
                     onClick={() => void handleExport()}
                     className="shrink-0"
                   >
@@ -834,7 +909,11 @@ export function AiCuratorTab({
                     ) : (
                       <Plus className="size-3.5" />
                     )}
-                    {exporting ? t('aiCurator.exporting') : t('aiCurator.exportBtn')}
+                    {exporting
+                      ? t('aiCurator.exporting')
+                      : exportAccountIds.length > 1
+                        ? t('aiCurator.exportBtnCount', { count: exportAccountIds.length })
+                        : t('aiCurator.exportBtn')}
                   </Button>
                 </div>
               </div>
