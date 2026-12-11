@@ -558,6 +558,18 @@ describe('Daily Discovery (每日发现)', () => {
     });
     expect(bindEmptyOk.statusCode).toBe(201);
     expect(bindEmptyOk.json().target.managedByTunesync).toBe(true);
+
+    // 9. Delete a local Daily Discovery archive run cleanly (and verify 404 on refetch)
+    const delRunRes = await bundle.app.inject({
+      method: 'DELETE',
+      url: `/api/daily-discovery/runs/${encodeURIComponent(run1.id)}`,
+    });
+    expect(delRunRes.statusCode).toBe(200);
+    const getDeleted = await bundle.app.inject({
+      method: 'GET',
+      url: `/api/daily-discovery/runs/${encodeURIComponent(run1.id)}`,
+    });
+    expect(getDeleted.statusCode).toBe(404);
   });
 
   it('QQMusicAdapter.createPlaylist parses nested data.result, handles code=80081 safely, and reports code=1000 Cookie expiry', async () => {

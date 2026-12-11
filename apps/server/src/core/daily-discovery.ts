@@ -1971,6 +1971,25 @@ export class DailyDiscoveryService {
     };
   }
 
+  deleteRun(runId: string): boolean {
+    const existing = this.ctx.db
+      .select({ id: dailyDiscoveryRuns.id })
+      .from(dailyDiscoveryRuns)
+      .where(eq(dailyDiscoveryRuns.id, runId))
+      .get();
+    if (!existing) return false;
+
+    this.ctx.db
+      .delete(dailyDiscoveryTracks)
+      .where(eq(dailyDiscoveryTracks.runId, runId))
+      .run();
+    this.ctx.db
+      .delete(dailyDiscoveryRuns)
+      .where(eq(dailyDiscoveryRuns.id, runId))
+      .run();
+    return true;
+  }
+
   async saveTrackToPlaylist(params: {
     trackId: string;
     accountId: string;

@@ -1516,6 +1516,10 @@ export const api = {
   },
   getDailyDiscoveryRun: (runId: string) =>
     request<DailyDiscoveryRunDto>(`/api/daily-discovery/runs/${encodeURIComponent(runId)}`),
+  deleteDailyDiscoveryRun: (runId: string) =>
+    request<{ ok: boolean }>(`/api/daily-discovery/runs/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+    }),
   saveDailyDiscoveryTrack: (
     trackId: string,
     body: { accountId: string; playlistId: string; playlistName?: string },

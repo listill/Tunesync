@@ -308,6 +308,30 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
     }
   };
 
+  const handleDeleteRun = async (run: DailyDiscoveryRunDto) => {
+    const label = `${run.runDate} ${new Date(run.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+    if (!window.confirm(t('dailyDiscovery.deleteRunConfirm', { date: label }))) return;
+    try {
+      await api.deleteDailyDiscoveryRun(run.id);
+      const nextRuns = runs.filter((r) => r.id !== run.id);
+      setRuns(nextRuns);
+      if (selectedRun?.id === run.id) {
+        const fallback = nextRuns[0] ?? null;
+        if (fallback && !fallback.tracks) {
+          void handleSelectRun(fallback.id);
+        } else {
+          setSelectedRun(fallback);
+        }
+      }
+      if (matchedTracks) {
+        setMatchedTracks((prev) => (prev ? prev.filter((tr) => tr.runId !== run.id) : null));
+      }
+      onNotify(t('dailyDiscovery.deleteRunSuccess'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
   const handleSearchHistory = async (q: string) => {
     const trimmed = q.trim();
     if (!trimmed) {
@@ -778,39 +802,76 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                 </form>
               </div>
 
-              {runs.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {runs.map((r) => {
-                    const active = !matchedTracks && selectedRun?.id === r.id;
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => {
-                          setMatchedTracks(null);
-                          void handleSelectRun(r.id);
-                        }}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer shrink-0',
-                          active
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
-                        )}
-                      >
-                        <span>{r.runDate}</span>
-                        <span
+              {runs.length > 0 && (() => {
+                const dateCounts = new Map<string, number>();
+                for (const r of runs) {
+                  dateCounts.set(r.runDate, (dateCounts.get(r.runDate) ?? 0) + 1);
+                }
+                return (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {runs.map((r) => {
+                      const active = !matchedTracks && selectedRun?.id === r.id;
+                      const showTime = (dateCounts.get(r.runDate) ?? 0) > 1;
+                      const timeStr = showTime
+                        ? new Date(r.createdAt).toLocaleTimeString(undefined, {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '';
+                      return (
+                        <div
+                          key={r.id}
                           className={cn(
-                            'text-[11px] font-mono',
-                            active ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
+                            'inline-flex items-center rounded-lg text-xs font-medium whitespace-nowrap border transition-colors shrink-0 overflow-hidden',
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                              : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
                           )}
                         >
-                          ({r.trackCount})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMatchedTracks(null);
+                              void handleSelectRun(r.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 cursor-pointer"
+                          >
+                            <span>
+                              {r.runDate}
+                              {timeStr ? ` ${timeStr}` : ''}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[11px] font-mono',
+                                active ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500',
+                              )}
+                            >
+                              ({r.trackCount})
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteRun(r);
+                            }}
+                            title={t('dailyDiscovery.deleteRunTitle')}
+                            aria-label={t('dailyDiscovery.deleteRunTitle')}
+                            className={cn(
+                              'pr-2 pl-1 py-1.5 inline-flex items-center justify-center transition-colors cursor-pointer',
+                              active
+                                ? 'text-blue-100 hover:text-white'
+                                : 'text-slate-400 hover:text-rose-600 dark:hover:text-rose-400',
+                            )}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </CardBody>
           </Card>
 
@@ -892,6 +953,15 @@ export function DailyDiscoveryPage({ accounts, onNotify }: DailyDiscoveryPagePro
                         {t('dailyDiscovery.aiBadge')}
                       </Pill>
                     )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void handleDeleteRun(selectedRun)}
+                      title={t('dailyDiscovery.deleteRunTitle')}
+                      className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
                   </div>
                 }
               />

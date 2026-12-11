@@ -285,6 +285,15 @@ export function registerDailyDiscoveryRoutes(
     return run;
   });
 
+  app.delete('/api/daily-discovery/runs/:runId', async (req, reply) => {
+    const { runId } = req.params as { runId: string };
+    const deleted = dailyDiscoveryService.deleteRun(runId);
+    if (!deleted) {
+      return reply.code(404).send({ error: '未找到该日期的每日发现记录' });
+    }
+    return { ok: true };
+  });
+
   app.post('/api/daily-discovery/tracks/:trackId/save', async (req, reply) => {
     const { trackId } = req.params as { trackId: string };
     const parsed = SaveTrackSchema.safeParse(req.body ?? {});
