@@ -195,7 +195,13 @@ function weightedSampleWithoutReplacement<T>(
   return picked;
 }
 
+function isEnsembleChorusTrack(artists: string[]): boolean {
+  if (artists.length >= 5) return true;
+  return artists.some((a) => /^(群星|华语群星|群星合唱|various\s*artists?)$/i.test(a.trim()));
+}
+
 function isTrackJunkForDiscovery(track: DiscoveredArtistTrack, preferStudioOnly: boolean): boolean {
+  if (isEnsembleChorusTrack(track.artists)) return true;
   const combinedMeta = `${track.title} ${track.subtitle ?? ''} ${track.album ?? ''}`;
   const cls = classifyTrackByRules({
     platform: 'qqmusic',
@@ -1238,12 +1244,28 @@ export class DailyDiscoveryService {
       });
       if (candidates.length === 0) return 0;
 
-      // Favor popular hits via inverse-rank weighting while preserving daily randomness
+      // Favor popular hits via inverse-rank weighting while preserving daily randomness.
+      // Down-weight 3-4 artist group/variety tracks so solo hits & classic duets dominate.
       const maxWindow = params.sourceKind === 'AI_EXPLORE' ? 8 : 35;
-      const weighted = candidates.slice(0, maxWindow).map((t, idx) => ({
-        item: t,
-        weight: 1 / Math.pow(idx + 2, 0.65),
-      }));
+      const weighted = candidates.slice(0, maxWindow).map((t, idx) => {
+        const baseWeight = 1 / Math.pow(idx + 2, 0.65);
+        const collabMultiplier =
+          t.artists.length >= 3
+            ? 0.3
+            : t.artists.length === 2
+              ? 0.85
+              : 1.0;
+        const primaryMatchBonus =
+          t.artists.length >= 2 &&
+          normalizeArtistKey(t.artists[0] ?? '') !== aKey &&
+          normalizeArtistKey(t.artists[1] ?? '') !== aKey
+            ? 0.4
+            : 1.0;
+        return {
+          item: t,
+          weight: baseWeight * collabMultiplier * primaryMatchBonus,
+        };
+      });
       const picked = weightedSampleWithoutReplacement(weighted, room, rng);
       let added = 0;
       for (const t of picked) {

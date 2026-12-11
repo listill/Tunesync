@@ -97,7 +97,22 @@ interface CandidateVerifyOutcome {
   checkedPlatforms: Platform[];
 }
 
-function isAlwaysJunkTrack(title: string, subtitle?: string, album?: string, allowInstrumental = false): boolean {
+function isAlwaysJunkTrack(
+  title: string,
+  subtitle?: string,
+  album?: string,
+  allowInstrumental = false,
+  artists?: string[],
+  allowEnsemble = false,
+): boolean {
+  if (
+    !allowEnsemble &&
+    artists &&
+    (artists.length >= 5 ||
+      artists.some((a) => /^(群星|华语群星|群星合唱|various\s*artists?)$/i.test(a.trim())))
+  ) {
+    return true;
+  }
   const combined = `${title} ${subtitle ?? ''} ${album ?? ''}`;
   if (/伴奏|卡拉OK|消音|karaoke|backing\s*track|铃声|ringtone|和声伴奏|试听版|降调|升调|sped\s*up|slowed\s*\+?\s*reverb|8d环绕|翻唱/i.test(combined)) {
     return true;
@@ -112,8 +127,9 @@ function scoreCandidateForVersionPref(
   cand: VerifiedCatalogCandidate,
   versionPref: AiCuratorVersionPref,
   allowInstrumental: boolean,
+  allowEnsemble = false,
 ): number {
-  if (isAlwaysJunkTrack(cand.title, cand.subtitle, cand.album, allowInstrumental)) {
+  if (isAlwaysJunkTrack(cand.title, cand.subtitle, cand.album, allowInstrumental, cand.artists, allowEnsemble)) {
     return -100;
   }
   if (cand.durationMs && (cand.durationMs < 60_000 || cand.durationMs > 12 * 60 * 1000)) {
@@ -439,7 +455,7 @@ export class AiCuratorService {
       `【硬性质量与格式要求】`,
       `1. 请输出 ${oversampleCount} 首候选曲目（系统将逐首去真实音乐平台核验，多余曲目用于剔除无版权曲后凑齐 ${filters.trackCount} 首）。`,
       `2. 每一首歌的 title 与 artist 必须是 100% 真实存在、正式发行过的原唱作品；严禁编造歌名、严禁张冠李戴、严禁推荐无名翻唱或山寨账号。`,
-      `3. 同一位歌手最多出现 2 首，注重整张歌单的氛围连贯性与惊喜感。`,
+      `3. 同一位歌手最多出现 2 首，优先个人独唱或经典双人合唱，尽量避免晚会群星大合唱/综艺多人主题曲，注重整张歌单的氛围连贯性与惊喜感。`,
       `4. 严格只输出一个合法 JSON 对象（不要输出任何解释或 markdown 之外的文字）：`,
       `{"playlistTitle":"不超过18字的精美中文歌单标题","playlistDescription":"不超过55字的歌单导语","tasteAnalysis":"不超过80字的品味分析与选曲思路","tracks":[{"title":"官方原曲名","artist":"原唱歌手或乐队","reason":"不超过28字的推荐理由","eraTag":"如2000s/2010s/2020s","genreTag":"如华语R&B/City Pop"}]}`,
     ].join('\n');
@@ -672,6 +688,7 @@ export class AiCuratorService {
     raw: RawLlmCuratedTrack,
     versionPref: AiCuratorVersionPref,
     allowInstrumental: boolean,
+    allowEnsemble = false,
   ): Promise<CandidateVerifyOutcome> {
     const isCjk = hasCjkChars(raw.title) || hasCjkChars(raw.artist);
     const evaluateList = (candidates: VerifiedCatalogCandidate[]) => {
@@ -686,7 +703,7 @@ export class AiCuratorService {
           sawCopyrightUnavailable = true;
           continue;
         }
-        const vScore = scoreCandidateForVersionPref(c, versionPref, allowInstrumental);
+        const vScore = scoreCandidateForVersionPref(c, versionPref, allowInstrumental, allowEnsemble);
         if (vScore < 0) {
           sawVersionMismatch = true;
           continue;
@@ -789,6 +806,9 @@ export class AiCuratorService {
     });
 
     const allowInstrumental = filters.languages.some((l) => /纯音乐|器乐|instrumental/i.test(l));
+    const allowEnsemble = Boolean(
+      filters.customPrompt && /群星|大合唱|晚会|多人合唱/i.test(filters.customPrompt),
+    );
 
     // Verify all LLM candidates against real music catalogs in controlled concurrent batches
     const verifiedItems: Array<{ raw: RawLlmCuratedTrack; catalog: VerifiedCatalogCandidate }> = [];
@@ -814,6 +834,7 @@ export class AiCuratorService {
           item,
           filters.versionPref,
           allowInstrumental,
+          allowEnsemble,
         );
         if (!outcome.verified) {
           droppedCandidates.push({

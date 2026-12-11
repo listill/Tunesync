@@ -254,6 +254,22 @@ describe('Daily Discovery (每日发现)', () => {
           'mid-jj': [
             {
               songInfo: {
+                mid: 'qq-mid-gala',
+                name: '中国梦·我的梦',
+                singer: [
+                  { name: '廖昌永' },
+                  { name: '谭维维' },
+                  { name: '周深' },
+                  { name: '王心凌' },
+                  { name: '林俊杰' },
+                  { name: '杨丞琳' },
+                ],
+                album: { name: '中国梦·我的梦', mid: 'alb-gala' },
+                interval: 362,
+              },
+            },
+            {
+              songInfo: {
                 mid: 'qq-mid-jiangnan',
                 name: '江南',
                 singer: [{ name: '林俊杰' }],
@@ -475,6 +491,7 @@ describe('Daily Discovery (每日发现)', () => {
     expect(titles1).toContain('温柔'); // from similar-artist graph (五月天)
     expect(titles1).not.toContain('晴天'); // already in library
     expect(titles1).not.toContain('七里香 (伴奏)'); // instrumental junk filtered
+    expect(titles1).not.toContain('中国梦·我的梦'); // 5+ singer ensemble chorus filtered
     expect(run1.tracks.every((t) => !t.artists.includes('屏蔽歌手'))).toBe(true);
 
     // Both QQ Music and Spotify received the pushed tracks!
