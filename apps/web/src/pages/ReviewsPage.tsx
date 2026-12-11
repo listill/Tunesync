@@ -1631,9 +1631,9 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                 </div>
 
                 {/* Item Body */}
-                <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                   {/* Source Track Panel */}
-                  <div className="lg:col-span-4 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 flex flex-col justify-between gap-3">
+                  <div className="lg:col-span-4 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 flex flex-col gap-3">
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1682,6 +1682,24 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                         </div>
                       </div>
 
+                      {item.matchReason && (
+                        <div
+                          className={cn(
+                            'rounded-md border px-2.5 py-2 text-xs leading-relaxed break-words',
+                            reasonMeta.tone === 'error'
+                              ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-900/50 text-rose-800 dark:text-rose-200'
+                              : reasonMeta.tone === 'warning'
+                                ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-900/50 text-amber-900 dark:text-amber-200'
+                                : 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-200/70 dark:border-blue-900/50 text-blue-900 dark:text-blue-200',
+                          )}
+                        >
+                          <span className="font-medium opacity-80">
+                            {t('reviews.matchNote')}
+                          </span>
+                          {localizeMatchReason(item.matchReason, isEn)}
+                        </div>
+                      )}
+
                       <dl className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 space-y-1.5 text-xs">
                         <div className="flex items-baseline justify-between gap-3">
                           <dt className="text-slate-400 dark:text-zinc-500 shrink-0">
@@ -1719,15 +1737,6 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                         )}
                       </dl>
                     </div>
-
-                    {item.matchReason && (
-                      <div className="pt-2.5 border-t border-slate-200 dark:border-zinc-800 text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-                        <span className="text-slate-400 dark:text-zinc-500">
-                          {t('reviews.matchNote')}
-                        </span>
-                        {localizeMatchReason(item.matchReason, isEn)}
-                      </div>
-                    )}
                   </div>
 
                   {/* Candidates & Manual Search */}
