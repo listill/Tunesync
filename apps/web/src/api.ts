@@ -195,28 +195,34 @@ function formatGatewayErrorMessage(status: number, rawText: string): string | nu
 async function parseErrorResponse(res: Response): Promise<Error> {
   const text = await res.text();
   const isEn = getActiveLocale() === 'en-US';
-  const gatewayMsg = formatGatewayErrorMessage(res.status, text);
-  if (gatewayMsg) {
-    return new Error(gatewayMsg);
-  }
-  let msg = text;
+  let parsedMsg: string | null = null;
   let code: string | undefined;
   try {
     const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; code?: string };
-    code = parsed.code;
-    msg =
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : typeof parsed.message === 'string'
-          ? parsed.message
-          : JSON.stringify(parsed.error ?? parsed);
+    if (parsed && typeof parsed === 'object') {
+      code = parsed.code;
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        parsedMsg = parsed.error.trim();
+      } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        parsedMsg = parsed.message.trim();
+      } else if (parsed.error !== undefined) {
+        parsedMsg = JSON.stringify(parsed.error);
+      }
+    }
   } catch {
-    // keep raw text
+    // non-JSON body (e.g. HTML reverse-proxy gateway error)
   }
   if (res.status === 401 && code === 'AUTH_REQUIRED' && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('tunesync:auth-required'));
   }
-  const localizedMsg = localizeAlertMessage(msg, isEn);
+  if (parsedMsg) {
+    return new Error(localizeAlertMessage(parsedMsg, isEn));
+  }
+  const gatewayMsg = formatGatewayErrorMessage(res.status, text);
+  if (gatewayMsg) {
+    return new Error(gatewayMsg);
+  }
+  const localizedMsg = localizeAlertMessage(text, isEn);
   return new Error(localizedMsg || `HTTP ${res.status}`);
 }
 

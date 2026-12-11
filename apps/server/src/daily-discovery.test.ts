@@ -3,7 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanonicalTrack, PlaylistSummary } from '@tunesync/shared';
-import { AdapterRegistry, type MusicPlatformAdapter, type PlatformCredentials } from './adapters/index.js';
+import {
+  AdapterRegistry,
+  QQMusicAdapter,
+  type MusicPlatformAdapter,
+  type PlatformCredentials,
+} from './adapters/index.js';
 import { buildServer } from './app.js';
 import {
   encryptJson,
@@ -509,5 +514,83 @@ describe('Daily Discovery (每日发现)', () => {
     const run2 = gen2.json<{ tracks: Array<{ title: string }> }>();
     const overlap = run2.tracks.filter((t) => titles1.includes(t.title));
     expect(overlap).toHaveLength(0);
+  });
+
+  it('QQMusicAdapter.createPlaylist uses PlaylistBaseWrite.AddPlaylist and reports clear Cookie-expired message on code=1000', async () => {
+    const adapter = new QQMusicAdapter();
+    const qqAccount = {
+      id: 'acc-qq-real',
+      platform: 'qqmusic' as const,
+      displayName: 'QQ',
+      storefront: null,
+      authMode: 'cookie',
+      credentials: {
+        mode: 'cookie' as const,
+        cookie: 'uin=123456; qm_keyst=Q_H_L_test; tmeLoginType=2',
+      },
+    };
+
+    const capturedPayloads: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const parsedBody = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      capturedPayloads.push({ url, body: parsedBody });
+      const req0 = parsedBody.req_0 as { module?: string; method?: string; param?: { dirName?: string } } | undefined;
+      if (req0?.method === 'AddPlaylist' && req0.param?.dirName === 'Expired Test') {
+        return new Response(JSON.stringify({ code: 0, req_0: { code: 1000 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (req0?.method === 'AddPlaylist') {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            req_0: {
+              code: 0,
+              data: { retCode: 0, dirId: 18, tid: 9876543210 },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { retCode: 0 } } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const created = await adapter.createPlaylist(qqAccount, {
+      name: 'Tunesync 每日发现',
+      description: 'Daily Mix',
+      isPublic: false,
+    });
+    expect(created.id).toBe('9876543210');
+    expect(created.name).toBe('Tunesync 每日发现');
+    expect(capturedPayloads[0]?.url).toContain('u.y.qq.com/cgi-bin/musicu.fcg');
+    const firstReq = capturedPayloads[0]?.body.req_0 as {
+      module: string;
+      method: string;
+      param: { bFmtUtf8: boolean; dirName: string; dirShow?: number };
+    };
+    expect(firstReq.module).toBe('music.musicasset.PlaylistBaseWrite');
+    expect(firstReq.method).toBe('AddPlaylist');
+    expect(firstReq.param.bFmtUtf8).toBe(true);
+    expect(firstReq.param.dirName).toBe('Tunesync 每日发现');
+    expect(firstReq.param.dirShow).toBe(2);
+
+    // Subsequent addTracks should reuse cached dirId=18 directly without calling fcg_user_created_diss
+    await adapter.addTracks(qqAccount, '9876543210', ['100001']);
+    const addCall = capturedPayloads.find(
+      (c) => (c.body.req_0 as { method?: string } | undefined)?.method === 'AddSonglist',
+    );
+    expect((addCall?.body.req_0 as { param?: { dirId?: number } } | undefined)?.param?.dirId).toBe(18);
+
+    // Expired Cookie (code=1000) throws a clear actionable message
+    await expect(
+      adapter.createPlaylist(qqAccount, { name: 'Expired Test' }),
+    ).rejects.toThrow(/登录态已过期.*code=1000/);
+
+    expect(fetchSpy).toHaveBeenCalled();
   });
 });

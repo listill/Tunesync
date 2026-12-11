@@ -216,12 +216,16 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       parseCookieField(creds.cookie, 'qm_keyst') ??
       parseCookieField(creds.cookie, 'qqmusic_key') ??
       '';
+    const rawLoginType = parseCookieField(creds.cookie, 'tmeLoginType');
+    const tmeLoginType =
+      rawLoginType && /^\d+$/.test(rawLoginType) ? Number(rawLoginType) : undefined;
     const body = JSON.stringify({
       comm: {
         ct: 24,
-        cv: 0,
+        cv: 4747474,
         uin: resolveUin(creds),
         ...(authst ? { authst } : {}),
+        ...(tmeLoginType ? { tmeLoginType } : {}),
         g_tk: computeGtk(creds.cookie),
         format: 'json',
       },
@@ -928,6 +932,11 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       const outerCode = res.code ?? 0;
       const reqCode = res.req_0?.code ?? 0;
       const retCode = res.req_0?.data?.retCode ?? 0;
+      if (outerCode === 1000 || reqCode === 1000 || retCode === 1000) {
+        throw new Error(
+          'QQ 音乐登录态已过期 (code=1000)，当前 Cookie 仅能读取公开歌单，无法写入歌单。请前往「账号管理」重新更新 QQ 音乐 Cookie 后重试。',
+        );
+      }
       if (outerCode !== 0 || reqCode !== 0 || retCode !== 0) {
         const msg = res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否过期';
         throw new Error(
@@ -975,6 +984,11 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
       const outerCode = res.code ?? 0;
       const reqCode = res.req_0?.code ?? 0;
       const retCode = res.req_0?.data?.retCode ?? 0;
+      if (outerCode === 1000 || reqCode === 1000 || retCode === 1000) {
+        throw new Error(
+          'QQ 音乐登录态已过期 (code=1000)，当前 Cookie 仅能读取公开歌单，无法修改歌单。请前往「账号管理」重新更新 QQ 音乐 Cookie 后重试。',
+        );
+      }
       if (outerCode !== 0 || reqCode !== 0 || retCode !== 0) {
         const msg = res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否过期';
         throw new Error(
@@ -986,39 +1000,85 @@ export class QQMusicAdapter implements MusicPlatformAdapter<QQMusicCredentials> 
 
   async createPlaylist(
     account: AccountContext<QQMusicCredentials>,
-    params: { name: string; description?: string },
+    params: { name: string; description?: string; isPublic?: boolean },
   ): Promise<PlaylistSummary> {
     const creds = account.credentials;
     if (creds.mode !== 'cookie' || !creds.cookie) {
       throw new Error('创建 QQ 音乐歌单需要登录 Cookie，当前账号为仅公开只读模式');
     }
 
-    const res = await this.postMusicu<{
-      req_0?: { code?: number; msg?: string; data?: { dirId?: number; tid?: number } };
-    }>(
-      creds,
-      {
-        req_0: {
-          module: 'music.musicasset.PlaylistBaseWrite',
-          method: 'CreateDir',
-          param: {
-            dirName: params.name.trim(),
-          },
+    const dirName = params.name.trim();
+    const dirDesc = params.description?.trim();
+    const payload = {
+      req_0: {
+        module: 'music.musicasset.PlaylistBaseWrite',
+        method: 'AddPlaylist',
+        param: {
+          bFmtUtf8: true,
+          dirName,
+          ...(dirDesc ? { dirDesc } : {}),
+          ...(params.isPublic === false ? { dirShow: 2 } : {}),
         },
       },
-      true,
-    );
+    };
 
-    const code = res.req_0?.code ?? 0;
-    const id = String(res.req_0?.data?.tid ?? res.req_0?.data?.dirId ?? '');
-    if (code !== 0 || !id) {
-      throw new Error(`QQ 音乐创建歌单失败 (code=${code}): ${res.req_0?.msg ?? '未知错误'}`);
+    type CreateRes = {
+      code?: number;
+      req_0?: {
+        code?: number;
+        msg?: string;
+        data?: {
+          retCode?: number;
+          msg?: string;
+          dirId?: number;
+          dirid?: number;
+          tid?: number | string;
+        };
+      };
+    };
+
+    let res = await this.postMusicu<CreateRes>(creds, payload, false);
+    let outerCode = res.code ?? 0;
+    let reqCode = res.req_0?.code ?? 0;
+    let retCode = res.req_0?.data?.retCode ?? 0;
+    let dirId = Number(res.req_0?.data?.dirId ?? res.req_0?.data?.dirid ?? 0);
+    let tid = String(res.req_0?.data?.tid ?? '').trim();
+
+    if (outerCode === 0 && reqCode !== 0 && reqCode !== 1000 && !tid && !dirId) {
+      res = await this.postMusicu<CreateRes>(creds, payload, true);
+      outerCode = res.code ?? 0;
+      reqCode = res.req_0?.code ?? 0;
+      retCode = res.req_0?.data?.retCode ?? 0;
+      dirId = Number(res.req_0?.data?.dirId ?? res.req_0?.data?.dirid ?? 0);
+      tid = String(res.req_0?.data?.tid ?? '').trim();
+    }
+
+    if (outerCode === 1000 || reqCode === 1000 || retCode === 1000) {
+      throw new Error(
+        'QQ 音乐登录态已过期 (code=1000)，当前 Cookie 仅能读取公开歌单，无法创建或写入歌单。请前往「账号管理」重新更新 QQ 音乐 Cookie 后重试。',
+      );
+    }
+
+    const id =
+      (tid && tid !== '0' ? tid : '') ||
+      (Number.isFinite(dirId) && dirId > 0 ? String(dirId) : '');
+    if (outerCode !== 0 || reqCode !== 0 || retCode !== 0 || !id) {
+      const detail =
+        res.req_0?.data?.msg || res.req_0?.msg || '请检查 QQ 音乐 Cookie 是否有效或稍后重试';
+      throw new Error(
+        `QQ 音乐创建歌单失败 (code=${outerCode || reqCode || retCode}): ${detail}`,
+      );
+    }
+
+    const uin = resolveUin(creds);
+    if (tid && tid !== '0' && Number.isFinite(dirId) && dirId > 0) {
+      this.dirIdByTid.set(`${uin}:${tid}`, dirId);
     }
 
     return {
       id,
-      name: params.name.trim(),
-      description: params.description,
+      name: dirName,
+      description: dirDesc,
       trackCount: 0,
       editable: true,
     };
