@@ -227,6 +227,10 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
   const [triageApplying, setTriageApplying] = useState(false);
   const [triagePreview, setTriagePreview] = useState<ReviewAiTriageResultDto | null>(null);
   const [triageShowItems, setTriageShowItems] = useState(false);
+  const [triageDecisionFilter, setTriageDecisionFilter] = useState<'ALL' | ReviewTriageDecision>('ALL');
+  const [triageSearch, setTriageSearch] = useState('');
+  const [triagePage, setTriagePage] = useState(1);
+  const TRIAGE_PAGE_SIZE = 50;
 
   // Manual search state
   const [searchOpenFor, setSearchOpenFor] = useState<string | null>(null);
@@ -570,6 +574,9 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
       });
       setTriagePreview(res);
       setTriageShowItems(false);
+      setTriageDecisionFilter('ALL');
+      setTriageSearch('');
+      setTriagePage(1);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -963,6 +970,41 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
       triagePreview.autoArchiveUnmatchedCount
     : 0;
 
+  const triageFilteredItems = useMemo(() => {
+    if (!triagePreview) return [];
+    const q = triageSearch.trim().toLowerCase();
+    return triagePreview.items.filter((row) => {
+      if (triageDecisionFilter !== 'ALL' && row.decision !== triageDecisionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        row.sourceTitle.toLowerCase().includes(q) ||
+        row.sourceArtists.some((a) => a.toLowerCase().includes(q)) ||
+        (row.candidateTitle?.toLowerCase().includes(q) ?? false) ||
+        (row.candidateArtists?.some((a) => a.toLowerCase().includes(q)) ?? false) ||
+        row.reason.toLowerCase().includes(q)
+      );
+    });
+  }, [triagePreview, triageDecisionFilter, triageSearch]);
+
+  const triageTotalPages = Math.max(1, Math.ceil(triageFilteredItems.length / TRIAGE_PAGE_SIZE));
+  const safeTriagePage = Math.min(triagePage, triageTotalPages);
+  const triagePagedItems = useMemo(() => {
+    const start = (safeTriagePage - 1) * TRIAGE_PAGE_SIZE;
+    return triageFilteredItems.slice(start, start + TRIAGE_PAGE_SIZE);
+  }, [triageFilteredItems, safeTriagePage]);
+
+  const selectTriageCategory = (decision: 'ALL' | ReviewTriageDecision) => {
+    if (triageShowItems && triageDecisionFilter === decision && decision !== 'ALL') {
+      setTriageDecisionFilter('ALL');
+    } else {
+      setTriageDecisionFilter(decision);
+      setTriageShowItems(true);
+    }
+    setTriagePage(1);
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -1090,42 +1132,78 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-emerald-200/80 dark:border-emerald-900/60 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => selectTriageCategory('AUTO_APPROVE')}
+                className={cn(
+                  'rounded-lg bg-white dark:bg-zinc-900 border px-3 py-2 text-left transition-all cursor-pointer hover:border-emerald-400',
+                  triageShowItems && triageDecisionFilter === 'AUTO_APPROVE'
+                    ? 'border-emerald-500 ring-2 ring-emerald-500/20'
+                    : 'border-emerald-200/80 dark:border-emerald-900/60',
+                )}
+              >
                 <div className="text-[11px] text-slate-500 dark:text-zinc-400">
                   {t('reviews.triageStatApprove')}
                 </div>
                 <div className="text-lg font-semibold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {triagePreview.autoApproveCount}
                 </div>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-blue-200/80 dark:border-blue-900/60 px-3 py-2">
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTriageCategory('AUTO_RESOLVE_DEGRADED')}
+                className={cn(
+                  'rounded-lg bg-white dark:bg-zinc-900 border px-3 py-2 text-left transition-all cursor-pointer hover:border-blue-400',
+                  triageShowItems && triageDecisionFilter === 'AUTO_RESOLVE_DEGRADED'
+                    ? 'border-blue-500 ring-2 ring-blue-500/20'
+                    : 'border-blue-200/80 dark:border-blue-900/60',
+                )}
+              >
                 <div className="text-[11px] text-slate-500 dark:text-zinc-400">
                   {t('reviews.triageStatDegraded')}
                 </div>
                 <div className="text-lg font-semibold font-mono text-blue-600 dark:text-blue-400 tabular-nums">
                   {triagePreview.autoResolveDegradedCount}
                 </div>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2">
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTriageCategory('AUTO_ARCHIVE_UNMATCHED')}
+                className={cn(
+                  'rounded-lg bg-white dark:bg-zinc-900 border px-3 py-2 text-left transition-all cursor-pointer hover:border-amber-400',
+                  triageShowItems && triageDecisionFilter === 'AUTO_ARCHIVE_UNMATCHED'
+                    ? 'border-amber-500 ring-2 ring-amber-500/20'
+                    : 'border-amber-200/80 dark:border-amber-900/60',
+                )}
+              >
                 <div className="text-[11px] text-slate-500 dark:text-zinc-400">
                   {t('reviews.triageStatArchive')}
                 </div>
                 <div className="text-lg font-semibold font-mono text-amber-600 dark:text-amber-400 tabular-nums">
                   {triagePreview.autoArchiveUnmatchedCount}
                 </div>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 px-3 py-2">
+              </button>
+              <button
+                type="button"
+                onClick={() => selectTriageCategory('KEEP_FOR_HUMAN')}
+                className={cn(
+                  'rounded-lg bg-white dark:bg-zinc-900 border px-3 py-2 text-left transition-all cursor-pointer hover:border-slate-400',
+                  triageShowItems && triageDecisionFilter === 'KEEP_FOR_HUMAN'
+                    ? 'border-slate-500 ring-2 ring-slate-500/20'
+                    : 'border-slate-200 dark:border-zinc-800',
+                )}
+              >
                 <div className="text-[11px] text-slate-500 dark:text-zinc-400">
                   {t('reviews.triageStatHuman')}
                 </div>
                 <div className="text-lg font-semibold font-mono text-slate-800 dark:text-zinc-200 tabular-nums">
                   {triagePreview.keepForHumanCount}
                 </div>
-              </div>
+              </button>
             </div>
 
             {triagePreview.items.length > 0 && (
-              <div>
+              <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => setTriageShowItems((prev) => !prev)}
@@ -1136,44 +1214,147 @@ export function ReviewsPage({ reviews: liveReviewsSignal, rules, onRefresh, onNo
                     : t('reviews.triageShowDetails', { count: triagePreview.items.length })}
                 </button>
                 {triageShowItems && (
-                  <div className="mt-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 divide-y divide-slate-100 dark:divide-zinc-800 max-h-64 overflow-y-auto">
-                    {triagePreview.items.slice(0, 60).map((row) => (
-                      <div
-                        key={row.reviewId}
-                        className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <Pill tone={getTriageDecisionTone(row.decision)}>
-                              {t(`reviews.triageDecision.${row.decision}` as TranslationKey)}
-                            </Pill>
-                            <span className="font-medium text-slate-900 dark:text-zinc-100 truncate">
-                              {row.sourceTitle}
-                            </span>
-                            <span className="text-slate-400 dark:text-zinc-500 truncate">
-                              {row.sourceArtists.join(' / ')}
-                            </span>
-                            {row.candidateTitle && (
-                              <>
-                                <ArrowRight className="size-3 text-slate-400 shrink-0" />
-                                <span className="text-slate-700 dark:text-zinc-300 truncate">
-                                  {row.candidateTitle}
-                                  {row.candidateArtists?.length
-                                    ? ` · ${row.candidateArtists.join(' / ')}`
-                                    : ''}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate">
-                            {localizeMatchReason(row.reason, isEn)}
-                          </div>
-                        </div>
-                        <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-500 shrink-0">
-                          {Math.round(row.confidence * 100)}%
-                        </span>
+                  <div className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+                    <div className="px-3 py-2 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(
+                          [
+                            { key: 'ALL', label: t('reviews.triageFilterAll'), count: triagePreview.items.length },
+                            {
+                              key: 'AUTO_APPROVE',
+                              label: t('reviews.triageDecision.AUTO_APPROVE'),
+                              count: triagePreview.autoApproveCount,
+                            },
+                            {
+                              key: 'AUTO_RESOLVE_DEGRADED',
+                              label: t('reviews.triageDecision.AUTO_RESOLVE_DEGRADED'),
+                              count: triagePreview.autoResolveDegradedCount,
+                            },
+                            {
+                              key: 'AUTO_ARCHIVE_UNMATCHED',
+                              label: t('reviews.triageDecision.AUTO_ARCHIVE_UNMATCHED'),
+                              count: triagePreview.autoArchiveUnmatchedCount,
+                            },
+                            {
+                              key: 'KEEP_FOR_HUMAN',
+                              label: t('reviews.triageDecision.KEEP_FOR_HUMAN'),
+                              count: triagePreview.keepForHumanCount,
+                            },
+                          ] as Array<{ key: 'ALL' | ReviewTriageDecision; label: string; count: number }>
+                        ).map((opt) => {
+                          const active = triageDecisionFilter === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                setTriageDecisionFilter(opt.key);
+                                setTriagePage(1);
+                              }}
+                              className={cn(
+                                'px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-blue-400',
+                              )}
+                            >
+                              {opt.label} ({opt.count})
+                            </button>
+                          );
+                        })}
                       </div>
-                    ))}
+                      <div className="relative w-full sm:w-56 shrink-0">
+                        <Search className="size-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Input
+                          size="sm"
+                          value={triageSearch}
+                          onChange={(e) => {
+                            setTriageSearch(e.target.value);
+                            setTriagePage(1);
+                          }}
+                          placeholder={t('reviews.triageSearchPlaceholder')}
+                          className="pl-8"
+                        />
+                      </div>
+                    </div>
+
+                    {triagePagedItems.length === 0 ? (
+                      <div className="px-3 py-6 text-center text-xs text-slate-400 dark:text-zinc-500">
+                        {t('reviews.triageNoMatches')}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-zinc-800 max-h-96 overflow-y-auto">
+                        {triagePagedItems.map((row) => (
+                          <div
+                            key={row.reviewId}
+                            className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Pill tone={getTriageDecisionTone(row.decision)}>
+                                  {t(`reviews.triageDecision.${row.decision}` as TranslationKey)}
+                                </Pill>
+                                <span className="font-medium text-slate-900 dark:text-zinc-100 truncate">
+                                  {row.sourceTitle}
+                                </span>
+                                <span className="text-slate-400 dark:text-zinc-500 truncate">
+                                  {row.sourceArtists.join(' / ')}
+                                </span>
+                                {row.candidateTitle && (
+                                  <>
+                                    <ArrowRight className="size-3 text-slate-400 shrink-0" />
+                                    <span className="text-slate-700 dark:text-zinc-300 truncate">
+                                      {row.candidateTitle}
+                                      {row.candidateArtists?.length
+                                        ? ` · ${row.candidateArtists.join(' / ')}`
+                                        : ''}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate">
+                                {localizeMatchReason(row.reason, isEn)}
+                              </div>
+                            </div>
+                            <span className="font-mono text-[11px] text-slate-400 dark:text-zinc-500 shrink-0">
+                              {Math.round(row.confidence * 100)}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {triageTotalPages > 1 && (
+                      <div className="px-3 py-2 border-t border-slate-100 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-950/30 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
+                        <span>
+                          {t('reviews.triagePageSummary', {
+                            total: triageFilteredItems.length,
+                            page: safeTriagePage,
+                            pages: triageTotalPages,
+                          })}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            disabled={safeTriagePage <= 1}
+                            onClick={() => setTriagePage((p) => Math.max(1, p - 1))}
+                          >
+                            <ChevronLeft className="size-3.5" />
+                            {t('common.prevPage')}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            disabled={safeTriagePage >= triageTotalPages}
+                            onClick={() => setTriagePage((p) => Math.min(triageTotalPages, p + 1))}
+                          >
+                            {t('common.nextPage')}
+                            <ChevronRight className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

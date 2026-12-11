@@ -735,6 +735,18 @@ export async function runReviewAiTriage(
     }
   }
 
+  const decisionPriority: Record<string, number> = {
+    AUTO_APPROVE: 0,
+    KEEP_FOR_HUMAN: 1,
+    AUTO_RESOLVE_DEGRADED: 2,
+    AUTO_ARCHIVE_UNMATCHED: 3,
+  };
+  const sortedDecisions = [...decisions].sort(
+    (a, b) =>
+      (decisionPriority[a.decision] ?? 9) - (decisionPriority[b.decision] ?? 9) ||
+      b.confidence - a.confidence,
+  );
+
   return {
     dryRun,
     aiAvailable,
@@ -748,6 +760,6 @@ export async function runReviewAiTriage(
     appliedApprovedCount,
     appliedArchivedCount,
     failedCount,
-    items: decisions.slice(0, 120),
+    items: sortedDecisions,
   };
 }
