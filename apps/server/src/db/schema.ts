@@ -334,3 +334,16 @@ export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
   exportedTargetsJson: text('exported_targets_json').notNull().default('[]'),
   createdAt: integer('created_at').notNull(),
 });
+
+export const releaseRadarRuns = sqliteTable('release_radar_runs', {
+  id: text('id').primaryKey(),
+  scannedAt: integer('scanned_at').notNull(),
+  windowDays: integer('window_days').notNull().default(30),
+  scannedArtists: integer('scanned_artists').notNull().default(0),
+  releaseCount: integer('release_count').notNull().default(0),
+  trackCount: integer('track_count').notNull().default(0),
+  tracksJson: text('tracks_json').notNull().default('[]'),
+  pushedTargetsJson: text('pushed_targets_json').notNull().default('[]'),
+  notified: integer('notified', { mode: 'boolean' }).notNull().default(false),
+  summary: text('summary').notNull().default(''),
+});

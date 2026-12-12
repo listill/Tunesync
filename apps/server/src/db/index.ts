@@ -351,6 +351,22 @@ CREATE TABLE IF NOT EXISTS ai_curated_playlists (
 
 CREATE INDEX IF NOT EXISTS idx_ai_curated_playlists_created
   ON ai_curated_playlists(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS release_radar_runs (
+  id TEXT PRIMARY KEY,
+  scanned_at INTEGER NOT NULL,
+  window_days INTEGER NOT NULL DEFAULT 30,
+  scanned_artists INTEGER NOT NULL DEFAULT 0,
+  release_count INTEGER NOT NULL DEFAULT 0,
+  track_count INTEGER NOT NULL DEFAULT 0,
+  tracks_json TEXT NOT NULL DEFAULT '[]',
+  pushed_targets_json TEXT NOT NULL DEFAULT '[]',
+  notified INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_radar_runs_scanned
+  ON release_radar_runs(scanned_at DESC);
 `;
 
 export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext {

@@ -14,6 +14,7 @@ import {
   Pin,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Save,
   Search,
@@ -40,6 +41,7 @@ import type {
 } from '@tunesync/shared';
 import { api } from '../api';
 import { AiCuratorTab } from '../components/AiCuratorTab';
+import { ReleaseRadarTab } from '../components/ReleaseRadarTab';
 import { PlatformBadge, formatDuration } from '../components/Badges';
 import {
   Button,
@@ -92,7 +94,7 @@ function formatRunDateTime(ts: number): string {
   });
 }
 
-type DiscoveryTab = 'today' | 'curator' | 'artists' | 'settings';
+type DiscoveryTab = 'today' | 'radar' | 'curator' | 'artists' | 'settings';
 
 function isWritableMusicAccount(acc: PlatformAccountDto): boolean {
   if (acc.platform === 'bilibili' || acc.platform === 'youtube') return false;
@@ -814,6 +816,11 @@ export function DailyDiscoveryPage({ accounts, rules, onNotify }: DailyDiscovery
             badge: runs.length || undefined,
           },
           {
+            value: 'radar',
+            label: t('dailyDiscovery.tabRadar'),
+            icon: Radio,
+          },
+          {
             value: 'curator',
             label: t('dailyDiscovery.tabCurator'),
             icon: Wand2,
@@ -1244,6 +1251,8 @@ export function DailyDiscoveryPage({ accounts, rules, onNotify }: DailyDiscovery
             </Card>
           )}
         </div>
+      ) : subTab === 'radar' ? (
+        <ReleaseRadarTab accounts={accounts} onNotify={onNotify} />
       ) : subTab === 'curator' ? (
         <AiCuratorTab
           writableAccounts={writableAccounts}

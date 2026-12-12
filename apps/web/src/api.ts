@@ -87,6 +87,9 @@ import type {
   Platform,
   PlatformAccountDto,
   PlaylistSummary,
+  ReleaseRadarConfigDto,
+  ReleaseRadarRunDto,
+  ReleaseRadarTrackDto,
   RetryNotFoundRequest,
   ReviewAiTriageRequest,
   ReviewAiTriageResultDto,
@@ -1599,6 +1602,52 @@ export const api = {
     request<{ ok: boolean }>(`/api/daily-discovery/curator/${encodeURIComponent(curatedId)}`, {
       method: 'DELETE',
     }),
+
+  // Release Radar
+  getReleaseRadarConfig: () =>
+    request<ReleaseRadarConfigDto & { nextRunAt: number | null }>('/api/release-radar/config'),
+  updateReleaseRadarConfig: (body: Partial<ReleaseRadarConfigDto>) =>
+    request<ReleaseRadarConfigDto & { nextRunAt: number | null }>('/api/release-radar/config', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  getReleaseRadarLatest: (limit = 10) =>
+    request<{ latest: ReleaseRadarRunDto | null; history: ReleaseRadarRunDto[] }>(
+      `/api/release-radar/latest?limit=${limit}`,
+    ),
+  scanReleaseRadar: (body?: {
+    windowDays?: number;
+    artistLimit?: number;
+    pushToTargets?: boolean;
+    notify?: boolean;
+  }) =>
+    requestAsync<ReleaseRadarRunDto>('/api/release-radar/scan', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  createReleaseRadarTarget: (body: {
+    accountId: string;
+    name?: string;
+    mode?: DailyDiscoveryTargetMode;
+  }) =>
+    request<{ target: DailyDiscoveryTargetDto; config: ReleaseRadarConfigDto }>(
+      '/api/release-radar/targets/create-playlist',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  saveReleaseRadarTrack: (
+    trackId: string,
+    body: { runId: string; accountId: string; playlistId: string; playlistName?: string },
+  ) =>
+    request<{ matchedPlatformTrackId: string; track: ReleaseRadarTrackDto }>(
+      `/api/release-radar/tracks/${encodeURIComponent(trackId)}/save`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

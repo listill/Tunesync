@@ -1678,3 +1678,51 @@ export interface AiCuratorStatusDto {
   topArtists: string[];
   languageSummary: string;
 }
+
+// Release Radar (New Releases from Followed Artists)
+export type ReleaseRadarType = 'single' | 'ep' | 'album';
+
+export interface ReleaseRadarConfigDto {
+  enabled: boolean;
+  frequency: 'daily' | 'weekly';
+  dayOfWeek: number; // 0..6 (5 = Friday)
+  timeOfDay: string; // HH:mm
+  windowDays: number; // 7..90
+  artistLimit: number; // 5..80
+  includeSingles: boolean;
+  includeAlbums: boolean;
+  notifyOnNew: boolean;
+  targets: DailyDiscoveryTargetDto[];
+  lastScanAt: number | null;
+  nextRunAt?: number | null;
+}
+
+export interface ReleaseRadarTrackDto {
+  id: string;
+  title: string;
+  artists: string[];
+  album: string;
+  releaseType: ReleaseRadarType;
+  releaseDate: string; // YYYY-MM-DD
+  durationMs?: number | null;
+  isrc?: string | null;
+  coverUrl?: string | null;
+  previewUrl?: string | null;
+  seedArtist: string;
+  inLibrary: boolean;
+  platformLinks: Partial<Record<Platform, DailyDiscoveryTrackLinkDto>>;
+  savedToPlaylists: DailyDiscoverySavedRecordDto[];
+}
+
+export interface ReleaseRadarRunDto {
+  id: string;
+  scannedAt: number;
+  windowDays: number;
+  scannedArtists: number;
+  releaseCount: number;
+  trackCount: number;
+  tracks: ReleaseRadarTrackDto[];
+  pushedTargets: DailyDiscoveryPushResultDto[];
+  notified: boolean;
+  summary: string;
+}

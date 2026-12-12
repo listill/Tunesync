@@ -16,6 +16,7 @@ import { LocalMusicFolderService } from './core/local-folder.js';
 import { MCP_TOOL_COUNT } from './core/mcp-server.js';
 import { McpSettingsManager } from './core/mcp-settings.js';
 import { PlaylistTransferService } from './core/playlist-transfer.js';
+import { ReleaseRadarService } from './core/release-radar.js';
 import { SmartPlaylistService } from './core/smart-playlists.js';
 import { SyncService } from './core/sync-engine.js';
 import { SyncScheduler } from './core/scheduler.js';
@@ -24,6 +25,7 @@ import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDailyDiscoveryRoutes } from './routes/daily-discovery.js';
 import { registerDeadTrackRoutes } from './routes/dead-tracks.js';
+import { registerReleaseRadarRoutes } from './routes/release-radar.js';
 import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -77,6 +79,7 @@ export interface ServerBundle {
   localFolderService: LocalMusicFolderService;
   dailyDiscoveryService: DailyDiscoveryService;
   aiCuratorService: AiCuratorService;
+  releaseRadarService: ReleaseRadarService;
 }
 
 export async function buildServer(options: ServerOptions = {}): Promise<ServerBundle> {
@@ -112,6 +115,12 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     syncService,
     dailyDiscoveryService,
   );
+  const releaseRadarService = new ReleaseRadarService(
+    ctx,
+    adapters,
+    syncService,
+    dailyDiscoveryService,
+  );
   const scheduler = new SyncScheduler(
     ctx,
     syncService,
@@ -119,6 +128,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     deadTrackMonitor,
     smartPlaylistService,
     dailyDiscoveryService,
+    releaseRadarService,
   );
 
   const port = Number(process.env.PORT ?? 3000);
@@ -188,6 +198,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   );
   registerSmartPlaylistRoutes(app, ctx, adapters, syncService, smartPlaylistService, scheduler);
   registerDailyDiscoveryRoutes(app, dailyDiscoveryService, scheduler, aiCuratorService);
+  registerReleaseRadarRoutes(app, releaseRadarService, scheduler);
   registerInsightsRoutes(app, ctx, adapters, syncService, playlistTransferService);
   registerTransferRoutes(app, playlistTransferService);
   registerJobRoutes(app);
@@ -232,5 +243,6 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     localFolderService,
     dailyDiscoveryService,
     aiCuratorService,
+    releaseRadarService,
   };
 }

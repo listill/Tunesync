@@ -5,6 +5,7 @@ import { smartPlaylistRules, syncRules, type DbContext } from '../db/index.js';
 import type { AutoBackupService } from './auto-backup.js';
 import type { DailyDiscoveryService } from './daily-discovery.js';
 import type { DeadTrackMonitorService } from './dead-track-monitor.js';
+import type { ReleaseRadarService } from './release-radar.js';
 import type { SmartPlaylistService } from './smart-playlists.js';
 import type { SyncService } from './sync-engine.js';
 
@@ -38,6 +39,7 @@ export class SyncScheduler {
   private autoBackupJob: Cron | null = null;
   private deadTrackJob: Cron | null = null;
   private dailyDiscoveryJob: Cron | null = null;
+  private releaseRadarJob: Cron | null = null;
 
   constructor(
     private readonly ctx: DbContext,
@@ -46,6 +48,7 @@ export class SyncScheduler {
     private readonly deadTrackMonitor?: DeadTrackMonitorService,
     private readonly smartPlaylistService?: SmartPlaylistService,
     private readonly dailyDiscoveryService?: DailyDiscoveryService,
+    private readonly releaseRadarService?: ReleaseRadarService,
   ) {}
 
   startAll(): void {
@@ -66,6 +69,7 @@ export class SyncScheduler {
     this.reloadAutoBackup();
     this.reloadDeadTrackMonitor();
     this.reloadDailyDiscovery();
+    this.reloadReleaseRadar();
   }
 
   scheduleRule(ruleId: string, pollIntervalMinutes: number): void {
@@ -259,6 +263,55 @@ export class SyncScheduler {
     return next;
   }
 
+  reloadReleaseRadar(): void {
+    if (this.releaseRadarJob) {
+      this.releaseRadarJob.stop();
+      this.releaseRadarJob = null;
+    }
+    if (!this.releaseRadarService) {
+      return;
+    }
+    const cfg = this.releaseRadarService.getConfig();
+    if (!cfg.enabled) {
+      return;
+    }
+    const expr = autoBackupToCron({
+      frequency: cfg.frequency,
+      timeOfDay: cfg.timeOfDay || '09:00',
+      dayOfWeek: cfg.dayOfWeek,
+    });
+    this.releaseRadarJob = new Cron(expr, { protect: true }, async () => {
+      try {
+        await this.releaseRadarService?.scanNewReleases({
+          pushToTargets: true,
+          notify: cfg.notifyOnNew,
+        });
+      } catch (err) {
+        console.error('[scheduler] Release radar scan failed:', err);
+      }
+    });
+  }
+
+  getNextReleaseRadarAt(): number | null {
+    if (this.releaseRadarJob) {
+      return this.releaseRadarJob.nextRun()?.getTime() ?? null;
+    }
+    if (!this.releaseRadarService) return null;
+    const cfg = this.releaseRadarService.getConfig();
+    if (!cfg.enabled) return null;
+    const probe = new Cron(
+      autoBackupToCron({
+        frequency: cfg.frequency,
+        timeOfDay: cfg.timeOfDay || '09:00',
+        dayOfWeek: cfg.dayOfWeek,
+      }),
+      { paused: true },
+    );
+    const next = probe.nextRun()?.getTime() ?? null;
+    probe.stop();
+    return next;
+  }
+
   stopAll(): void {
     for (const job of this.jobs.values()) {
       job.stop();
@@ -279,6 +332,10 @@ export class SyncScheduler {
     if (this.dailyDiscoveryJob) {
       this.dailyDiscoveryJob.stop();
       this.dailyDiscoveryJob = null;
+    }
+    if (this.releaseRadarJob) {
+      this.releaseRadarJob.stop();
+      this.releaseRadarJob = null;
     }
   }
 }
