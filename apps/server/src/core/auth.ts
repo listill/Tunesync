@@ -1,7 +1,22 @@
 import crypto from 'node:crypto';
-import { eq } from 'drizzle-orm';
-import type { AuthStatusDto } from '@tunesync/shared';
-import { appSettings, decryptJson, encryptJson, type DbContext } from '../db/index.js';
+import { asc, eq } from 'drizzle-orm';
+import type { AuthStatusDto, AuthUserSummaryDto, UserDto, UserRole } from '@tunesync/shared';
+import {
+  aiCuratedPlaylists,
+  appSettings,
+  dailyDiscoveryConfigs,
+  dailyDiscoveryRuns,
+  decryptJson,
+  encryptJson,
+  localMusicFolders,
+  platformAccounts,
+  releaseRadarRuns,
+  smartPlaylistRules,
+  syncRules,
+  users,
+  type DbContext,
+} from '../db/index.js';
+import { DEFAULT_ADMIN_USER, DEFAULT_USER_ID } from './user-context.js';
 
 export const SESSION_COOKIE_NAME = 'tunesync_session';
 const SETTINGS_KEY = 'auth_security';
@@ -14,6 +29,7 @@ interface StoredAuthConfig {
   enabled: boolean;
   passwordHash?: string;
   sessionSecret: string;
+  multiUserEnabled?: boolean;
   updatedAt: number;
 }
 
@@ -22,6 +38,8 @@ interface SessionPayload {
   iat: number;
   exp: number;
   jti: string;
+  uid?: string;
+  role?: UserRole;
 }
 
 export function hashPassword(password: string): string {
@@ -167,7 +185,17 @@ export class AuthManager {
     return Boolean(cfg.enabled && cfg.passwordHash);
   }
 
-  private issueToken(ttlSec: number): { token: string; maxAgeSec: number } {
+  isMultiUserEnabled(): boolean {
+    if (!this.isAuthEnabled()) return false;
+    const cfg = this.loadConfig();
+    return Boolean(cfg.multiUserEnabled);
+  }
+
+  private issueToken(
+    ttlSec: number,
+    uid = DEFAULT_USER_ID,
+    role: UserRole = 'admin',
+  ): { token: string; maxAgeSec: number } {
     const cfg = this.loadConfig();
     const nowSec = Math.floor(Date.now() / 1000);
     const payload: SessionPayload = {
@@ -175,6 +203,8 @@ export class AuthManager {
       iat: nowSec,
       exp: nowSec + ttlSec,
       jti: crypto.randomBytes(12).toString('hex'),
+      uid,
+      role,
     };
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     const sig = crypto
@@ -184,13 +214,13 @@ export class AuthManager {
     return { token: `${encoded}.${sig}`, maxAgeSec: ttlSec };
   }
 
-  verifySessionToken(token: string | null): boolean {
-    if (!token) return false;
+  private decodeSessionPayload(token: string | null): SessionPayload | null {
+    if (!token) return null;
     const dotIdx = token.indexOf('.');
-    if (dotIdx <= 0) return false;
+    if (dotIdx <= 0) return null;
     const encoded = token.slice(0, dotIdx);
     const sig = token.slice(dotIdx + 1);
-    if (!encoded || !sig) return false;
+    if (!encoded || !sig) return null;
 
     const cfg = this.loadConfig();
     const expectedSig = crypto
@@ -201,32 +231,69 @@ export class AuthManager {
     const a = Buffer.from(sig);
     const b = Buffer.from(expectedSig);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return false;
+      return null;
     }
 
     try {
       const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
-      if (parsed.v !== 1 || typeof parsed.exp !== 'number') return false;
-      return parsed.exp > Math.floor(Date.now() / 1000);
+      if (parsed.v !== 1 || typeof parsed.exp !== 'number') return null;
+      if (parsed.exp <= Math.floor(Date.now() / 1000)) return null;
+      return parsed;
     } catch {
-      return false;
+      return null;
     }
   }
 
-  verifyRequestCookie(cookieHeader: string | undefined): boolean {
-    if (!this.isAuthEnabled()) return true;
+  resolveRequestUser(cookieHeader: string | undefined): AuthUserSummaryDto | null {
+    if (!this.isAuthEnabled()) {
+      return DEFAULT_ADMIN_USER;
+    }
     const token = parseCookieValue(cookieHeader, SESSION_COOKIE_NAME);
-    return this.verifySessionToken(token);
+    const payload = this.decodeSessionPayload(token);
+    if (!payload) return null;
+
+    const uid = payload.uid || DEFAULT_USER_ID;
+    if (uid === DEFAULT_USER_ID) {
+      return DEFAULT_ADMIN_USER;
+    }
+    if (!this.isMultiUserEnabled()) {
+      return null;
+    }
+    const row = this.ctx.db.select().from(users).where(eq(users.id, uid)).get();
+    if (!row || row.disabled) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.displayName,
+      role: row.role === 'admin' ? 'admin' : 'member',
+    };
+  }
+
+  verifySessionToken(token: string | null): boolean {
+    const payload = this.decodeSessionPayload(token);
+    if (!payload) return false;
+    const uid = payload.uid || DEFAULT_USER_ID;
+    if (uid === DEFAULT_USER_ID) return true;
+    if (!this.isMultiUserEnabled()) return false;
+    const row = this.ctx.db.select().from(users).where(eq(users.id, uid)).get();
+    return Boolean(row && !row.disabled);
+  }
+
+  verifyRequestCookie(cookieHeader: string | undefined): boolean {
+    return this.resolveRequestUser(cookieHeader) !== null;
   }
 
   getStatus(cookieHeader: string | undefined): AuthStatusDto {
     const enabled = this.isAuthEnabled();
     const cfg = this.loadConfig();
+    const currentUser = this.resolveRequestUser(cookieHeader);
     return {
       enabled,
-      authenticated: enabled ? this.verifyRequestCookie(cookieHeader) : true,
+      authenticated: enabled ? currentUser !== null : true,
       managedByEnv: this.isManagedByEnv(),
       hasPassword: this.isManagedByEnv() || Boolean(cfg.passwordHash),
+      multiUserEnabled: this.isMultiUserEnabled(),
+      currentUser,
     };
   }
 
@@ -274,14 +341,35 @@ export class AuthManager {
     password: string,
     clientIp: string,
     rememberMe = true,
+    username?: string,
   ): { token: string; maxAgeSec: number } {
     if (!this.isAuthEnabled()) {
       return this.issueToken(rememberMe ? REMEMBER_TTL_SEC : DEFAULT_TTL_SEC);
     }
 
     this.checkRateLimit(clientIp);
+    const ttlSec = rememberMe ? REMEMBER_TTL_SEC : DEFAULT_TTL_SEC;
+    const normUser = (username ?? '').trim().toLowerCase();
 
-    if (!this.verifyPasswordInternal(password)) {
+    // Admin login (default when multi-user is off or username is empty / 'admin')
+    if (!this.isMultiUserEnabled() || !normUser || normUser === 'admin') {
+      if (!this.verifyPasswordInternal(password)) {
+        const remaining = this.recordFailure(clientIp);
+        if (remaining === 0) {
+          throw new AuthRateLimitError(
+            Math.ceil(RATE_LIMIT_WINDOW_MS / 1000),
+            '密码错误次数过多，已临时锁定 15 分钟',
+          );
+        }
+        throw new Error(`访问密码错误（15 分钟内还可尝试 ${remaining} 次）`);
+      }
+      this.failedAttemptsByIp.delete(clientIp);
+      return this.issueToken(ttlSec, DEFAULT_USER_ID, 'admin');
+    }
+
+    // Household member login
+    const member = this.ctx.db.select().from(users).where(eq(users.username, normUser)).get();
+    if (!member || member.disabled || !verifyPasswordHash(password, member.passwordHash)) {
       const remaining = this.recordFailure(clientIp);
       if (remaining === 0) {
         throw new AuthRateLimitError(
@@ -289,11 +377,14 @@ export class AuthManager {
           '密码错误次数过多，已临时锁定 15 分钟',
         );
       }
-      throw new Error(`访问密码错误（15 分钟内还可尝试 ${remaining} 次）`);
+      if (member?.disabled) {
+        throw new Error('该成员账号已被停用，请联系管理员');
+      }
+      throw new Error(`用户名或密码错误（15 分钟内还可尝试 ${remaining} 次）`);
     }
 
     this.failedAttemptsByIp.delete(clientIp);
-    return this.issueToken(rememberMe ? REMEMBER_TTL_SEC : DEFAULT_TTL_SEC);
+    return this.issueToken(ttlSec, member.id, member.role === 'admin' ? 'admin' : 'member');
   }
 
   configure(input: {
@@ -318,6 +409,7 @@ export class AuthManager {
         throw new Error('访问密码至少需要 6 位字符');
       }
       this.saveConfig({
+        ...cfg,
         enabled: true,
         passwordHash: hashPassword(nextPwd),
         sessionSecret: crypto.randomBytes(32).toString('hex'),
@@ -342,6 +434,7 @@ export class AuthManager {
         throw new Error('新密码至少需要 6 位字符');
       }
       this.saveConfig({
+        ...cfg,
         enabled: true,
         passwordHash: hashPassword(nextPwd),
         sessionSecret: crypto.randomBytes(32).toString('hex'),
@@ -364,10 +457,143 @@ export class AuthManager {
     this.saveConfig({
       enabled: false,
       passwordHash: undefined,
+      multiUserEnabled: false,
       sessionSecret: crypto.randomBytes(32).toString('hex'),
       updatedAt: Date.now(),
     });
     return { message: '已关闭访问密码保护（恢复为局域网/本地免登访问）' };
+  }
+
+  setMultiUserEnabled(enabled: boolean): void {
+    if (enabled && !this.isAuthEnabled()) {
+      throw new Error('请先开启访问密码保护，再启用多用户家庭空间');
+    }
+    const cfg = this.loadConfig();
+    this.saveConfig({
+      ...cfg,
+      multiUserEnabled: enabled,
+      updatedAt: Date.now(),
+    });
+  }
+
+  private mapUserRow(row: typeof users.$inferSelect): UserDto {
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.displayName,
+      role: row.role === 'admin' ? 'admin' : 'member',
+      disabled: Boolean(row.disabled),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  listUsers(): UserDto[] {
+    return this.ctx.db
+      .select()
+      .from(users)
+      .orderBy(asc(users.createdAt))
+      .all()
+      .map((r) => this.mapUserRow(r));
+  }
+
+  createUser(input: {
+    username: string;
+    displayName: string;
+    password: string;
+    role?: UserRole;
+  }): UserDto {
+    const username = input.username.trim().toLowerCase();
+    if (username === 'admin' || username === DEFAULT_USER_ID) {
+      throw new Error('用户名 "admin" 为系统管理员保留，请使用其他用户名');
+    }
+    const existing = this.ctx.db.select().from(users).where(eq(users.username, username)).get();
+    if (existing) {
+      throw new Error(`用户名「${username}」已存在`);
+    }
+    const now = Date.now();
+    const id = `usr_${crypto.randomBytes(6).toString('hex')}`;
+    const row: typeof users.$inferInsert = {
+      id,
+      username,
+      displayName: input.displayName.trim(),
+      role: input.role === 'admin' ? 'admin' : 'member',
+      passwordHash: hashPassword(input.password),
+      disabled: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.ctx.db.insert(users).values(row).run();
+    return this.mapUserRow(this.ctx.db.select().from(users).where(eq(users.id, id)).get()!);
+  }
+
+  updateUser(
+    id: string,
+    input: { displayName?: string; password?: string; disabled?: boolean; role?: UserRole },
+  ): UserDto {
+    const existing = this.ctx.db.select().from(users).where(eq(users.id, id)).get();
+    if (!existing) {
+      throw new Error('成员不存在');
+    }
+    const now = Date.now();
+    this.ctx.db
+      .update(users)
+      .set({
+        ...(input.displayName !== undefined ? { displayName: input.displayName.trim() } : {}),
+        ...(input.password !== undefined ? { passwordHash: hashPassword(input.password) } : {}),
+        ...(input.disabled !== undefined ? { disabled: Boolean(input.disabled) } : {}),
+        ...(input.role !== undefined ? { role: input.role === 'admin' ? 'admin' : 'member' } : {}),
+        updatedAt: now,
+      })
+      .where(eq(users.id, id))
+      .run();
+    return this.mapUserRow(this.ctx.db.select().from(users).where(eq(users.id, id)).get()!);
+  }
+
+  deleteUser(id: string): void {
+    if (id === DEFAULT_USER_ID) {
+      throw new Error('无法删除默认管理员账号');
+    }
+    const existing = this.ctx.db.select().from(users).where(eq(users.id, id)).get();
+    if (!existing) {
+      throw new Error('成员不存在');
+    }
+    // Cascade-clean all user-scoped resources cleanly
+    this.ctx.db.delete(syncRules).where(eq(syncRules.userId, id)).run();
+    this.ctx.db.delete(smartPlaylistRules).where(eq(smartPlaylistRules.userId, id)).run();
+    this.ctx.db.delete(platformAccounts).where(eq(platformAccounts.userId, id)).run();
+    this.ctx.db.delete(localMusicFolders).where(eq(localMusicFolders.userId, id)).run();
+    this.ctx.db.delete(dailyDiscoveryRuns).where(eq(dailyDiscoveryRuns.userId, id)).run();
+    this.ctx.db.delete(dailyDiscoveryConfigs).where(eq(dailyDiscoveryConfigs.id, id)).run();
+    this.ctx.db.delete(aiCuratedPlaylists).where(eq(aiCuratedPlaylists.userId, id)).run();
+    this.ctx.db.delete(releaseRadarRuns).where(eq(releaseRadarRuns.userId, id)).run();
+    this.ctx.db
+      .delete(appSettings)
+      .where(eq(appSettings.key, `release_radar_config:${id}`))
+      .run();
+    this.ctx.db.delete(users).where(eq(users.id, id)).run();
+  }
+
+  changeOwnPassword(userId: string, currentPassword: string, newPassword: string): void {
+    if (userId === DEFAULT_USER_ID) {
+      this.configure({ action: 'change', currentPassword, newPassword });
+      return;
+    }
+    const row = this.ctx.db.select().from(users).where(eq(users.id, userId)).get();
+    if (!row || row.disabled) {
+      throw new Error('当前用户不可用');
+    }
+    if (!verifyPasswordHash(currentPassword, row.passwordHash)) {
+      throw new Error('当前密码错误');
+    }
+    if (newPassword.trim().length < 6) {
+      throw new Error('新密码至少需要 6 位字符');
+    }
+    this.ctx.db
+      .update(users)
+      .set({ passwordHash: hashPassword(newPassword.trim()), updatedAt: Date.now() })
+      .where(eq(users.id, userId))
+      .run();
   }
 
   logoutAllDevices(): void {

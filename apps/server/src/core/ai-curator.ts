@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
+import { getCurrentUserId } from './user-context.js';
 import type {
   AiCuratedDroppedItemDto,
   AiCuratedDroppedReason,
@@ -425,6 +426,7 @@ export class AiCuratorService {
     const rows = this.ctx.db
       .select()
       .from(aiCuratedPlaylists)
+      .where(eq(aiCuratedPlaylists.userId, getCurrentUserId()))
       .orderBy(desc(aiCuratedPlaylists.createdAt))
       .limit(safeLimit)
       .all();
@@ -435,7 +437,7 @@ export class AiCuratorService {
     const row = this.ctx.db
       .select()
       .from(aiCuratedPlaylists)
-      .where(eq(aiCuratedPlaylists.id, id))
+      .where(and(eq(aiCuratedPlaylists.id, id), eq(aiCuratedPlaylists.userId, getCurrentUserId())))
       .get();
     return row ? this.mapRow(row) : null;
   }
@@ -443,7 +445,7 @@ export class AiCuratorService {
   deletePlaylist(id: string): boolean {
     const res = this.ctx.db
       .delete(aiCuratedPlaylists)
-      .where(eq(aiCuratedPlaylists.id, id))
+      .where(and(eq(aiCuratedPlaylists.id, id), eq(aiCuratedPlaylists.userId, getCurrentUserId())))
       .run();
     return res.changes > 0;
   }
@@ -859,7 +861,11 @@ export class AiCuratorService {
 
   private loadAccountMapForVerify(): Map<Platform, AccountContext<PlatformCredentials>> {
     const map = new Map<Platform, AccountContext<PlatformCredentials>>();
-    const rows = this.ctx.db.select().from(platformAccounts).all();
+    const rows = this.ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.userId, getCurrentUserId()))
+      .all();
     for (const row of rows) {
       const plat = row.platform as Platform;
       if (!VALID_VERIFY_PLATFORMS.has(plat) || map.has(plat)) continue;
@@ -1068,6 +1074,7 @@ export class AiCuratorService {
       .insert(aiCuratedPlaylists)
       .values({
         id: dto.id,
+        userId: getCurrentUserId(),
         status: 'GENERATING',
         progressMessage,
         errorMessage: null,

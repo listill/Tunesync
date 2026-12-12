@@ -1065,6 +1065,7 @@ export const RestoreLocalBackupSchema = z.object({
 export type RestoreLocalBackupRequest = z.infer<typeof RestoreLocalBackupSchema>;
 
 export const AuthLoginSchema = z.object({
+  username: z.string().trim().max(64).optional(),
   password: z.string().min(1).max(128),
   rememberMe: z.boolean().optional().default(true),
 });
@@ -1073,6 +1074,34 @@ export const AuthConfigureSchema = z.object({
   action: z.enum(['enable', 'change', 'disable']),
   currentPassword: z.string().max(128).optional(),
   newPassword: z.string().min(6, '密码至少需要 6 位字符').max(128).optional(),
+});
+
+export const ToggleMultiUserSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const CreateUserSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(2, '用户名至少需要 2 个字符')
+    .max(32, '用户名最多 32 个字符')
+    .regex(/^[a-zA-Z0-9._-]+$/, '用户名仅支持字母、数字、点、下划线和短横线'),
+  displayName: z.string().trim().min(1, '请输入显示名称').max(64),
+  password: z.string().min(6, '密码至少需要 6 位字符').max(128),
+  role: z.enum(['admin', 'member']).optional().default('member'),
+});
+
+export const UpdateUserSchema = z.object({
+  displayName: z.string().trim().min(1).max(64).optional(),
+  password: z.string().min(6, '密码至少需要 6 位字符').max(128).optional(),
+  disabled: z.boolean().optional(),
+  role: z.enum(['admin', 'member']).optional(),
+});
+
+export const ChangeOwnPasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(6, '新密码至少需要 6 位字符').max(128),
 });
 
 export const DeadTrackMonitorSettingsSchema = z.object({

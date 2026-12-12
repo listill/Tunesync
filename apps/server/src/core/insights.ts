@@ -1,3 +1,5 @@
+import { eq, inArray } from 'drizzle-orm';
+import { DEFAULT_USER_ID, getCurrentUserId } from './user-context.js';
 import {
   PlatformSchema,
   TrackVersionTypeSchema,
@@ -137,12 +139,53 @@ export function computeInsightsOverview(
 ): InsightsOverviewDto {
   const now = Date.now();
 
-  const accounts = ctx.db.select().from(platformAccounts).all();
-  const rules = ctx.db.select().from(syncRules).all();
-  const cacheRows = ctx.db.select().from(trackCatalogCache).all();
-  const mappings = ctx.db.select().from(syncTrackMappings).all();
-  const deadFindings = ctx.db.select().from(deadTrackFindings).all();
-  const allRuns = ctx.db.select().from(syncRuns).all();
+  const uid = getCurrentUserId();
+  const accounts = ctx.db
+    .select()
+    .from(platformAccounts)
+    .where(eq(platformAccounts.userId, uid))
+    .all();
+  const rules = ctx.db
+    .select()
+    .from(syncRules)
+    .where(eq(syncRules.userId, uid))
+    .all();
+  const ownedRuleIds = rules.map((r) => r.id);
+  const ownedAccountIds = accounts.map((a) => a.id);
+  const mappings =
+    ownedRuleIds.length > 0
+      ? ctx.db
+          .select()
+          .from(syncTrackMappings)
+          .where(inArray(syncTrackMappings.ruleId, ownedRuleIds))
+          .all()
+      : [];
+  const deadFindings =
+    ownedAccountIds.length > 0
+      ? ctx.db
+          .select()
+          .from(deadTrackFindings)
+          .where(inArray(deadTrackFindings.accountId, ownedAccountIds))
+          .all()
+      : [];
+  const allRuns =
+    ownedRuleIds.length > 0
+      ? ctx.db
+          .select()
+          .from(syncRuns)
+          .where(inArray(syncRuns.ruleId, ownedRuleIds))
+          .all()
+      : [];
+  const allCacheRows = ctx.db.select().from(trackCatalogCache).all();
+  let cacheRows = allCacheRows;
+  if (uid !== DEFAULT_USER_ID) {
+    const ownedTrackKeys = new Set<string>();
+    for (const m of mappings) {
+      ownedTrackKeys.add(m.sourceTrackKey);
+      if (m.targetTrackKey) ownedTrackKeys.add(m.targetTrackKey);
+    }
+    cacheRows = allCacheRows.filter((c) => ownedTrackKeys.has(c.cacheKey));
+  }
 
   const accountPlatformMap = new Map<string, Platform>();
   const platformStats = new Map<Platform, PlatformAccumulator>();

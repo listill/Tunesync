@@ -23,6 +23,7 @@ import {
 } from '../db/index.js';
 import { chunkArray } from '../adapters/base.js';
 import { runMaybeAsync } from '../core/async-jobs.js';
+import { getCurrentUserId } from '../core/user-context.js';
 import { classifyReviewBucket, runReviewAiTriage } from '../core/review-triage.js';
 import type { SyncService } from '../core/sync-engine.js';
 
@@ -116,11 +117,16 @@ export function registerReviewRoutes(
       ctx,
       items.map((i) => i.mappingId),
     );
-    const rules = ctx.db.select().from(syncRules).all();
+    const rules = ctx.db
+      .select()
+      .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
+      .all();
     const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
     const trackKeys: string[] = [];
     for (const m of mappingMap.values()) {
+      if (!ruleMap.has(m.ruleId)) continue;
       trackKeys.push(m.sourceTrackKey);
       if (m.targetTrackKey) trackKeys.push(m.targetTrackKey);
     }
@@ -131,6 +137,7 @@ export function registerReviewRoutes(
       const mapping = mappingMap.get(item.mappingId);
       if (!mapping) continue;
       const rule = ruleMap.get(mapping.ruleId);
+      if (!rule) continue;
       const sourceTrack = rowToCanonical(cacheMap.get(mapping.sourceTrackKey));
       if (!sourceTrack) continue;
       const targetTrack = mapping.targetTrackKey
@@ -219,7 +226,11 @@ export function registerReviewRoutes(
       ctx,
       allReviews.map((r) => r.mappingId),
     );
-    const rules = ctx.db.select().from(syncRules).all();
+    const rules = ctx.db
+      .select()
+      .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
+      .all();
     const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
     interface EnrichedRow {
@@ -237,7 +248,7 @@ export function registerReviewRoutes(
     for (const row of allReviews) {
       if (row.resolved || row.reason !== 'LOW_CONFIDENCE') continue;
       const m = mappingMap.get(row.mappingId);
-      if (!m) continue;
+      if (!m || !ruleMap.has(m.ruleId)) continue;
       if (ruleIdFilter && m.ruleId !== ruleIdFilter) continue;
       lowConfSourceKeys.push(m.sourceTrackKey);
     }
@@ -249,7 +260,7 @@ export function registerReviewRoutes(
 
     for (const row of allReviews) {
       const mapping = mappingMap.get(row.mappingId);
-      if (!mapping) continue;
+      if (!mapping || !ruleMap.has(mapping.ruleId)) continue;
       if (ruleIdFilter && mapping.ruleId !== ruleIdFilter) continue;
 
       const candidates = safeParseCandidates(row.candidatesJson);

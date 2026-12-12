@@ -40,6 +40,7 @@ import type {
 import musicBrainzSvg from '../assets/musicbrainz.svg';
 import { api } from '../api';
 import { AboutVersionSection } from '../components/AboutVersionSection';
+import { HouseholdUsersCard } from '../components/HouseholdUsersCard';
 import { AutoBackupSection } from '../components/AutoBackupSection';
 import { McpSettingsSection } from '../components/McpSettingsSection';
 import { localizeAlertMessage, useI18n } from '../lib/i18n';
@@ -1682,6 +1683,7 @@ export function SettingsPage({
 
         {/* Tab 3: Access Password & Public Cloud Security Card */}
         {activeTab === 'security' && (
+          <div className="space-y-6">
           <Card>
           <CardHeader
             title={
@@ -2067,6 +2069,13 @@ export function SettingsPage({
             </div>
           </CardBody>
         </Card>
+
+        <HouseholdUsersCard
+          authStatus={authStatus}
+          onAuthStatusChange={onAuthStatusChange}
+          onNotify={onNotify}
+        />
+        </div>
         )}
 
         {/* Tab 4: Manual Backup & Import Card */}

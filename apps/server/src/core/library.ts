@@ -1,4 +1,5 @@
-import { eq, ne } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
+import { DEFAULT_USER_ID, getCurrentUserId } from './user-context.js';
 import {
   PlatformSchema,
   TrackVersionTypeSchema,
@@ -383,16 +384,54 @@ export function buildLibraryIndex(ctx: DbContext): {
     targetPlaylistName: string | null;
   }>;
 } {
-  const accountRows = ctx.db.select().from(platformAccounts).all();
-  const ruleRows = ctx.db.select().from(syncRules).all();
-  const mappingRows = ctx.db.select().from(syncTrackMappings).all();
-  const trackRows = ctx.db.select().from(trackCatalogCache).all();
-  const annotationRows = ctx.db.select().from(libraryTrackAnnotations).all();
-  const openDeadRows = ctx.db
+  const uid = getCurrentUserId();
+  const accountRows = ctx.db
     .select()
-    .from(deadTrackFindings)
-    .where(eq(deadTrackFindings.status, 'OPEN'))
+    .from(platformAccounts)
+    .where(eq(platformAccounts.userId, uid))
     .all();
+  const ruleRows = ctx.db
+    .select()
+    .from(syncRules)
+    .where(eq(syncRules.userId, uid))
+    .all();
+  const ownedRuleIds = ruleRows.map((r) => r.id);
+  const ownedAccountIds = accountRows.map((a) => a.id);
+  const mappingRows =
+    ownedRuleIds.length > 0
+      ? ctx.db
+          .select()
+          .from(syncTrackMappings)
+          .where(inArray(syncTrackMappings.ruleId, ownedRuleIds))
+          .all()
+      : [];
+  const openDeadRows =
+    ownedAccountIds.length > 0
+      ? ctx.db
+          .select()
+          .from(deadTrackFindings)
+          .where(
+            and(
+              eq(deadTrackFindings.status, 'OPEN'),
+              inArray(deadTrackFindings.accountId, ownedAccountIds),
+            ),
+          )
+          .all()
+      : [];
+  const allTrackRows = ctx.db.select().from(trackCatalogCache).all();
+  let trackRows = allTrackRows;
+  if (uid !== DEFAULT_USER_ID) {
+    const ownedTrackKeys = new Set<string>();
+    for (const m of mappingRows) {
+      ownedTrackKeys.add(m.sourceTrackKey);
+      if (m.targetTrackKey) ownedTrackKeys.add(m.targetTrackKey);
+    }
+    for (const d of openDeadRows) {
+      ownedTrackKeys.add(`${d.platform}:${d.trackId}`);
+    }
+    trackRows = allTrackRows.filter((t) => ownedTrackKeys.has(t.cacheKey));
+  }
+  const annotationRows = ctx.db.select().from(libraryTrackAnnotations).all();
 
   const annotationMap = new Map<
     string,

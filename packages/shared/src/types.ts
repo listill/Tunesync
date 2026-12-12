@@ -327,11 +327,32 @@ export interface BackupImportResultDto {
   message: string;
 }
 
+export type UserRole = 'admin' | 'member';
+
+export interface AuthUserSummaryDto {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+}
+
+export interface UserDto {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AuthStatusDto {
   enabled: boolean;
   authenticated: boolean;
   managedByEnv: boolean;
   hasPassword: boolean;
+  multiUserEnabled?: boolean;
+  currentUser?: AuthUserSummaryDto | null;
 }
 
 export interface AutoBackupRunRecord {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { getCurrentUserId } from './user-context.js';
 import type {
   AiSettings,
   CanonicalTrack,
@@ -402,17 +403,18 @@ export class DailyDiscoveryService {
   ) {}
 
   private ensureConfigRow(): typeof dailyDiscoveryConfigs.$inferSelect {
+    const configId = getCurrentUserId();
     let row = this.ctx.db
       .select()
       .from(dailyDiscoveryConfigs)
-      .where(eq(dailyDiscoveryConfigs.id, DEFAULT_CONFIG_ID))
+      .where(eq(dailyDiscoveryConfigs.id, configId))
       .get();
     if (!row) {
       const now = Date.now();
       this.ctx.db
         .insert(dailyDiscoveryConfigs)
         .values({
-          id: DEFAULT_CONFIG_ID,
+          id: configId,
           enabled: false,
           scheduleTime: '07:30',
           trackCount: 25,
@@ -439,7 +441,7 @@ export class DailyDiscoveryService {
       row = this.ctx.db
         .select()
         .from(dailyDiscoveryConfigs)
-        .where(eq(dailyDiscoveryConfigs.id, DEFAULT_CONFIG_ID))
+        .where(eq(dailyDiscoveryConfigs.id, configId))
         .get()!;
     }
     return row;
@@ -447,7 +449,11 @@ export class DailyDiscoveryService {
 
   getConfig(): DailyDiscoveryConfigDto {
     const row = this.ensureConfigRow();
-    const accountRows = this.ctx.db.select().from(platformAccounts).all();
+    const accountRows = this.ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.userId, getCurrentUserId()))
+      .all();
     const accMap = new Map(accountRows.map((a) => [a.id, a]));
 
     const rawTargets = safeParseJson<DailyDiscoveryTargetDto[]>(row.targetsJson, []);
@@ -522,7 +528,11 @@ export class DailyDiscoveryService {
 
     let targets = current.targets;
     if (Array.isArray(input.targets)) {
-      const accountRows = this.ctx.db.select().from(platformAccounts).all();
+      const accountRows = this.ctx.db
+        .select()
+        .from(platformAccounts)
+        .where(eq(platformAccounts.userId, getCurrentUserId()))
+        .all();
       const accMap = new Map(accountRows.map((a) => [a.id, a]));
       const dedup = new Set<string>();
       const cleaned: DailyDiscoveryTargetDto[] = [];
@@ -645,7 +655,7 @@ export class DailyDiscoveryService {
         blockedTracksJson: JSON.stringify(blockedTracks),
         updatedAt: now,
       })
-      .where(eq(dailyDiscoveryConfigs.id, DEFAULT_CONFIG_ID))
+      .where(eq(dailyDiscoveryConfigs.id, getCurrentUserId()))
       .run();
 
     return this.getConfig();
@@ -1924,6 +1934,7 @@ export class DailyDiscoveryService {
       .insert(dailyDiscoveryRuns)
       .values({
         id: runId,
+        userId: getCurrentUserId(),
         runDate,
         status: insertedTracks.length > 0 ? 'SUCCESS' : 'FAILED',
         trackCount: insertedTracks.length,
@@ -2025,7 +2036,7 @@ export class DailyDiscoveryService {
         lastRunAt: Date.now(),
         updatedAt: Date.now(),
       })
-      .where(eq(dailyDiscoveryConfigs.id, DEFAULT_CONFIG_ID))
+      .where(eq(dailyDiscoveryConfigs.id, getCurrentUserId()))
       .run();
 
     return {
@@ -2407,7 +2418,7 @@ export class DailyDiscoveryService {
     const run = this.ctx.db
       .select()
       .from(dailyDiscoveryRuns)
-      .where(eq(dailyDiscoveryRuns.id, runId))
+      .where(and(eq(dailyDiscoveryRuns.id, runId), eq(dailyDiscoveryRuns.userId, getCurrentUserId())))
       .get();
     if (!run) return null;
     const rows = this.ctx.db
@@ -2424,6 +2435,7 @@ export class DailyDiscoveryService {
     const allRuns = this.ctx.db
       .select()
       .from(dailyDiscoveryRuns)
+      .where(eq(dailyDiscoveryRuns.userId, getCurrentUserId()))
       .orderBy(desc(dailyDiscoveryRuns.runDate), desc(dailyDiscoveryRuns.createdAt))
       .all();
 
@@ -2444,11 +2456,16 @@ export class DailyDiscoveryService {
     let matchedTracks: DailyDiscoveryTrackDto[] | undefined;
     if (query) {
       const simplifiedQ = toSimplifiedChinese(query).toLowerCase();
-      const allTrackRows = this.ctx.db
-        .select()
-        .from(dailyDiscoveryTracks)
-        .orderBy(desc(dailyDiscoveryTracks.runDate), desc(dailyDiscoveryTracks.createdAt))
-        .all();
+      const ownedRunIds = allRuns.map((r) => r.id);
+      const allTrackRows =
+        ownedRunIds.length > 0
+          ? this.ctx.db
+              .select()
+              .from(dailyDiscoveryTracks)
+              .where(inArray(dailyDiscoveryTracks.runId, ownedRunIds))
+              .orderBy(desc(dailyDiscoveryTracks.runDate), desc(dailyDiscoveryTracks.createdAt))
+              .all()
+          : [];
       matchedTracks = allTrackRows
         .map((r) => this.mapTrackRow(r))
         .filter((tr) => {
@@ -2471,7 +2488,7 @@ export class DailyDiscoveryService {
     const existing = this.ctx.db
       .select({ id: dailyDiscoveryRuns.id })
       .from(dailyDiscoveryRuns)
-      .where(eq(dailyDiscoveryRuns.id, runId))
+      .where(and(eq(dailyDiscoveryRuns.id, runId), eq(dailyDiscoveryRuns.userId, getCurrentUserId())))
       .get();
     if (!existing) return false;
 
@@ -2481,7 +2498,7 @@ export class DailyDiscoveryService {
       .run();
     this.ctx.db
       .delete(dailyDiscoveryRuns)
-      .where(eq(dailyDiscoveryRuns.id, runId))
+      .where(and(eq(dailyDiscoveryRuns.id, runId), eq(dailyDiscoveryRuns.userId, getCurrentUserId())))
       .run();
     return true;
   }

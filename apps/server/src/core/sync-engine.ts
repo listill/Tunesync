@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
+import { getCurrentUserId, hasActiveRequestUserContext } from './user-context.js';
 import {
   isLocalMediaPlatform,
   isVideoPlatform,
@@ -1322,7 +1323,7 @@ export class SyncService {
       .where(eq(platformAccounts.id, accountId))
       .get();
 
-    if (!row) {
+    if (!row || (hasActiveRequestUserContext() && row.userId !== getCurrentUserId())) {
       throw new Error(`账号不存在: ${accountId}`);
     }
 

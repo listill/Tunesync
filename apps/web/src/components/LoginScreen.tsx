@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Languages, Loader2, Moon, Sun } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Languages, Loader2, Moon, Sun, User } from 'lucide-react';
 import type { AuthStatusDto, SystemVersionStatusDto } from '@tunesync/shared';
 import { api } from '../api';
 import { useI18n, type Locale } from '../lib/i18n';
@@ -8,6 +8,7 @@ import { Button, cn } from './ui';
 
 interface Props {
   theme: 'light' | 'dark';
+  authStatus?: AuthStatusDto | null;
   versionStatus?: SystemVersionStatusDto | null;
   onToggleTheme: () => void;
   onAuthenticated: (status: AuthStatusDto) => void;
@@ -32,15 +33,17 @@ function formatClock(now: Date, locale: Locale): { time: string; date: string } 
   return { time: `${hh}:${mm}`, date };
 }
 
-export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticated }: Props) {
+export function LoginScreen({ theme, authStatus, versionStatus, onToggleTheme, onAuthenticated }: Props) {
   const { locale, toggleLocale, t } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shakeKey, setShakeKey] = useState(0);
+  const isMultiUser = Boolean(authStatus?.multiUserEnabled);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -56,7 +59,11 @@ export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticat
     setSubmitting(true);
     setError(null);
     try {
-      const res = await api.login({ password, rememberMe });
+      const res = await api.login({
+        ...(isMultiUser && username.trim() ? { username: username.trim() } : {}),
+        password,
+        rememberMe,
+      });
       setPassword('');
       onAuthenticated(res.status);
     } catch (err) {
@@ -214,6 +221,26 @@ export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticat
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
+              {isMultiUser && (
+                <div className="relative flex items-center overflow-hidden rounded-xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700/80 shadow-2xs transition-all focus-within:border-blue-500/80 dark:focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/15">
+                  <User className="size-3.5 text-slate-400 dark:text-zinc-500 ml-3.5 shrink-0" />
+                  <input
+                    id="login-username"
+                    type="text"
+                    autoFocus
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder={t('household.usernamePlaceholder')}
+                    aria-label={t('household.usernameLabel')}
+                    className="w-full h-10 pl-2.5 pr-3.5 rounded-xl bg-transparent text-[13.5px] text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none select-text"
+                  />
+                </div>
+              )}
+
               <div
                 key={shakeKey}
                 className={cn(
@@ -224,7 +251,7 @@ export function LoginScreen({ theme, versionStatus, onToggleTheme, onAuthenticat
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  autoFocus
+                  autoFocus={!isMultiUser}
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => {

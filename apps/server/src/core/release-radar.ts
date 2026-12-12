@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
+import { DEFAULT_USER_ID, getCurrentUserId } from './user-context.js';
 import type {
   CanonicalTrack,
   DailyDiscoveryPushResultDto,
@@ -154,11 +155,16 @@ export class ReleaseRadarService {
     private readonly dailyDiscoveryService: DailyDiscoveryService,
   ) {}
 
+  private getConfigKey(userId = getCurrentUserId()): string {
+    return userId === DEFAULT_USER_ID ? RELEASE_RADAR_CONFIG_KEY : `${RELEASE_RADAR_CONFIG_KEY}:${userId}`;
+  }
+
   getConfig(): ReleaseRadarConfigDto {
+    const uid = getCurrentUserId();
     const row = this.ctx.db
       .select()
       .from(appSettings)
-      .where(eq(appSettings.key, RELEASE_RADAR_CONFIG_KEY))
+      .where(eq(appSettings.key, this.getConfigKey(uid)))
       .get();
     let stored: Partial<ReleaseRadarConfigDto> = {};
     if (row) {
@@ -169,7 +175,11 @@ export class ReleaseRadarService {
       }
     }
 
-    const accountRows = this.ctx.db.select().from(platformAccounts).all();
+    const accountRows = this.ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.userId, uid))
+      .all();
     const accMap = new Map(accountRows.map((a) => [a.id, a]));
     const targets = (stored.targets ?? [])
       .filter((t) => accMap.has(t.accountId))
@@ -215,7 +225,7 @@ export class ReleaseRadarService {
     this.ctx.db
       .insert(appSettings)
       .values({
-        key: RELEASE_RADAR_CONFIG_KEY,
+        key: this.getConfigKey(),
         valueEncrypted: encrypted,
         updatedAt: now,
       })
@@ -231,7 +241,11 @@ export class ReleaseRadarService {
     const current = this.getConfig();
     let targets = current.targets;
     if (Array.isArray(input.targets)) {
-      const accountRows = this.ctx.db.select().from(platformAccounts).all();
+      const accountRows = this.ctx.db
+        .select()
+        .from(platformAccounts)
+        .where(eq(platformAccounts.userId, getCurrentUserId()))
+        .all();
       const accMap = new Map(accountRows.map((a) => [a.id, a]));
       const seen = new Set<string>();
       const cleaned: DailyDiscoveryTargetDto[] = [];
@@ -804,6 +818,7 @@ export class ReleaseRadarService {
       .insert(releaseRadarRuns)
       .values({
         id: runDto.id,
+        userId: getCurrentUserId(),
         scannedAt: runDto.scannedAt,
         windowDays: runDto.windowDays,
         scannedArtists: runDto.scannedArtists,
@@ -988,6 +1003,7 @@ export class ReleaseRadarService {
     const rows = this.ctx.db
       .select()
       .from(releaseRadarRuns)
+      .where(eq(releaseRadarRuns.userId, getCurrentUserId()))
       .orderBy(desc(releaseRadarRuns.scannedAt))
       .limit(Math.max(1, Math.min(30, limit)))
       .all();
@@ -1005,7 +1021,7 @@ export class ReleaseRadarService {
     const row = this.ctx.db
       .select()
       .from(releaseRadarRuns)
-      .where(eq(releaseRadarRuns.id, params.runId))
+      .where(and(eq(releaseRadarRuns.id, params.runId), eq(releaseRadarRuns.userId, getCurrentUserId())))
       .get();
     if (!row) throw new DailyDiscoveryError('未找到该新歌雷达记录', 404);
     const tracks = safeParseJson<ReleaseRadarTrackDto[]>(row.tracksJson, []);

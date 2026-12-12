@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import {
   ConnectBilibiliSchema,
   ConnectDeezerSchema,
@@ -82,6 +82,7 @@ import {
 } from '../adapters/index.js';
 import type { SyncService } from '../core/sync-engine.js';
 import { runMaybeAsync } from '../core/async-jobs.js';
+import { getCurrentUserId } from '../core/user-context.js';
 
 function toAccountDto(
   row: typeof platformAccounts.$inferSelect,
@@ -134,6 +135,7 @@ export function registerAccountRoutes(
     const rows = ctx.db
       .select()
       .from(platformAccounts)
+      .where(eq(platformAccounts.userId, getCurrentUserId()))
       .orderBy(desc(platformAccounts.createdAt))
       .all();
     return rows.map((r) => toAccountDto(r, ctx.dataDir));
@@ -159,6 +161,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'qqmusic',
         displayName,
         storefront: 'cn',
@@ -208,6 +211,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'netease',
         displayName,
         storefront: 'cn',
@@ -307,6 +311,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'youtube_music',
         displayName,
         storefront: normalizedRegion,
@@ -373,6 +378,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'apple_music',
         displayName,
         storefront: creds.storefront,
@@ -427,6 +433,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'spotify',
         displayName,
         storefront: null,
@@ -483,6 +490,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'navidrome',
         displayName,
         storefront: null,
@@ -561,6 +569,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'jellyfin',
         displayName,
         storefront: null,
@@ -615,6 +624,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'plex',
         displayName,
         storefront: null,
@@ -664,6 +674,7 @@ export function registerAccountRoutes(
         .insert(platformAccounts)
         .values({
           id,
+          userId: getCurrentUserId(),
           platform: 'tidal',
           displayName,
           storefront: normalizedCountry ?? null,
@@ -716,6 +727,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'tidal',
         displayName,
         storefront: health.storefront ?? effectiveCreds.countryCode ?? null,
@@ -776,6 +788,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'deezer',
         displayName,
         storefront: health.storefront ?? null,
@@ -862,6 +875,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'qobuz',
         displayName,
         storefront: null,
@@ -885,7 +899,11 @@ export function registerAccountRoutes(
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
 
-    const row = ctx.db.select().from(platformAccounts).where(eq(platformAccounts.id, id)).get();
+    const row = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(and(eq(platformAccounts.id, id), eq(platformAccounts.userId, getCurrentUserId())))
+      .get();
     if (!row) {
       return reply.code(404).send({ error: '平台账号不存在' });
     }
@@ -1888,6 +1906,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'bilibili',
         displayName,
         authMode: mode,
@@ -1984,6 +2003,7 @@ export function registerAccountRoutes(
       .insert(platformAccounts)
       .values({
         id,
+        userId: getCurrentUserId(),
         platform: 'youtube',
         displayName,
         storefront: normalizedRegion,
@@ -2049,7 +2069,18 @@ export function registerAccountRoutes(
 
   app.delete('/api/accounts/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    ctx.db.delete(platformAccounts).where(eq(platformAccounts.id, id)).run();
+    const existing = ctx.db
+      .select({ id: platformAccounts.id })
+      .from(platformAccounts)
+      .where(and(eq(platformAccounts.id, id), eq(platformAccounts.userId, getCurrentUserId())))
+      .get();
+    if (!existing) {
+      return reply.code(404).send({ error: '平台账号不存在' });
+    }
+    ctx.db
+      .delete(platformAccounts)
+      .where(and(eq(platformAccounts.id, id), eq(platformAccounts.userId, getCurrentUserId())))
+      .run();
     pruneOrphanedTrackCatalogCache(ctx);
     return reply.code(204).send();
   });

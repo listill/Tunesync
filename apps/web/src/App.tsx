@@ -22,6 +22,7 @@ import {
   Settings,
   ShieldAlert,
   Sun,
+  User,
   Users,
   Video,
   X,
@@ -958,6 +959,7 @@ export function App() {
     return (
       <LoginScreen
         theme={theme}
+        authStatus={authStatus}
         versionStatus={versionStatus}
         onToggleTheme={toggleTheme}
         onAuthenticated={(nextStatus) => {
@@ -1134,6 +1136,16 @@ export function App() {
             >
               {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>
+
+            {authStatus?.multiUserEnabled && authStatus.currentUser && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700/80"
+                title={`@${authStatus.currentUser.username}`}
+              >
+                <User className="size-3.5 text-blue-600 dark:text-blue-400" />
+                <span className="max-w-[100px] truncate">{authStatus.currentUser.displayName}</span>
+              </span>
+            )}
 
             {authStatus?.enabled && (
               <Button

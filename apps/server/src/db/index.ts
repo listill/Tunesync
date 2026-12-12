@@ -16,8 +16,20 @@ const INIT_SQL = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  password_hash TEXT NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS platform_accounts (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
   platform TEXT NOT NULL,
   display_name TEXT NOT NULL,
   storefront TEXT,
@@ -31,6 +43,7 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
 
 CREATE TABLE IF NOT EXISTS sync_rules (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL,
   source_account_id TEXT NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
   source_playlist_id TEXT NOT NULL,
@@ -498,6 +511,24 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
     existingRuleIds.forEach((row, idx) => {
       updateSort.run(idx, row.id);
     });
+  }
+
+  // Idempotent multi-user isolation column migrations (all existing rows belong to 'default' admin space)
+  const userScopedTables = [
+    'platform_accounts',
+    'sync_rules',
+    'smart_playlist_rules',
+    'local_music_folders',
+    'daily_discovery_runs',
+    'ai_curated_playlists',
+    'release_radar_runs',
+  ];
+  for (const table of userScopedTables) {
+    const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (cols.length > 0 && !cols.some((c) => c.name === 'user_id')) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'`);
+    }
+    sqlite.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_user_id ON ${table}(user_id)`);
   }
 
   const db = drizzle(sqlite, { schema });

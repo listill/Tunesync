@@ -42,6 +42,7 @@ import type { SyncService } from '../core/sync-engine.js';
 import type { SyncScheduler } from '../core/scheduler.js';
 import { runMaybeAsync } from '../core/async-jobs.js';
 import { parseExtraSources } from '../core/multi-source.js';
+import { getCurrentUserId } from '../core/user-context.js';
 import {
   extractBilibiliPlaylistId,
   extractDeezerPlaylistId,
@@ -140,7 +141,11 @@ function validateAndNormalizeRuleSources(params: {
     strictMissingAccounts,
   } = params;
 
-  const accounts = ctx.db.select().from(platformAccounts).all();
+  const accounts = ctx.db
+    .select()
+    .from(platformAccounts)
+    .where(eq(platformAccounts.userId, getCurrentUserId()))
+    .all();
   const accMap = new Map(accounts.map((a) => [a.id, a]));
 
   const srcAcc = accMap.get(sourceAccountId);
@@ -247,17 +252,53 @@ export function registerRuleRoutes(
   syncService: SyncService,
   scheduler: SyncScheduler,
 ): void {
+  const findOwnedRule = (id: string) =>
+    ctx.db
+      .select()
+      .from(syncRules)
+      .where(and(eq(syncRules.id, id), eq(syncRules.userId, getCurrentUserId())))
+      .get();
+
   app.get('/api/rules', async () => {
+    const uid = getCurrentUserId();
     const rules = ctx.db
       .select()
       .from(syncRules)
+      .where(eq(syncRules.userId, uid))
       .orderBy(asc(syncRules.sortOrder), desc(syncRules.createdAt))
       .all();
-    const accounts = ctx.db.select().from(platformAccounts).all();
+    const accounts = ctx.db
+      .select()
+      .from(platformAccounts)
+      .where(eq(platformAccounts.userId, uid))
+      .all();
     const accMap = new Map(accounts.map((a) => [a.id, a]));
-    const runs = ctx.db.select().from(syncRuns).orderBy(desc(syncRuns.startedAt)).all();
-    const snapshots = ctx.db.select().from(playlistSnapshots).all();
-    const mappings = ctx.db.select().from(syncTrackMappings).all();
+    const ruleIds = rules.map((r) => r.id);
+    const runs =
+      ruleIds.length > 0
+        ? ctx.db
+            .select()
+            .from(syncRuns)
+            .where(inArray(syncRuns.ruleId, ruleIds))
+            .orderBy(desc(syncRuns.startedAt))
+            .all()
+        : [];
+    const snapshots =
+      ruleIds.length > 0
+        ? ctx.db
+            .select()
+            .from(playlistSnapshots)
+            .where(inArray(playlistSnapshots.ruleId, ruleIds))
+            .all()
+        : [];
+    const mappings =
+      ruleIds.length > 0
+        ? ctx.db
+            .select()
+            .from(syncTrackMappings)
+            .where(inArray(syncTrackMappings.ruleId, ruleIds))
+            .all()
+        : [];
 
     const lastRunByRule = new Map<string, typeof syncRuns.$inferSelect>();
     for (const run of runs) {
@@ -422,6 +463,7 @@ export function registerRuleRoutes(
       .insert(syncRules)
       .values({
         id,
+        userId: getCurrentUserId(),
         name: data.name,
         sourceAccountId: data.sourceAccountId,
         sourcePlaylistId: validated.sourcePlaylistId,
@@ -482,6 +524,7 @@ export function registerRuleRoutes(
     const existing = ctx.db
       .select({ id: syncRules.id })
       .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
       .orderBy(asc(syncRules.sortOrder), desc(syncRules.createdAt))
       .all();
     const existingSet = new Set(existing.map((r) => r.id));
@@ -515,7 +558,7 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
+    const existing = findOwnedRule(id);
     if (!existing) return reply.code(404).send({ error: '规则不存在' });
 
     const nextSourceAccId = parsed.data.sourceAccountId ?? existing.sourceAccountId;
@@ -633,7 +676,7 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
+    const existing = findOwnedRule(id);
     if (!existing) return reply.code(404).send({ error: '规则不存在' });
 
     if (syncService.isRuleRunning(id)) {
@@ -674,9 +717,10 @@ export function registerRuleRoutes(
 
   app.delete('/api/rules/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const existing = findOwnedRule(id);
+    if (!existing) return reply.code(404).send({ error: '规则不存在' });
     scheduler.unscheduleRule(id);
     syncService.clearLiveRuleCounts(id);
-    const existing = ctx.db.select().from(syncRules).where(eq(syncRules.id, id)).get();
     ctx.db.delete(syncRules).where(eq(syncRules.id, id)).run();
     if (existing) {
       const pairs = [
@@ -707,14 +751,18 @@ export function registerRuleRoutes(
   app.post('/api/rules/:id/dry-run', async (req, reply) => {
     const { id } = req.params as { id: string };
     const { maxTracks } = (req.body as { maxTracks?: number } | undefined) ?? {};
-    return runMaybeAsync(req, reply, `dry-run:${id}`, () =>
-      syncService.runDryPreview(id, maxTracks ?? 50),
-    );
+    return runMaybeAsync(req, reply, `dry-run:${id}`, () => {
+      if (!findOwnedRule(id)) throw new Error(`同步规则不存在: ${id}`);
+      return syncService.runDryPreview(id, maxTracks ?? 50);
+    });
   });
 
   app.get('/api/rules/:id/diff', async (req, reply) => {
     const { id } = req.params as { id: string };
-    return runMaybeAsync(req, reply, `diff:${id}`, () => syncService.getRuleDiff(id));
+    return runMaybeAsync(req, reply, `diff:${id}`, () => {
+      if (!findOwnedRule(id)) throw new Error(`同步规则不存在: ${id}`);
+      return syncService.getRuleDiff(id);
+    });
   });
 
   app.post('/api/rules/:id/diff/resync-missing', async (req, reply) => {
@@ -723,13 +771,15 @@ export function registerRuleRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    return runMaybeAsync(req, reply, `resync-missing:${id}`, () =>
-      syncService.resyncMissingTracks(id, parsed.data),
-    );
+    return runMaybeAsync(req, reply, `resync-missing:${id}`, () => {
+      if (!findOwnedRule(id)) throw new Error(`同步规则不存在: ${id}`);
+      return syncService.resyncMissingTracks(id, parsed.data);
+    });
   });
 
   app.post('/api/rules/:id/diff/remove-tracks', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!findOwnedRule(id)) return reply.code(404).send({ error: '规则不存在' });
     const parsed = RemoveDiffTracksSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
@@ -744,6 +794,7 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/:id/diff/copy-to-playlist', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!findOwnedRule(id)) return reply.code(404).send({ error: '规则不存在' });
     const parsed = CopyDiffTracksSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
@@ -758,6 +809,7 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/:id/sync', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!findOwnedRule(id)) return reply.code(404).send({ error: '规则不存在' });
     const { force } = (req.body as { force?: boolean } | undefined) ?? {};
     return runMaybeAsync(req, reply, `sync:${id}`, () =>
       syncService.runSyncRule(id, { force: Boolean(force) }),
@@ -766,6 +818,7 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/:id/retry-not-found', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!findOwnedRule(id)) return reply.code(404).send({ error: '规则不存在' });
     const parsed = RetryNotFoundRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
@@ -791,6 +844,7 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/:id/cancel', async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!findOwnedRule(id)) return reply.code(404).send({ error: '规则不存在' });
     const cancelled = syncService.cancelSyncRule(id);
     if (!cancelled) {
       return reply.code(404).send({ error: '该规则当前未在同步中' });
@@ -800,21 +854,37 @@ export function registerRuleRoutes(
 
   app.post('/api/rules/sync-all', async (req, reply) => {
     const { ruleIds } = (req.body as { ruleIds?: string[] } | undefined) ?? {};
+    const ownedIds = ctx.db
+      .select({ id: syncRules.id })
+      .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
+      .all()
+      .map((r) => r.id);
+    const ownedSet = new Set(ownedIds);
+    const scopedRuleIds =
+      Array.isArray(ruleIds) && ruleIds.length > 0
+        ? ruleIds.filter((rid) => ownedSet.has(rid))
+        : ownedIds;
     return runMaybeAsync(req, reply, 'sync-all', () =>
-      syncService.runBatchRules(
-        Array.isArray(ruleIds) && ruleIds.length > 0 ? ruleIds : undefined,
-      ),
+      syncService.runBatchRules(scopedRuleIds),
     );
   });
 
   app.get('/api/runs', async () => {
+    const rules = ctx.db
+      .select()
+      .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
+      .all();
+    const ruleIds = rules.map((r) => r.id);
+    if (ruleIds.length === 0) return [];
     const runs = ctx.db
       .select()
       .from(syncRuns)
+      .where(inArray(syncRuns.ruleId, ruleIds))
       .orderBy(desc(syncRuns.startedAt))
       .limit(50)
       .all();
-    const rules = ctx.db.select().from(syncRules).all();
     const ruleMap = new Map(rules.map((r) => [r.id, r.name]));
 
     return runs.map((r): SyncRunDto => ({
@@ -850,13 +920,21 @@ export function registerRuleRoutes(
     const requestedPage = Math.max(Number(page ?? '1') || 1, 1);
     const search = q?.trim().toLowerCase() ?? '';
 
-    const rows = ctx.db
+    const rules = ctx.db
       .select()
-      .from(syncTrackMappings)
-      .orderBy(desc(syncTrackMappings.lastSyncedAt))
+      .from(syncRules)
+      .where(eq(syncRules.userId, getCurrentUserId()))
       .all();
-
-    const rules = ctx.db.select().from(syncRules).all();
+    const ownedRuleIds = rules.map((r) => r.id);
+    const rows =
+      ownedRuleIds.length > 0
+        ? ctx.db
+            .select()
+            .from(syncTrackMappings)
+            .where(inArray(syncTrackMappings.ruleId, ownedRuleIds))
+            .orderBy(desc(syncTrackMappings.lastSyncedAt))
+            .all()
+        : [];
     const ruleMap = new Map(rules.map((r) => [r.id, r.name]));
     const cacheRows = ctx.db.select().from(trackCatalogCache).all();
     const cacheMap = new Map(cacheRows.map((c) => [c.cacheKey, c]));

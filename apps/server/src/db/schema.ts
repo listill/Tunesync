@@ -1,7 +1,19 @@
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  role: text('role').notNull().default('member'), // 'admin' | 'member'
+  passwordHash: text('password_hash').notNull(),
+  disabled: integer('disabled', { mode: 'boolean' }).notNull().default(false),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
 export const platformAccounts = sqliteTable('platform_accounts', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   platform: text('platform').notNull(), // 'qqmusic' | 'netease' | 'spotify' | 'apple_music' | 'youtube_music'
   displayName: text('display_name').notNull(),
   storefront: text('storefront'),
@@ -15,6 +27,7 @@ export const platformAccounts = sqliteTable('platform_accounts', {
 
 export const syncRules = sqliteTable('sync_rules', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   name: text('name').notNull(),
   sourceAccountId: text('source_account_id')
     .notNull()
@@ -173,6 +186,7 @@ export const libraryTrackAnnotations = sqliteTable('library_track_annotations', 
 
 export const smartPlaylistRules = sqliteTable('smart_playlist_rules', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   name: text('name').notNull(),
   description: text('description'),
   filtersJson: text('filters_json').notNull(),
@@ -198,6 +212,7 @@ export const smartPlaylistRules = sqliteTable('smart_playlist_rules', {
 
 export const localMusicFolders = sqliteTable('local_music_folders', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   name: text('name').notNull(),
   folderPath: text('folder_path').notNull(),
   trackCount: integer('track_count').notNull().default(0),
@@ -276,6 +291,7 @@ export const dailyDiscoveryConfigs = sqliteTable('daily_discovery_configs', {
 
 export const dailyDiscoveryRuns = sqliteTable('daily_discovery_runs', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   runDate: text('run_date').notNull(), // YYYY-MM-DD
   status: text('status').notNull().default('SUCCESS'),
   trackCount: integer('track_count').notNull().default(0),
@@ -318,6 +334,7 @@ export const artistDiscoveryCache = sqliteTable('artist_discovery_cache', {
 
 export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   status: text('status').notNull().default('READY'), // 'GENERATING' | 'READY' | 'FAILED'
   progressMessage: text('progress_message'),
   errorMessage: text('error_message'),
@@ -337,6 +354,7 @@ export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
 
 export const releaseRadarRuns = sqliteTable('release_radar_runs', {
   id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
   scannedAt: integer('scanned_at').notNull(),
   windowDays: integer('window_days').notNull().default(30),
   scannedArtists: integer('scanned_artists').notNull().default(0),

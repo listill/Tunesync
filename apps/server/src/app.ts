@@ -40,6 +40,8 @@ import { registerVideoLibraryRoutes } from './routes/video-library.js';
 import { registerMcpAndSystemRoutes } from './routes/mcp.js';
 import { registerSmartPlaylistRoutes } from './routes/smart-playlists.js';
 import { registerTransferRoutes } from './routes/transfer.js';
+import { registerUserRoutes } from './routes/users.js';
+import { DEFAULT_ADMIN_USER, runWithUserContext } from './core/user-context.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -150,11 +152,15 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
 
   await app.register(cors, { origin: true, credentials: true });
 
-  // Global password protection gate for all /api/* endpoints when auth is enabled
-  app.addHook('onRequest', async (req, reply) => {
-    if (req.method === 'OPTIONS') return;
+  // Global password protection + multi-user space context gate for all /api/* endpoints
+  app.addHook('onRequest', (req, reply, done) => {
+    if (req.method === 'OPTIONS') {
+      done();
+      return;
+    }
     const pathname = req.url.split('?')[0] ?? req.url;
     if (!pathname.startsWith('/api/') || PUBLIC_API_PATHS.has(pathname)) {
+      done();
       return;
     }
     // Allow authenticated internal in-process calls dispatched by the built-in MCP server
@@ -165,15 +171,39 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
         candidateBuf.length === internalMcpSecretBuf.length &&
         crypto.timingSafeEqual(candidateBuf, internalMcpSecretBuf)
       ) {
+        runWithUserContext(DEFAULT_ADMIN_USER, () => done());
         return;
       }
     }
-    if (!authManager.verifyRequestCookie(req.headers.cookie)) {
-      return reply.code(401).send({
+    const authUser = authManager.resolveRequestUser(req.headers.cookie);
+    if (!authUser) {
+      void reply.code(401).send({
         error: '未登录或会话已过期，请先输入访问密码',
         code: 'AUTH_REQUIRED',
       });
+      return;
     }
+
+    if (authManager.isMultiUserEnabled() && authUser.role !== 'admin') {
+      const isAdminOnly =
+        pathname === '/api/users' ||
+        pathname.startsWith('/api/users/') ||
+        pathname === '/api/auth/multi-user' ||
+        pathname === '/api/auth/configure' ||
+        pathname === '/api/auth/logout-all' ||
+        pathname.startsWith('/api/backup') ||
+        pathname.startsWith('/api/mcp') ||
+        (pathname.startsWith('/api/settings') && req.method !== 'GET');
+      if (isAdminOnly) {
+        void reply.code(403).send({
+          error: '仅管理员可执行此操作',
+          code: 'ADMIN_REQUIRED',
+        });
+        return;
+      }
+    }
+
+    runWithUserContext(authUser, () => done());
   });
 
   app.get('/api/health', async () => ({
@@ -184,6 +214,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   }));
 
   registerAuthRoutes(app, authManager);
+  registerUserRoutes(app, authManager);
   registerMcpAndSystemRoutes(app, mcpSettings, internalMcpSecret);
   registerAccountRoutes(app, ctx, adapters, syncService, defaultRedirectUri);
   registerRuleRoutes(app, ctx, syncService, scheduler);

@@ -123,6 +123,8 @@ import type {
   TrackMappingDto,
   TrackPreviewResolveDto,
   TrackVersionType,
+  UserDto,
+  UserRole,
   VersionUpgradeKind,
   VersionUpgradeScanResultDto,
   DurationBucket,
@@ -364,7 +366,7 @@ async function requestAsync<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   // Auth & Security
   getAuthStatus: () => request<AuthStatusDto>('/api/auth/status'),
-  login: (body: { password: string; rememberMe?: boolean }) =>
+  login: (body: { username?: string; password: string; rememberMe?: boolean }) =>
     request<{ ok: boolean; status: AuthStatusDto }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -380,6 +382,40 @@ export const api = {
     request<{ ok: boolean; message: string; status: AuthStatusDto }>('/api/auth/configure', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  toggleMultiUser: (enabled: boolean) =>
+    request<{ ok: boolean; status: AuthStatusDto }>('/api/auth/multi-user', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  changeOwnPassword: (body: { currentPassword: string; newPassword: string }) =>
+    request<{ ok: boolean }>('/api/auth/change-my-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listUsers: () =>
+    request<{ multiUserEnabled: boolean; users: UserDto[] }>('/api/users'),
+  createUser: (body: {
+    username: string;
+    displayName: string;
+    password: string;
+    role?: UserRole;
+  }) =>
+    request<UserDto>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateUser: (
+    id: string,
+    body: { displayName?: string; password?: string; disabled?: boolean; role?: UserRole },
+  ) =>
+    request<UserDto>(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteUser: (id: string) =>
+    request<{ ok: boolean }>(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 
   // Accounts
