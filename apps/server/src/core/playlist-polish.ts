@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type {
   CanonicalTrack,
   Platform,
@@ -13,7 +13,7 @@ import type {
   VersionUpgradeScanResultDto,
 } from '@tunesync/shared';
 import type { AdapterRegistry } from '../adapters/index.js';
-import { trackCatalogCache, type DbContext } from '../db/index.js';
+import { playlistUpgradeRuns, trackCatalogCache, type DbContext } from '../db/index.js';
 import {
   classifyTrackByRules,
   cleanTrackTitle,
@@ -26,6 +26,7 @@ import {
   findMissingDuetArtists,
 } from './matcher.js';
 import type { SyncService } from './sync-engine.js';
+import { getCurrentUser, getCurrentUserId, runWithUserContext } from './user-context.js';
 
 export class PlaylistPolishError extends Error {
   constructor(
@@ -137,7 +138,86 @@ export class PlaylistPolishService {
     private readonly ctx: DbContext,
     private readonly adapters: AdapterRegistry,
     private readonly syncService: SyncService,
-  ) {}
+  ) {
+    // Mark any leftover RUNNING upgrade scans from a previous server instance as FAILED
+    try {
+      this.ctx.db
+        .update(playlistUpgradeRuns)
+        .set({
+          status: 'FAILED',
+          errorMessage: '服务已重启，后台巡检已中断',
+          progressMessage: null,
+          finishedAt: Date.now(),
+        })
+        .where(eq(playlistUpgradeRuns.status, 'RUNNING'))
+        .run();
+    } catch {
+      // ignore if table not ready
+    }
+  }
+
+  private mapUpgradeRunRow(
+    row: typeof playlistUpgradeRuns.$inferSelect,
+  ): VersionUpgradeScanResultDto {
+    let findings: VersionUpgradeFindingDto[] = [];
+    try {
+      const parsed = JSON.parse(row.findingsJson) as VersionUpgradeFindingDto[];
+      if (Array.isArray(parsed)) findings = parsed;
+    } catch {
+      findings = [];
+    }
+    return {
+      id: row.id,
+      trigger: row.trigger === 'SCHEDULED' ? 'SCHEDULED' : 'MANUAL',
+      status:
+        row.status === 'RUNNING' || row.status === 'FAILED' ? row.status : 'COMPLETED',
+      progressMessage: row.progressMessage ?? null,
+      errorMessage: row.errorMessage ?? null,
+      accountId: row.accountId,
+      platform: row.platform as Platform,
+      accountName: row.accountName,
+      playlistId: row.playlistId,
+      playlistName: row.playlistName,
+      scannedCount: row.scannedCount,
+      totalTracks: row.totalTracks,
+      findings,
+      scannedAt: row.scannedAt,
+      finishedAt: row.finishedAt ?? null,
+    };
+  }
+
+  listUpgradeRuns(limit = 20): VersionUpgradeScanResultDto[] {
+    const safeLimit = Math.max(1, Math.min(50, limit));
+    const rows = this.ctx.db
+      .select()
+      .from(playlistUpgradeRuns)
+      .where(eq(playlistUpgradeRuns.userId, getCurrentUserId()))
+      .orderBy(desc(playlistUpgradeRuns.scannedAt))
+      .limit(safeLimit)
+      .all();
+    return rows.map((r) => this.mapUpgradeRunRow(r));
+  }
+
+  deleteUpgradeRun(id: string): boolean {
+    const res = this.ctx.db
+      .delete(playlistUpgradeRuns)
+      .where(and(eq(playlistUpgradeRuns.id, id), eq(playlistUpgradeRuns.userId, getCurrentUserId())))
+      .run();
+    return res.changes > 0;
+  }
+
+  countDuplicatesInTracks(rawTracks: CanonicalTrack[]): number {
+    const buckets = new Map<string, number>();
+    let dupes = 0;
+    for (const t of rawTracks) {
+      const vt = classifyTrackByRules(t).versionType;
+      const key = normalizeTrackDedupeKey(t, vt);
+      const count = buckets.get(key) ?? 0;
+      if (count >= 1) dupes++;
+      buckets.set(key, count + 1);
+    }
+    return dupes;
+  }
 
   async previewPlaylistPolish(params: {
     accountId: string;
@@ -365,27 +445,170 @@ export class PlaylistPolishService {
     return { reorderedCount: params.orderedTrackIds.length };
   }
 
+  startBackgroundUpgradeScan(params: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    kinds?: VersionUpgradeKind[];
+    maxTracks?: number;
+    trigger?: 'MANUAL' | 'SCHEDULED';
+  }): VersionUpgradeScanResultDto {
+    const account = this.syncService.loadAccountContext(params.accountId);
+    const runId = `upgrun_${crypto.randomBytes(6).toString('hex')}`;
+    const now = Date.now();
+    const user = getCurrentUser();
+    const playlistName = params.playlistName?.trim() || params.playlistId;
+
+    this.ctx.db
+      .insert(playlistUpgradeRuns)
+      .values({
+        id: runId,
+        userId: user.id,
+        trigger: params.trigger ?? 'MANUAL',
+        status: 'RUNNING',
+        progressMessage: '正在读取歌单曲目...',
+        errorMessage: null,
+        accountId: account.id,
+        platform: account.platform,
+        accountName: account.displayName,
+        playlistId: params.playlistId,
+        playlistName,
+        scannedCount: 0,
+        totalTracks: 0,
+        findingCount: 0,
+        findingsJson: '[]',
+        scannedAt: now,
+        finishedAt: null,
+      })
+      .run();
+
+    void Promise.resolve().then(() =>
+      runWithUserContext(user, async () => {
+        try {
+          await this.executeUpgradeScanIntoRun(runId, { ...params, playlistName });
+        } catch (err) {
+          this.ctx.db
+            .update(playlistUpgradeRuns)
+            .set({
+              status: 'FAILED',
+              errorMessage: err instanceof Error ? err.message : String(err),
+              progressMessage: null,
+              finishedAt: Date.now(),
+            })
+            .where(eq(playlistUpgradeRuns.id, runId))
+            .run();
+        }
+      }),
+    );
+
+    const row = this.ctx.db
+      .select()
+      .from(playlistUpgradeRuns)
+      .where(eq(playlistUpgradeRuns.id, runId))
+      .get()!;
+    return this.mapUpgradeRunRow(row);
+  }
+
   async scanVersionUpgrades(params: {
     accountId: string;
     playlistId: string;
     playlistName?: string;
     kinds?: VersionUpgradeKind[];
     maxTracks?: number;
+    trigger?: 'MANUAL' | 'SCHEDULED';
   }): Promise<VersionUpgradeScanResultDto> {
+    const account = this.syncService.loadAccountContext(params.accountId);
+    const runId = `upgrun_${crypto.randomBytes(6).toString('hex')}`;
+    const now = Date.now();
+    const playlistName = params.playlistName?.trim() || params.playlistId;
+
+    this.ctx.db
+      .insert(playlistUpgradeRuns)
+      .values({
+        id: runId,
+        userId: getCurrentUserId(),
+        trigger: params.trigger ?? 'MANUAL',
+        status: 'RUNNING',
+        progressMessage: '正在读取歌单曲目...',
+        errorMessage: null,
+        accountId: account.id,
+        platform: account.platform,
+        accountName: account.displayName,
+        playlistId: params.playlistId,
+        playlistName,
+        scannedCount: 0,
+        totalTracks: 0,
+        findingCount: 0,
+        findingsJson: '[]',
+        scannedAt: now,
+        finishedAt: null,
+      })
+      .run();
+
+    try {
+      return await this.executeUpgradeScanIntoRun(runId, { ...params, playlistName });
+    } catch (err) {
+      this.ctx.db
+        .update(playlistUpgradeRuns)
+        .set({
+          status: 'FAILED',
+          errorMessage: err instanceof Error ? err.message : String(err),
+          progressMessage: null,
+          finishedAt: Date.now(),
+        })
+        .where(eq(playlistUpgradeRuns.id, runId))
+        .run();
+      throw err;
+    }
+  }
+
+  private async executeUpgradeScanIntoRun(
+    runId: string,
+    params: {
+      accountId: string;
+      playlistId: string;
+      playlistName: string;
+      kinds?: VersionUpgradeKind[];
+      maxTracks?: number;
+    },
+  ): Promise<VersionUpgradeScanResultDto> {
     const account = this.syncService.loadAccountContext(params.accountId);
     const adapter = this.adapters.get(account.platform);
     const allTracks = await adapter.getPlaylistTracks(account, params.playlistId);
-    const maxTracks = Math.max(10, Math.min(200, params.maxTracks ?? 80));
+    // maxTracks === 0 scans the entire playlist
+    const rawMax = params.maxTracks ?? 100;
+    const subset = rawMax <= 0 ? allTracks : allTracks.slice(0, Math.min(2000, Math.max(10, rawMax)));
     const enabledKinds = new Set<VersionUpgradeKind>(
       params.kinds && params.kinds.length > 0
         ? params.kinds
         : ['COMPILATION_TO_ALBUM', 'LIVE_TO_STUDIO', 'REMASTER_OR_HIRES'],
     );
 
-    const subset = allTracks.slice(0, maxTracks);
+    this.ctx.db
+      .update(playlistUpgradeRuns)
+      .set({
+        totalTracks: allTracks.length,
+        progressMessage: `已加载 ${allTracks.length} 首，开始巡检前 ${subset.length} 首...`,
+      })
+      .where(eq(playlistUpgradeRuns.id, runId))
+      .run();
+
     const findings: VersionUpgradeFindingDto[] = [];
 
-    for (const track of subset) {
+    for (let idx = 0; idx < subset.length; idx++) {
+      const track = subset[idx]!;
+      if (idx > 0 && idx % 5 === 0) {
+        this.ctx.db
+          .update(playlistUpgradeRuns)
+          .set({
+            scannedCount: idx,
+            findingCount: findings.length,
+            progressMessage: `正在巡检 ${idx} / ${subset.length} 首（已发现 ${findings.length} 首可升级）`,
+          })
+          .where(eq(playlistUpgradeRuns.id, runId))
+          .run();
+      }
+
       const cls = classifyTrackByRules(track);
       const isCompilation = isCompilationAlbumName(track.album);
       const isLive = cls.versionType === 'LIVE';
@@ -477,22 +700,34 @@ export class PlaylistPolishService {
       }
     }
 
-    return {
-      accountId: account.id,
-      platform: account.platform,
-      accountName: account.displayName,
-      playlistId: params.playlistId,
-      playlistName: params.playlistName?.trim() || params.playlistId,
-      scannedCount: subset.length,
-      totalTracks: allTracks.length,
-      findings,
-      scannedAt: Date.now(),
-    };
+    const finishedAt = Date.now();
+    this.ctx.db
+      .update(playlistUpgradeRuns)
+      .set({
+        status: 'COMPLETED',
+        progressMessage: null,
+        errorMessage: null,
+        scannedCount: subset.length,
+        totalTracks: allTracks.length,
+        findingCount: findings.length,
+        findingsJson: JSON.stringify(findings),
+        finishedAt,
+      })
+      .where(eq(playlistUpgradeRuns.id, runId))
+      .run();
+
+    const updatedRow = this.ctx.db
+      .select()
+      .from(playlistUpgradeRuns)
+      .where(eq(playlistUpgradeRuns.id, runId))
+      .get()!;
+    return this.mapUpgradeRunRow(updatedRow);
   }
 
   async applyVersionUpgrades(params: {
     accountId: string;
     playlistId: string;
+    runId?: string;
     replacements: Array<{ oldTrackId: string; newTrackId: string }>;
   }): Promise<{ replacedCount: number; skippedCount: number }> {
     const account = this.syncService.loadAccountContext(params.accountId);
@@ -515,6 +750,33 @@ export class PlaylistPolishService {
     const oldIds = Array.from(new Set(valid.map((r) => r.oldTrackId)));
     await adapter.addTracks(account, params.playlistId, newIds);
     await adapter.removeTracks(account, params.playlistId, oldIds);
+
+    // Prune applied items from persisted upgrade run if runId was supplied
+    if (params.runId) {
+      const row = this.ctx.db
+        .select()
+        .from(playlistUpgradeRuns)
+        .where(
+          and(
+            eq(playlistUpgradeRuns.id, params.runId),
+            eq(playlistUpgradeRuns.userId, getCurrentUserId()),
+          ),
+        )
+        .get();
+      if (row) {
+        const oldSet = new Set(oldIds);
+        const currentFindings = this.mapUpgradeRunRow(row).findings;
+        const remaining = currentFindings.filter((f) => !oldSet.has(f.currentTrack.trackId));
+        this.ctx.db
+          .update(playlistUpgradeRuns)
+          .set({
+            findingCount: remaining.length,
+            findingsJson: JSON.stringify(remaining),
+          })
+          .where(eq(playlistUpgradeRuns.id, row.id))
+          .run();
+      }
+    }
 
     return {
       replacedCount: valid.length,

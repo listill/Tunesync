@@ -31,6 +31,7 @@ import { classifyTrackByRules, cleanTrackTitle, normalizeComparable } from './cl
 import { artistSimilarity, stringSimilarity, titleSimilarity } from './matcher.js';
 import { dispatchNotification } from './notifier.js';
 import { getRuleSourceSpecs } from './multi-source.js';
+import type { PlaylistPolishService } from './playlist-polish.js';
 import type { SyncService } from './sync-engine.js';
 
 const SETTINGS_KEY = 'dead_track_monitor_settings';
@@ -179,6 +180,7 @@ export class DeadTrackMonitorService {
     private readonly ctx: DbContext,
     private readonly adapters: AdapterRegistry,
     private readonly syncService: SyncService,
+    private readonly playlistPolishService?: PlaylistPolishService,
   ) {}
 
   isRunning(): boolean {
@@ -210,7 +212,7 @@ export class DeadTrackMonitorService {
     }
   }
 
-  saveSettings(input: DeadTrackMonitorSettings): DeadTrackMonitorSettings {
+  saveSettings(input: Partial<DeadTrackMonitorSettings>): DeadTrackMonitorSettings {
     const parsed = DeadTrackMonitorSettingsSchema.parse(input);
     const valueEncrypted = encryptJson(parsed, this.ctx.dataDir);
     const now = Date.now();
@@ -535,6 +537,13 @@ export class DeadTrackMonitorService {
       let deadFoundCount = 0;
       let newDeadCount = 0;
       let recoveredCount = 0;
+      let duplicateTracksFound = 0;
+      let upgradeFindingsCount = 0;
+      const runDeadCheck = trigger === 'MANUAL' || settings.enableDeadTrackScan !== false;
+      const runDuplicateCheck = Boolean(settings.enableDuplicateScan && this.playlistPolishService);
+      const runUpgradeCheck = Boolean(
+        settings.enableVersionUpgradeScan && this.playlistPolishService,
+      );
       const newlyDetected: Array<{
         platform: Platform;
         playlistName: string;
@@ -550,6 +559,35 @@ export class DeadTrackMonitorService {
 
           playlistsScanned++;
           tracksScanned += tracks.length;
+
+          if (runDuplicateCheck && this.playlistPolishService) {
+            duplicateTracksFound += this.playlistPolishService.countDuplicatesInTracks(tracks);
+          }
+
+          if (
+            runUpgradeCheck &&
+            this.playlistPolishService &&
+            accountCtx.authMode !== 'public_only' &&
+            accountCtx.platform !== 'bilibili' &&
+            accountCtx.platform !== 'youtube'
+          ) {
+            try {
+              const upgRes = await this.playlistPolishService.scanVersionUpgrades({
+                accountId: target.accountId,
+                playlistId: target.playlistId,
+                playlistName: target.playlistName,
+                trigger,
+                maxTracks: 100,
+              });
+              upgradeFindingsCount += upgRes.findings.length;
+            } catch {
+              // Isolate upgrade scan failure from dead-track scan
+            }
+          }
+
+          if (!runDeadCheck) {
+            continue;
+          }
 
           const now = Date.now();
           const deadByTrackId = new Map<string, CanonicalTrack>();
@@ -687,12 +725,17 @@ export class DeadTrackMonitorService {
         deadFoundCount,
         newDeadCount,
         recoveredCount,
+        duplicateTracksFound,
+        upgradeFindingsCount,
         errorMessage: errors.length > 0 ? errors.join('; ') : null,
       };
 
       this.appendHistory(record);
 
-      if (settings.notifyOnNewDeadTracks && newDeadCount > 0) {
+      if (
+        settings.notifyOnNewDeadTracks &&
+        (newDeadCount > 0 || duplicateTracksFound > 0 || upgradeFindingsCount > 0)
+      ) {
         await this.notifyNewDeadTracks(record, newlyDetected);
       }
 
@@ -723,10 +766,22 @@ export class DeadTrackMonitorService {
         previewLines.push(`... 以及另外 ${newlyDetected.length - 5} 首曲目`);
       }
       const triggerLabel = record.trigger === 'SCHEDULED' ? '定时巡检' : '手动巡检';
+      const summaryParts: string[] = [];
+      if (record.newDeadCount > 0) summaryParts.push(`新增 ${record.newDeadCount} 首失效歌曲`);
+      if ((record.duplicateTracksFound ?? 0) > 0) {
+        summaryParts.push(`发现 ${record.duplicateTracksFound} 条重复曲目`);
+      }
+      if ((record.upgradeFindingsCount ?? 0) > 0) {
+        summaryParts.push(`发现 ${record.upgradeFindingsCount} 首可升级版本`);
+      }
+      if (record.recoveredCount > 0) {
+        summaryParts.push(`${record.recoveredCount} 首恢复可播`);
+      }
+      const detailsBlock = previewLines.length > 0 ? `\n${previewLines.join('\n')}` : '';
       await dispatchNotification(notifSettings, {
         event: 'sync_finished',
-        title: `Tunesync 下架巡检发现 ${record.newDeadCount} 首新失效歌曲`,
-        body: `${triggerLabel}扫描了 ${record.playlistsScanned} 个歌单（共 ${record.tracksScanned} 首曲目），新增 ${record.newDeadCount} 首下架/变灰歌曲${record.recoveredCount > 0 ? `，另有 ${record.recoveredCount} 首恢复可播` : ''}：\n${previewLines.join('\n')}`,
+        title: `Tunesync 歌单健康巡检：${summaryParts.join('、') || '巡检完成'}`,
+        body: `${triggerLabel}扫描了 ${record.playlistsScanned} 个歌单（共 ${record.tracksScanned} 首曲目）：${summaryParts.join('，')}。${detailsBlock}`,
       });
     } catch {
       // Never fail scan due to notification delivery error

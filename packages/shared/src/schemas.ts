@@ -1119,6 +1119,9 @@ export const DeadTrackMonitorSettingsSchema = z.object({
   dayOfWeek: z.number().int().min(0).max(6).default(0),
   scanScope: DeadTrackScanScopeSchema.default('RULE_PLAYLISTS'),
   notifyOnNewDeadTracks: z.boolean().default(true),
+  enableDeadTrackScan: z.boolean().default(true),
+  enableDuplicateScan: z.boolean().default(false),
+  enableVersionUpgradeScan: z.boolean().default(false),
 });
 export type DeadTrackMonitorSettings = z.infer<typeof DeadTrackMonitorSettingsSchema>;
 

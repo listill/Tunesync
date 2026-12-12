@@ -66,17 +66,61 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
   const [deduping, setDeduping] = useState(false);
   const [sorting, setSorting] = useState(false);
 
-  // Upgrade state
+  // Upgrade state (persisted background runs)
   const [selectedKinds, setSelectedKinds] = useState<VersionUpgradeKind[]>([
     'COMPILATION_TO_ALBUM',
     'LIVE_TO_STUDIO',
     'REMASTER_OR_HIRES',
   ]);
-  const [maxTracks, setMaxTracks] = useState(80);
-  const [scanningUpgrades, setScanningUpgrades] = useState(false);
-  const [upgradeResult, setUpgradeResult] = useState<VersionUpgradeScanResultDto | null>(null);
+  const [maxTracks, setMaxTracks] = useState(100);
+  const [startingScan, setStartingScan] = useState(false);
+  const [upgradeRuns, setUpgradeRuns] = useState<VersionUpgradeScanResultDto[]>([]);
+  const [selectedUpgradeRunId, setSelectedUpgradeRunId] = useState<string | null>(null);
   const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(new Set());
   const [applyingUpgrades, setApplyingUpgrades] = useState(false);
+
+  const upgradeResult = useMemo(
+    () =>
+      upgradeRuns.find((r) => r.id === selectedUpgradeRunId) ?? upgradeRuns[0] ?? null,
+    [upgradeRuns, selectedUpgradeRunId],
+  );
+  const hasRunningUpgrade = useMemo(
+    () => upgradeRuns.some((r) => r.status === 'RUNNING'),
+    [upgradeRuns],
+  );
+
+  const loadUpgradeRuns = useCallback(async () => {
+    try {
+      const res = await api.listPlaylistUpgradeRuns(20);
+      setUpgradeRuns(res.runs);
+      setSelectedUpgradeRunId((prev) => {
+        if (prev && res.runs.some((r) => r.id === prev)) return prev;
+        return res.runs[0]?.id ?? null;
+      });
+    } catch {
+      // ignore background poll error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'upgrade') {
+      void loadUpgradeRuns();
+    }
+  }, [mode, loadUpgradeRuns]);
+
+  useEffect(() => {
+    if (mode !== 'upgrade' || !hasRunningUpgrade) return;
+    const timer = window.setInterval(() => {
+      void loadUpgradeRuns();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [mode, hasRunningUpgrade, loadUpgradeRuns]);
+
+  useEffect(() => {
+    if (upgradeResult?.status === 'COMPLETED') {
+      setSelectedFindingIds(new Set(upgradeResult.findings.map((f) => f.id)));
+    }
+  }, [upgradeResult?.id, upgradeResult?.status]);
 
   useEffect(() => {
     if (writableAccounts.length > 0 && !accountId) {
@@ -195,22 +239,32 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
 
   const handleScanUpgrades = async () => {
     if (!accountId || !playlistId) return;
-    setScanningUpgrades(true);
+    setStartingScan(true);
     try {
-      const res = await api.scanPlaylistVersionUpgrades({
+      const started = await api.startPlaylistVersionUpgradeScan({
         accountId,
         playlistId,
         playlistName: currentPlaylist?.name,
         kinds: selectedKinds,
         maxTracks,
       });
-      setUpgradeResult(res);
-      setSelectedFindingIds(new Set(res.findings.map((f) => f.id)));
-      onNotify(t('playlistPolish.upgradeScanDone', { count: res.findings.length }));
+      setUpgradeRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
+      setSelectedUpgradeRunId(started.id ?? null);
+      onNotify(t('playlistPolish.upgradeScanStarted'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setScanningUpgrades(false);
+      setStartingScan(false);
+    }
+  };
+
+  const handleDeleteUpgradeRun = async (runId: string) => {
+    try {
+      await api.deletePlaylistUpgradeRun(runId);
+      setUpgradeRuns((prev) => prev.filter((r) => r.id !== runId));
+      if (selectedUpgradeRunId === runId) setSelectedUpgradeRunId(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
     }
   };
 
@@ -223,6 +277,7 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
       const res = await api.applyPlaylistVersionUpgrades({
         accountId: upgradeResult.accountId,
         playlistId: upgradeResult.playlistId,
+        runId: upgradeResult.id,
         replacements: picked.map((f) => ({
           oldTrackId: f.currentTrack.trackId,
           newTrackId: f.candidateTrack.trackId,
@@ -230,8 +285,12 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
       });
       onNotify(t('playlistPolish.upgradeApplySuccess', { count: res.replacedCount }));
       const removedIds = new Set(picked.map((f) => f.id));
-      setUpgradeResult((prev) =>
-        prev ? { ...prev, findings: prev.findings.filter((f) => !removedIds.has(f.id)) } : prev,
+      setUpgradeRuns((prev) =>
+        prev.map((r) =>
+          r.id === upgradeResult.id
+            ? { ...r, findings: r.findings.filter((f) => !removedIds.has(f.id)) }
+            : r,
+        ),
       );
       setSelectedFindingIds(new Set());
     } catch (err) {
@@ -281,7 +340,6 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
                 onChange={(e) => {
                   setAccountId(e.target.value);
                   setPreview(null);
-                  setUpgradeResult(null);
                 }}
               >
                 {writableAccounts.map((acc) => (
@@ -308,7 +366,6 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
                   onChange={(e) => {
                     setPlaylistId(e.target.value);
                     setPreview(null);
-                    setUpgradeResult(null);
                   }}
                 >
                   {playlists.map((pl) => (
@@ -341,15 +398,15 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
                   variant="primary"
                   size="sm"
                   className="w-full md:w-auto"
-                  disabled={!accountId || !playlistId || scanningUpgrades}
+                  disabled={!accountId || !playlistId || startingScan}
                   onClick={() => void handleScanUpgrades()}
                 >
-                  {scanningUpgrades ? (
+                  {startingScan ? (
                     <Loader2 className="size-3.5 animate-spin" />
                   ) : (
                     <Sparkles className="size-3.5" />
                   )}
-                  {scanningUpgrades ? t('playlistPolish.scanningBtn') : t('playlistPolish.scanUpgradeBtn')}
+                  {startingScan ? t('playlistPolish.scanningBtn') : t('playlistPolish.scanUpgradeBtn')}
                 </Button>
               )}
             </div>
@@ -377,7 +434,7 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
                   );
                 })}
               </div>
-              <div className="w-[120px] shrink-0">
+              <div className="w-[136px] shrink-0">
                 <Select
                   size="sm"
                   value={String(maxTracks)}
@@ -386,6 +443,7 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
                   <option value="50">{t('playlistPolish.scanLimitOption', { count: 50 })}</option>
                   <option value="100">{t('playlistPolish.scanLimitOption', { count: 100 })}</option>
                   <option value="200">{t('playlistPolish.scanLimitOption', { count: 200 })}</option>
+                  <option value="0">{t('playlistPolish.scanLimitAll')}</option>
                 </Select>
               </div>
             </div>
@@ -550,36 +608,109 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
         </div>
       )}
 
-      {/* Mode 2: Version Upgrade Audit */}
+      {/* Mode 2: Version Upgrade Audit (Persisted Background Runs) */}
+      {mode === 'upgrade' && upgradeRuns.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
+            {t('playlistPolish.upgradeHistoryLabel')}
+          </span>
+          {upgradeRuns.map((run) => {
+            const active = upgradeResult?.id === run.id;
+            return (
+              <button
+                key={run.id}
+                type="button"
+                onClick={() => setSelectedUpgradeRunId(run.id ?? null)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors shrink-0 cursor-pointer',
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800',
+                )}
+              >
+                {run.status === 'RUNNING' && <Loader2 className="size-3 animate-spin" />}
+                <span className="max-w-[140px] truncate">{run.playlistName}</span>
+                <span className="opacity-80">
+                  {run.status === 'RUNNING'
+                    ? t('playlistPolish.runningTag')
+                    : run.status === 'FAILED'
+                      ? t('common.failed')
+                      : run.findings.length}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {mode === 'upgrade' && upgradeResult && (
         <Card>
           <CardHeader
             icon={<Sparkles className="size-4 text-blue-600 dark:text-blue-400" />}
-            title={t('playlistPolish.upgradeResultTitle')}
+            title={
+              <span className="inline-flex items-center gap-2 flex-wrap">
+                <span>{upgradeResult.playlistName}</span>
+                {upgradeResult.trigger === 'SCHEDULED' && (
+                  <Pill tone="info">{t('common.scheduled')}</Pill>
+                )}
+                {upgradeResult.status === 'RUNNING' && (
+                  <Pill tone="warning">
+                    <Loader2 className="size-3 animate-spin" />
+                    {t('playlistPolish.runningTag')}
+                  </Pill>
+                )}
+              </span>
+            }
             description={t('playlistPolish.upgradeResultStats', {
               scanned: upgradeResult.scannedCount,
               total: upgradeResult.totalTracks,
               found: upgradeResult.findings.length,
             })}
             action={
-              upgradeResult.findings.length > 0 ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={applyingUpgrades || selectedFindingIds.size === 0}
-                  onClick={() => void handleApplyUpgrades()}
-                >
-                  {applyingUpgrades ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Check className="size-3.5" />
-                  )}
-                  {t('playlistPolish.applyUpgradeBtn', { count: selectedFindingIds.size })}
-                </Button>
-              ) : undefined
+              <div className="flex items-center gap-2">
+                {upgradeResult.status !== 'RUNNING' && upgradeResult.findings.length > 0 && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={applyingUpgrades || selectedFindingIds.size === 0}
+                    onClick={() => void handleApplyUpgrades()}
+                  >
+                    {applyingUpgrades ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Check className="size-3.5" />
+                    )}
+                    {t('playlistPolish.applyUpgradeBtn', { count: selectedFindingIds.size })}
+                  </Button>
+                )}
+                {upgradeResult.id && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void handleDeleteUpgradeRun(upgradeResult.id!)}
+                    title={t('common.delete')}
+                  >
+                    <Trash2 className="size-3.5 text-slate-400 hover:text-rose-500" />
+                  </Button>
+                )}
+              </div>
             }
           />
-          {upgradeResult.findings.length === 0 ? (
+          {upgradeResult.status === 'RUNNING' ? (
+            <CardBody className="py-12 text-center space-y-2">
+              <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400 mx-auto" />
+              <div className="text-sm font-medium text-slate-800 dark:text-zinc-100">
+                {upgradeResult.progressMessage || t('playlistPolish.scanningBtn')}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                {t('playlistPolish.backgroundRunningHint')}
+              </div>
+            </CardBody>
+          ) : upgradeResult.status === 'FAILED' ? (
+            <CardBody className="py-8 text-center text-sm text-rose-600 dark:text-rose-400">
+              {upgradeResult.errorMessage || t('common.failed')}
+            </CardBody>
+          ) : upgradeResult.findings.length === 0 ? (
             <CardBody className="py-10 text-center text-sm text-emerald-600 dark:text-emerald-400 flex items-center justify-center gap-2">
               <CheckCircle2 className="size-4" />
               {t('playlistPolish.noUpgradeFindings')}

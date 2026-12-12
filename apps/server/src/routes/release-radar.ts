@@ -33,6 +33,7 @@ const ScanRadarSchema = z.object({
   artistLimit: z.number().int().min(5).max(80).optional(),
   pushToTargets: z.boolean().optional(),
   notify: z.boolean().optional(),
+  background: z.boolean().optional(),
 });
 
 const CreateRadarTargetSchema = z.object({
@@ -101,9 +102,20 @@ export function registerReleaseRadarRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: '扫描参数无效' });
     }
+    if (parsed.data.background) {
+      const started = releaseRadarService.startBackgroundScan(parsed.data);
+      return reply.code(202).send(started);
+    }
     return runMaybeAsync(req, reply, 'release-radar:scan', async () =>
       releaseRadarService.scanNewReleases(parsed.data),
     );
+  });
+
+  app.delete('/api/release-radar/runs/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const deleted = releaseRadarService.deleteRun(id);
+    if (!deleted) return reply.code(404).send({ error: '扫描记录不存在' });
+    return { ok: true };
   });
 
   app.post('/api/release-radar/targets/create-playlist', async (req, reply) => {

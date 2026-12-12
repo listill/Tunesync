@@ -41,12 +41,14 @@ const UpgradeScanSchema = z.object({
   kinds: z
     .array(z.enum(['COMPILATION_TO_ALBUM', 'LIVE_TO_STUDIO', 'REMASTER_OR_HIRES']))
     .optional(),
-  maxTracks: z.number().int().min(10).max(200).optional(),
+  maxTracks: z.number().int().min(0).max(2000).optional(),
+  background: z.boolean().optional(),
 });
 
 const UpgradeApplySchema = z.object({
   accountId: z.string().min(1),
   playlistId: z.string().min(1),
+  runId: z.string().min(1).optional(),
   replacements: z
     .array(
       z.object({
@@ -108,10 +110,36 @@ export function registerPlaylistPolishRoutes(
     }
   });
 
+  app.get('/api/playlist-polish/upgrade-runs', async (req) => {
+    const q = req.query as { limit?: string };
+    return {
+      runs: polishService.listUpgradeRuns(q.limit ? Number(q.limit) : 20),
+    };
+  });
+
+  app.delete('/api/playlist-polish/upgrade-runs/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const deleted = polishService.deleteUpgradeRun(id);
+    if (!deleted) {
+      return reply.code(404).send({ error: '巡检记录不存在' });
+    }
+    return { ok: true };
+  });
+
   app.post('/api/playlist-polish/upgrade-scan', async (req, reply) => {
     const parsed = UpgradeScanSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return reply.code(400).send({ error: '版本升级扫描参数无效', details: parsed.error.flatten() });
+    }
+    if (parsed.data.background) {
+      try {
+        const started = polishService.startBackgroundUpgradeScan(parsed.data);
+        return reply.code(202).send(started);
+      } catch (err) {
+        return reply.code(getPolishErrorStatus(err)).send({
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     return runMaybeAsync(
       req,

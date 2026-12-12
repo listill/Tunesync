@@ -104,8 +104,13 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const internalMcpSecretBuf = Buffer.from(internalMcpSecret, 'utf8');
   const syncService = new SyncService(ctx, adapters);
   const autoBackupService = new AutoBackupService(ctx, syncService);
-  const deadTrackMonitor = new DeadTrackMonitorService(ctx, adapters, syncService);
   const playlistPolishService = new PlaylistPolishService(ctx, adapters, syncService);
+  const deadTrackMonitor = new DeadTrackMonitorService(
+    ctx,
+    adapters,
+    syncService,
+    playlistPolishService,
+  );
   const playlistTransferService = new PlaylistTransferService(ctx, adapters, syncService);
   const localFolderService = new LocalMusicFolderService(ctx, adapters, syncService);
   const smartPlaylistService = new SmartPlaylistService(

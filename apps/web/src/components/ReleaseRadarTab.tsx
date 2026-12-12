@@ -142,8 +142,8 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
     [playingTrackId, stopPreview],
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [cfgRes, latestRes] = await Promise.all([
         api.getReleaseRadarConfig(),
@@ -159,15 +159,28 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
         return latestRes.latest;
       });
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err), true);
+      if (!silent) onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [onNotify]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const hasRunningRadar = useMemo(
+    () => history.some((h) => h.status === 'RUNNING'),
+    [history],
+  );
+
+  useEffect(() => {
+    if (!hasRunningRadar) return;
+    const timer = window.setInterval(() => {
+      void loadAll(true);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasRunningRadar, loadAll]);
 
   useEffect(() => {
     if (!saveTrack || !saveAccountId) return;
@@ -198,24 +211,29 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
   const handleScan = async (pushToTargets: boolean) => {
     setScanning(true);
     try {
-      const run = await api.scanReleaseRadar({
+      const started = await api.startReleaseRadarScan({
         windowDays: config?.windowDays,
         artistLimit: config?.artistLimit,
         pushToTargets,
         notify: pushToTargets && Boolean(config?.notifyOnNew),
       });
-      setSelectedRun(run);
-      await loadAll();
-      onNotify(
-        t('releaseRadar.scanSuccess', {
-          tracks: run.trackCount,
-          releases: run.releaseCount,
-        }),
-      );
+      setHistory((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
+      setSelectedRun(started);
+      onNotify(t('releaseRadar.scanStarted'));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleDeleteRun = async (runId: string) => {
+    try {
+      await api.deleteReleaseRadarRun(runId);
+      setHistory((prev) => prev.filter((r) => r.id !== runId));
+      setSelectedRun((prev) => (prev?.id === runId ? null : prev));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
     }
   };
 
@@ -660,6 +678,14 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
                 <span className="text-xs text-slate-400 dark:text-zinc-500">
                   {formatDateTime(selectedRun.scannedAt)}
                 </span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void handleDeleteRun(selectedRun.id)}
+                  title={t('common.delete')}
+                >
+                  <Trash2 className="size-3.5 text-slate-400 hover:text-rose-500" />
+                </Button>
               </div>
             }
           />
@@ -676,7 +702,21 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
             </div>
           )}
 
-          {visibleTracks.length === 0 ? (
+          {selectedRun.status === 'RUNNING' ? (
+            <CardBody className="py-12 text-center space-y-2">
+              <Loader2 className="size-6 animate-spin text-blue-600 dark:text-blue-400 mx-auto" />
+              <div className="text-sm font-medium text-slate-800 dark:text-zinc-100">
+                {selectedRun.progressMessage || t('releaseRadar.scanning')}
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                {t('playlistPolish.backgroundRunningHint')}
+              </div>
+            </CardBody>
+          ) : selectedRun.status === 'FAILED' ? (
+            <CardBody className="py-8 text-center text-sm text-rose-600 dark:text-rose-400">
+              {selectedRun.errorMessage || t('common.failed')}
+            </CardBody>
+          ) : visibleTracks.length === 0 ? (
             <CardBody>
               <EmptyState
                 icon={<Music2 className="size-6" />}

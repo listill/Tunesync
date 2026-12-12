@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
-import { DEFAULT_USER_ID, getCurrentUserId } from './user-context.js';
+import { DEFAULT_USER_ID, getCurrentUser, getCurrentUserId, runWithUserContext } from './user-context.js';
 import type {
   CanonicalTrack,
   DailyDiscoveryPushResultDto,
@@ -153,7 +153,21 @@ export class ReleaseRadarService {
     private readonly adapters: AdapterRegistry,
     private readonly syncService: SyncService,
     private readonly dailyDiscoveryService: DailyDiscoveryService,
-  ) {}
+  ) {
+    try {
+      this.ctx.db
+        .update(releaseRadarRuns)
+        .set({
+          status: 'FAILED',
+          errorMessage: '服务已重启，新歌扫描已中断',
+          progressMessage: null,
+        })
+        .where(eq(releaseRadarRuns.status, 'RUNNING'))
+        .run();
+    } catch {
+      // ignore if table not ready
+    }
+  }
 
   private getConfigKey(userId = getCurrentUserId()): string {
     return userId === DEFAULT_USER_ID ? RELEASE_RADAR_CONFIG_KEY : `${RELEASE_RADAR_CONFIG_KEY}:${userId}`;
@@ -637,12 +651,75 @@ export class ReleaseRadarService {
     }
   }
 
+  startBackgroundScan(options?: {
+    windowDays?: number;
+    artistLimit?: number;
+    pushToTargets?: boolean;
+    notify?: boolean;
+  }): ReleaseRadarRunDto {
+    const cfg = this.getConfig();
+    const nowMs = Date.now();
+    const windowDays =
+      typeof options?.windowDays === 'number'
+        ? Math.max(7, Math.min(90, Math.round(options.windowDays)))
+        : cfg.windowDays;
+    const runId = `radar_${crypto.randomBytes(8).toString('hex')}`;
+    const user = getCurrentUser();
+
+    this.ctx.db
+      .insert(releaseRadarRuns)
+      .values({
+        id: runId,
+        userId: user.id,
+        status: 'RUNNING',
+        progressMessage: '正在拉取关注歌手列表...',
+        errorMessage: null,
+        scannedAt: nowMs,
+        windowDays,
+        scannedArtists: 0,
+        releaseCount: 0,
+        trackCount: 0,
+        tracksJson: '[]',
+        pushedTargetsJson: '[]',
+        notified: false,
+        summary: '后台正在扫描新发行...',
+      })
+      .run();
+
+    void Promise.resolve().then(() =>
+      runWithUserContext(user, async () => {
+        try {
+          await this.scanNewReleases({ ...options, existingRunId: runId, nowMs });
+        } catch (err) {
+          this.ctx.db
+            .update(releaseRadarRuns)
+            .set({
+              status: 'FAILED',
+              errorMessage: err instanceof Error ? err.message : String(err),
+              progressMessage: null,
+              summary: '新歌扫描失败',
+            })
+            .where(eq(releaseRadarRuns.id, runId))
+            .run();
+        }
+      }),
+    );
+
+    const row = this.ctx.db
+      .select()
+      .from(releaseRadarRuns)
+      .where(eq(releaseRadarRuns.id, runId))
+      .get()!;
+    return this.mapRunRow(row);
+  }
+
   async scanNewReleases(options?: {
     windowDays?: number;
     artistLimit?: number;
     pushToTargets?: boolean;
     notify?: boolean;
     nowMs?: number;
+    existingRunId?: string;
   }): Promise<ReleaseRadarRunDto> {
     const cfg = this.getConfig();
     const nowMs = options?.nowMs ?? Date.now();
@@ -658,12 +735,28 @@ export class ReleaseRadarService {
 
     const affinity = this.dailyDiscoveryService.computeArtistAffinities(artistLimit + 10);
     const seedArtists = affinity.artists.filter((a) => !a.blocked).slice(0, artistLimit);
+    const runId = options?.existingRunId || `radar_${crypto.randomBytes(8).toString('hex')}`;
+
+    const updateProgress = (msg: string, scannedCount?: number) => {
+      if (!options?.existingRunId) return;
+      this.ctx.db
+        .update(releaseRadarRuns)
+        .set({
+          progressMessage: msg,
+          ...(scannedCount !== undefined ? { scannedArtists: scannedCount } : {}),
+        })
+        .where(eq(releaseRadarRuns.id, runId))
+        .run();
+    };
+
+    updateProgress(`正在扫描 ${seedArtists.length} 位关注歌手的新发行...`, 0);
 
     const hasQQTarget = cfg.targets.some((t) => t.platform === 'qqmusic');
     const collected: Array<{ raw: RawNewReleaseTrack; seedArtist: string }> = [];
 
     // Controlled concurrency (4 workers) so scanning 30 artists finishes quickly without rate limits
     const queue = [...seedArtists];
+    let completedArtists = 0;
     const workers = Array.from({ length: Math.min(4, Math.max(1, queue.length)) }, async () => {
       while (queue.length > 0) {
         const artist = queue.shift();
@@ -683,6 +776,13 @@ export class ReleaseRadarService {
         }
         for (const h of hits) {
           collected.push({ raw: h, seedArtist: artist.name });
+        }
+        completedArtists++;
+        if (completedArtists % 3 === 0 || completedArtists === seedArtists.length) {
+          updateProgress(
+            `已扫描 ${completedArtists} / ${seedArtists.length} 位歌手（发现 ${collected.length} 首候选）`,
+            completedArtists,
+          );
         }
       }
     });
@@ -755,7 +855,6 @@ export class ReleaseRadarService {
       tracks.map((t) => `${normalizeArtistKey(t.seedArtist)}::${normalizeDiscoveryToken(t.album)}`),
     );
 
-    const runId = `radar_${crypto.randomBytes(8).toString('hex')}`;
     const pushedTargets: DailyDiscoveryPushResultDto[] = [];
 
     // Optional push to configured targets (only tracks not already in library, or all if none excluded)
@@ -803,6 +902,9 @@ export class ReleaseRadarService {
 
     const runDto: ReleaseRadarRunDto = {
       id: runId,
+      status: 'COMPLETED',
+      progressMessage: null,
+      errorMessage: null,
       scannedAt: nowMs,
       windowDays,
       scannedArtists: seedArtists.length,
@@ -814,22 +916,44 @@ export class ReleaseRadarService {
       summary,
     };
 
-    this.ctx.db
-      .insert(releaseRadarRuns)
-      .values({
-        id: runDto.id,
-        userId: getCurrentUserId(),
-        scannedAt: runDto.scannedAt,
-        windowDays: runDto.windowDays,
-        scannedArtists: runDto.scannedArtists,
-        releaseCount: runDto.releaseCount,
-        trackCount: runDto.trackCount,
-        tracksJson: JSON.stringify(runDto.tracks),
-        pushedTargetsJson: JSON.stringify(runDto.pushedTargets),
-        notified: runDto.notified,
-        summary: runDto.summary,
-      })
-      .run();
+    if (options?.existingRunId) {
+      this.ctx.db
+        .update(releaseRadarRuns)
+        .set({
+          status: 'COMPLETED',
+          progressMessage: null,
+          errorMessage: null,
+          scannedArtists: runDto.scannedArtists,
+          releaseCount: runDto.releaseCount,
+          trackCount: runDto.trackCount,
+          tracksJson: JSON.stringify(runDto.tracks),
+          pushedTargetsJson: JSON.stringify(runDto.pushedTargets),
+          notified: runDto.notified,
+          summary: runDto.summary,
+        })
+        .where(eq(releaseRadarRuns.id, runId))
+        .run();
+    } else {
+      this.ctx.db
+        .insert(releaseRadarRuns)
+        .values({
+          id: runDto.id,
+          userId: getCurrentUserId(),
+          status: 'COMPLETED',
+          progressMessage: null,
+          errorMessage: null,
+          scannedAt: runDto.scannedAt,
+          windowDays: runDto.windowDays,
+          scannedArtists: runDto.scannedArtists,
+          releaseCount: runDto.releaseCount,
+          trackCount: runDto.trackCount,
+          tracksJson: JSON.stringify(runDto.tracks),
+          pushedTargetsJson: JSON.stringify(runDto.pushedTargets),
+          notified: runDto.notified,
+          summary: runDto.summary,
+        })
+        .run();
+    }
 
     this.saveConfig({ ...cfg, lastScanAt: nowMs });
     return runDto;
@@ -987,6 +1111,10 @@ export class ReleaseRadarService {
   private mapRunRow(row: typeof releaseRadarRuns.$inferSelect): ReleaseRadarRunDto {
     return {
       id: row.id,
+      status:
+        row.status === 'RUNNING' || row.status === 'FAILED' ? row.status : 'COMPLETED',
+      progressMessage: row.progressMessage ?? null,
+      errorMessage: row.errorMessage ?? null,
       scannedAt: row.scannedAt,
       windowDays: row.windowDays,
       scannedArtists: row.scannedArtists,
@@ -997,6 +1125,14 @@ export class ReleaseRadarService {
       notified: Boolean(row.notified),
       summary: row.summary,
     };
+  }
+
+  deleteRun(runId: string): boolean {
+    const res = this.ctx.db
+      .delete(releaseRadarRuns)
+      .where(and(eq(releaseRadarRuns.id, runId), eq(releaseRadarRuns.userId, getCurrentUserId())))
+      .run();
+    return res.changes > 0;
   }
 
   getLatest(limit = 10): { latest: ReleaseRadarRunDto | null; history: ReleaseRadarRunDto[] } {

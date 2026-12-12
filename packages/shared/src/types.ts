@@ -424,6 +424,8 @@ export interface DeadTrackScanRecord {
   deadFoundCount: number;
   newDeadCount: number;
   recoveredCount: number;
+  duplicateTracksFound?: number;
+  upgradeFindingsCount?: number;
   errorMessage: string | null;
 }
 
@@ -1738,6 +1740,9 @@ export interface ReleaseRadarTrackDto {
 
 export interface ReleaseRadarRunDto {
   id: string;
+  status?: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  progressMessage?: string | null;
+  errorMessage?: string | null;
   scannedAt: number;
   windowDays: number;
   scannedArtists: number;
@@ -1813,6 +1818,11 @@ export interface VersionUpgradeFindingDto {
 }
 
 export interface VersionUpgradeScanResultDto {
+  id?: string;
+  trigger?: 'MANUAL' | 'SCHEDULED';
+  status?: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  progressMessage?: string | null;
+  errorMessage?: string | null;
   accountId: string;
   platform: Platform;
   accountName: string;
@@ -1822,4 +1832,5 @@ export interface VersionUpgradeScanResultDto {
   totalTracks: number;
   findings: VersionUpgradeFindingDto[];
   scannedAt: number;
+  finishedAt?: number | null;
 }

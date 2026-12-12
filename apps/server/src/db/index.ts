@@ -368,6 +368,10 @@ CREATE INDEX IF NOT EXISTS idx_ai_curated_playlists_created
 
 CREATE TABLE IF NOT EXISTS release_radar_runs (
   id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
+  status TEXT NOT NULL DEFAULT 'COMPLETED',
+  progress_message TEXT,
+  error_message TEXT,
   scanned_at INTEGER NOT NULL,
   window_days INTEGER NOT NULL DEFAULT 30,
   scanned_artists INTEGER NOT NULL DEFAULT 0,
@@ -378,6 +382,28 @@ CREATE TABLE IF NOT EXISTS release_radar_runs (
   notified INTEGER NOT NULL DEFAULT 0,
   summary TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS playlist_upgrade_runs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL DEFAULT 'default',
+  trigger TEXT NOT NULL DEFAULT 'MANUAL',
+  status TEXT NOT NULL DEFAULT 'COMPLETED',
+  progress_message TEXT,
+  error_message TEXT,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  playlist_id TEXT NOT NULL,
+  playlist_name TEXT NOT NULL,
+  scanned_count INTEGER NOT NULL DEFAULT 0,
+  total_tracks INTEGER NOT NULL DEFAULT 0,
+  finding_count INTEGER NOT NULL DEFAULT 0,
+  findings_json TEXT NOT NULL DEFAULT '[]',
+  scanned_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_playlist_upgrade_runs_user_time
+  ON playlist_upgrade_runs(user_id, scanned_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_release_radar_runs_scanned
   ON release_radar_runs(scanned_at DESC);
@@ -535,6 +561,7 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
     'daily_discovery_runs',
     'ai_curated_playlists',
     'release_radar_runs',
+    'playlist_upgrade_runs',
   ];
   for (const table of userScopedTables) {
     const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -542,6 +569,22 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
       sqlite.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'`);
     }
     sqlite.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_user_id ON ${table}(user_id)`);
+  }
+
+  const radarCols = sqlite
+    .prepare('PRAGMA table_info(release_radar_runs)')
+    .all() as Array<{ name: string }>;
+  if (radarCols.length > 0) {
+    const radarColNames = new Set(radarCols.map((c) => c.name));
+    if (!radarColNames.has('status')) {
+      sqlite.exec("ALTER TABLE release_radar_runs ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'");
+    }
+    if (!radarColNames.has('progress_message')) {
+      sqlite.exec('ALTER TABLE release_radar_runs ADD COLUMN progress_message TEXT');
+    }
+    if (!radarColNames.has('error_message')) {
+      sqlite.exec('ALTER TABLE release_radar_runs ADD COLUMN error_message TEXT');
+    }
   }
 
   const db = drizzle(sqlite, { schema });

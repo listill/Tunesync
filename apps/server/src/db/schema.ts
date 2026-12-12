@@ -356,6 +356,9 @@ export const aiCuratedPlaylists = sqliteTable('ai_curated_playlists', {
 export const releaseRadarRuns = sqliteTable('release_radar_runs', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().default('default'),
+  status: text('status').notNull().default('COMPLETED'), // 'RUNNING' | 'COMPLETED' | 'FAILED'
+  progressMessage: text('progress_message'),
+  errorMessage: text('error_message'),
   scannedAt: integer('scanned_at').notNull(),
   windowDays: integer('window_days').notNull().default(30),
   scannedArtists: integer('scanned_artists').notNull().default(0),
@@ -365,4 +368,24 @@ export const releaseRadarRuns = sqliteTable('release_radar_runs', {
   pushedTargetsJson: text('pushed_targets_json').notNull().default('[]'),
   notified: integer('notified', { mode: 'boolean' }).notNull().default(false),
   summary: text('summary').notNull().default(''),
+});
+
+export const playlistUpgradeRuns = sqliteTable('playlist_upgrade_runs', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().default('default'),
+  trigger: text('trigger').notNull().default('MANUAL'), // 'MANUAL' | 'SCHEDULED'
+  status: text('status').notNull().default('COMPLETED'), // 'RUNNING' | 'COMPLETED' | 'FAILED'
+  progressMessage: text('progress_message'),
+  errorMessage: text('error_message'),
+  accountId: text('account_id').notNull(),
+  platform: text('platform').notNull(),
+  accountName: text('account_name').notNull(),
+  playlistId: text('playlist_id').notNull(),
+  playlistName: text('playlist_name').notNull(),
+  scannedCount: integer('scanned_count').notNull().default(0),
+  totalTracks: integer('total_tracks').notNull().default(0),
+  findingCount: integer('finding_count').notNull().default(0),
+  findingsJson: text('findings_json').notNull().default('[]'),
+  scannedAt: integer('scanned_at').notNull(),
+  finishedAt: integer('finished_at'),
 });

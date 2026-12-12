@@ -124,6 +124,9 @@ const DEFAULT_SETTINGS: DeadTrackMonitorSettings = {
   dayOfWeek: 0,
   scanScope: 'RULE_PLAYLISTS',
   notifyOnNewDeadTracks: true,
+  enableDeadTrackScan: true,
+  enableDuplicateScan: false,
+  enableVersionUpgradeScan: false,
 };
 
 const BASE_MINUTE_VALUES = ['00', '15', '30', '45'];
@@ -1739,6 +1742,44 @@ export function DeadTracksPage({
                   </div>
                 </div>
 
+                {/* Scheduled Audit Modules */}
+                <section className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
+                    <ShieldAlert className="size-3.5 text-blue-600 dark:text-blue-400" />
+                    {t('deadTracks.auditModulesTitle')}
+                  </div>
+                  <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3.5">
+                    <ToggleRow
+                      checked={settingsForm.enableDeadTrackScan !== false}
+                      onChange={(enableDeadTrackScan) =>
+                        updateSettings({ enableDeadTrackScan })
+                      }
+                      label={t('deadTracks.moduleDeadTrackLabel')}
+                      description={t('deadTracks.moduleDeadTrackDesc')}
+                    />
+                    <div className="pt-3 border-t border-slate-100 dark:border-zinc-800">
+                      <ToggleRow
+                        checked={Boolean(settingsForm.enableDuplicateScan)}
+                        onChange={(enableDuplicateScan) =>
+                          updateSettings({ enableDuplicateScan })
+                        }
+                        label={t('deadTracks.moduleDuplicateLabel')}
+                        description={t('deadTracks.moduleDuplicateDesc')}
+                      />
+                    </div>
+                    <div className="pt-3 border-t border-slate-100 dark:border-zinc-800">
+                      <ToggleRow
+                        checked={Boolean(settingsForm.enableVersionUpgradeScan)}
+                        onChange={(enableVersionUpgradeScan) =>
+                          updateSettings({ enableVersionUpgradeScan })
+                        }
+                        label={t('deadTracks.moduleUpgradeLabel')}
+                        description={t('deadTracks.moduleUpgradeDesc')}
+                      />
+                    </div>
+                  </div>
+                </section>
+
                 {/* Frequency Selector Cards */}
                 <section className="space-y-3">
                   <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-slate-700 dark:text-zinc-300">
@@ -1990,6 +2031,16 @@ export function DeadTracksPage({
                         {rec.recoveredCount > 0 && (
                           <Pill tone="info" mono>
                             {t('deadTracks.recovered2', { recRecoveredCount: rec.recoveredCount })}
+                          </Pill>
+                        )}
+                        {(rec.duplicateTracksFound ?? 0) > 0 && (
+                          <Pill tone="warning" mono>
+                            {t('deadTracks.historyDupes', { count: rec.duplicateTracksFound ?? 0 })}
+                          </Pill>
+                        )}
+                        {(rec.upgradeFindingsCount ?? 0) > 0 && (
+                          <Pill tone="success" mono>
+                            {t('deadTracks.historyUpgrades', { count: rec.upgradeFindingsCount ?? 0 })}
                           </Pill>
                         )}
                       </div>

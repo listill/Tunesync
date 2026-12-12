@@ -1670,6 +1670,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     }),
+  startReleaseRadarScan: (body?: {
+    windowDays?: number;
+    artistLimit?: number;
+    pushToTargets?: boolean;
+    notify?: boolean;
+  }) =>
+    request<ReleaseRadarRunDto>('/api/release-radar/scan', {
+      method: 'POST',
+      body: JSON.stringify({ ...(body ?? {}), background: true }),
+    }),
+  deleteReleaseRadarRun: (runId: string) =>
+    request<{ ok: boolean }>(`/api/release-radar/runs/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+    }),
   createReleaseRadarTarget: (body: {
     accountId: string;
     name?: string;
@@ -1723,6 +1737,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  listPlaylistUpgradeRuns: (limit = 20) =>
+    request<{ runs: VersionUpgradeScanResultDto[] }>(
+      `/api/playlist-polish/upgrade-runs?limit=${limit}`,
+    ),
+  deletePlaylistUpgradeRun: (runId: string) =>
+    request<{ ok: boolean }>(`/api/playlist-polish/upgrade-runs/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+    }),
   scanPlaylistVersionUpgrades: (body: {
     accountId: string;
     playlistId: string;
@@ -1734,9 +1756,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  startPlaylistVersionUpgradeScan: (body: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    kinds?: VersionUpgradeKind[];
+    maxTracks?: number;
+  }) =>
+    request<VersionUpgradeScanResultDto>('/api/playlist-polish/upgrade-scan', {
+      method: 'POST',
+      body: JSON.stringify({ ...body, background: true }),
+    }),
   applyPlaylistVersionUpgrades: (body: {
     accountId: string;
     playlistId: string;
+    runId?: string;
     replacements: Array<{ oldTrackId: string; newTrackId: string }>;
   }) =>
     request<{ replacedCount: number; skippedCount: number }>('/api/playlist-polish/upgrade-apply', {

@@ -346,5 +346,32 @@ describe('Playlist Polish & Version Upgrade Audit', () => {
     expect(playlists.get('pl-upg')?.map((t) => t.trackId)).toContain('upg-studio');
     expect(playlists.get('pl-upg')?.map((t) => t.trackId)).not.toContain('cur-comp');
     expect(playlists.get('pl-upg')?.map((t) => t.trackId)).not.toContain('cur-live');
+
+    // 3. Background persisted upgrade scan returns 202 immediately and completes in DB
+    const bgRes = await bundle.app.inject({
+      method: 'POST',
+      url: '/api/playlist-polish/upgrade-scan',
+      payload: { accountId: 'acc-1', playlistId: 'pl-upg', background: true },
+    });
+    expect(bgRes.statusCode).toBe(202);
+    const bgRunId = bgRes.json().id;
+    expect(bgRunId).toBeTruthy();
+
+    let completedRun: { id: string; status: string; findings: unknown[] } | undefined;
+    for (let i = 0; i < 25; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const listRes = await bundle.app.inject({
+        method: 'GET',
+        url: '/api/playlist-polish/upgrade-runs',
+      });
+      expect(listRes.statusCode).toBe(200);
+      const found = listRes.json().runs.find((r: { id: string }) => r.id === bgRunId);
+      if (found && found.status === 'COMPLETED') {
+        completedRun = found;
+        break;
+      }
+    }
+    expect(completedRun).toBeDefined();
+    expect(completedRun!.findings).toHaveLength(1); // only cur-std -> upg-remaster remains
   });
 });
