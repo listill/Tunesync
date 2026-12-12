@@ -1684,6 +1684,19 @@ export const api = {
     request<{ ok: boolean }>(`/api/release-radar/runs/${encodeURIComponent(runId)}`, {
       method: 'DELETE',
     }),
+  deleteReleaseRadarTrack: (runId: string, trackId: string) =>
+    request<ReleaseRadarRunDto>(
+      `/api/release-radar/runs/${encodeURIComponent(runId)}/tracks/${encodeURIComponent(trackId)}`,
+      { method: 'DELETE' },
+    ),
+  removeReleaseRadarArtistFromRun: (runId: string, artistName: string) =>
+    request<ReleaseRadarRunDto>(
+      `/api/release-radar/runs/${encodeURIComponent(runId)}/block-artist`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ artistName }),
+      },
+    ),
   createReleaseRadarTarget: (body: {
     accountId: string;
     name?: string;

@@ -3302,5 +3302,12 @@
   "playlistPolish.upgradeHistoryLabel": "后台巡检记录",
   "playlistPolish.runningTag": "巡检中",
   "playlistPolish.backgroundRunningHint": "任务在服务端后台持续运行，刷新页面或切换菜单均不受影响。",
-  "releaseRadar.scanStarted": "新歌雷达扫描已在后台启动"
+  "releaseRadar.scanStarted": "新歌雷达扫描已在后台启动",
+  "releaseRadar.runDeleted": "已删除该条新歌雷达记录",
+  "releaseRadar.trackDeleted": "已移除「{{title}}」",
+  "releaseRadar.artistBlocked": "已屏蔽歌手「{{artist}}」并移除其条目",
+  "releaseRadar.blockArtistBtn": "屏蔽歌手「{{artist}}」",
+  "releaseRadar.deleteTrackBtn": "从列表移除",
+  "releaseRadar.pinnedArtistBadge": "置顶关注",
+  "releaseRadar.artistDepthBadge": "曲库 {{count}} 首"
 }

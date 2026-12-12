@@ -3302,5 +3302,12 @@
   "playlistPolish.upgradeHistoryLabel": "Scan History",
   "playlistPolish.runningTag": "Running",
   "playlistPolish.backgroundRunningHint": "Running in the background on the server. Refreshing or switching pages will not interrupt it.",
-  "releaseRadar.scanStarted": "Release Radar scan started in background"
+  "releaseRadar.scanStarted": "Release Radar scan started in background",
+  "releaseRadar.runDeleted": "Release Radar record deleted",
+  "releaseRadar.trackDeleted": "Removed \"{{title}}\"",
+  "releaseRadar.artistBlocked": "Blocked artist \"{{artist}}\" and removed their tracks",
+  "releaseRadar.blockArtistBtn": "Block artist \"{{artist}}\"",
+  "releaseRadar.deleteTrackBtn": "Remove track",
+  "releaseRadar.pinnedArtistBadge": "Pinned",
+  "releaseRadar.artistDepthBadge": "{{count}} in library"
 }

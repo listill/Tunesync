@@ -1733,6 +1733,8 @@ export interface ReleaseRadarTrackDto {
   coverUrl?: string | null;
   previewUrl?: string | null;
   seedArtist: string;
+  seedArtistTrackCount?: number;
+  seedArtistPinned?: boolean;
   inLibrary: boolean;
   platformLinks: Partial<Record<Platform, DailyDiscoveryTrackLinkDto>>;
   savedToPlaylists: DailyDiscoverySavedRecordDto[];

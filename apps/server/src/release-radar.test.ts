@@ -192,9 +192,11 @@ describe('Release Radar feature', () => {
       .run();
 
     const seedTracks = [
-      { id: 't1', title: 'Existing Hit', artist: 'Taylor Swift' },
-      { id: 't2', title: 'Blank Space', artist: 'Taylor Swift' },
-      { id: 't3', title: 'Style', artist: 'Taylor Swift' },
+      { id: 't1', title: 'Existing Hit', artist: 'Taylor Swift', album: '1989' },
+      { id: 't2', title: 'Blank Space', artist: 'Taylor Swift', album: '1989' },
+      { id: 't3', title: 'Fresh Collected', artist: 'Taylor Swift', album: 'New Horizon' },
+      // 1-song artist must be excluded by commitment gate
+      { id: 't4', title: 'One Hit Viral', artist: 'OneHitSinger', album: 'Viral' },
     ];
     for (const st of seedTracks) {
       const cacheKey = `spotify:${st.id}`;
@@ -206,7 +208,7 @@ describe('Release Radar feature', () => {
           trackId: st.id,
           title: st.title,
           artistsJson: JSON.stringify([st.artist]),
-          album: '1989',
+          album: st.album,
           durationMs: 210_000,
           versionType: 'STUDIO',
           versionConfidence: 0.95,
@@ -263,6 +265,24 @@ describe('Release Radar feature', () => {
                 release_date: oldDate,
                 cover_medium: 'https://img.example/old.jpg',
               },
+              {
+                id: 9004,
+                title: 'Big Movie Original Motion Picture Soundtrack',
+                record_type: 'album',
+                release_date: recentDate,
+              },
+              {
+                id: 9005,
+                title: 'Summer Festival Live At Stadium',
+                record_type: 'album',
+                release_date: recentDate,
+              },
+              {
+                id: 9006,
+                title: 'Shared Drama Album',
+                record_type: 'album',
+                release_date: recentDate,
+              },
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -291,11 +311,44 @@ describe('Release Radar feature', () => {
                 artist: { name: 'Taylor Swift' },
               },
               {
+                id: 50004,
+                title: 'Fresh Collected',
+                duration: 205,
+                isrc: 'USNEW0000004',
+                link: 'https://www.deezer.com/track/50004',
+                artist: { name: 'Taylor Swift' },
+              },
+              {
+                id: 50005,
+                title: 'Midnight Echo (Live)',
+                duration: 220,
+                artist: { name: 'Taylor Swift' },
+              },
+              {
+                id: 50006,
+                title: 'Blank Space - 2026 Remaster',
+                duration: 210,
+                artist: { name: 'Taylor Swift' },
+              },
+              {
                 id: 50003,
                 title: 'Midnight Echo (Instrumental)',
                 duration: 210,
                 artist: { name: 'Taylor Swift' },
               },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('api.deezer.com/album/9006/tracks')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 60001, title: 'Guest Song', duration: 200, artist: { name: 'Taylor Swift' } },
+              { id: 60002, title: 'Random A', duration: 200, artist: { name: 'Random Singer A' } },
+              { id: 60003, title: 'Random B', duration: 200, artist: { name: 'Random Singer B' } },
+              { id: 60004, title: 'Random C', duration: 200, artist: { name: 'Random Singer C' } },
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -356,15 +409,18 @@ describe('Release Radar feature', () => {
     });
     expect(scanRes.statusCode).toBe(200);
     const run = scanRes.json();
-    // Should exclude Ancient Album (120d ago), exclude Instrumental, dedup Single Midnight Echo into Album
+    // Should exclude: Ancient Album, OST, Live album, Shared compilation (<60% ownership),
+    // Instrumental, Live track, Remaster track, and old-song reissue (Existing Hit from 1989);
+    // Should exclude 1-song artist OneHitSinger (scannedArtists === 1)
+    expect(run.scannedArtists).toBe(1);
     expect(run.trackCount).toBe(2);
     const midnight = run.tracks.find((t: { title: string }) => t.title === 'Midnight Echo');
-    const existing = run.tracks.find((t: { title: string }) => t.title === 'Existing Hit');
+    const freshCollected = run.tracks.find((t: { title: string }) => t.title === 'Fresh Collected');
     expect(midnight).toBeDefined();
     expect(midnight.releaseType).toBe('album');
     expect(midnight.inLibrary).toBe(false);
-    expect(existing).toBeDefined();
-    expect(existing.inLibrary).toBe(true);
+    expect(freshCollected).toBeDefined();
+    expect(freshCollected.inLibrary).toBe(true);
 
     // Pushed to target playlist (only uncollected track pushed; inLibrary track skipped)
     expect(run.pushedTargets).toHaveLength(1);
@@ -397,5 +453,25 @@ describe('Release Radar feature', () => {
       .json()
       .latest.tracks.find((t: { id: string }) => t.id === midnight.id);
     expect(persistedMidnight.savedToPlaylists).toHaveLength(1);
+
+    // 6. Delete individual track from radar run, then delete the run
+    const delTrackRes = await bundle.app.inject({
+      method: 'DELETE',
+      url: `/api/release-radar/runs/${encodeURIComponent(run.id)}/tracks/${encodeURIComponent(midnight.id)}`,
+    });
+    expect(delTrackRes.statusCode).toBe(200);
+    expect(delTrackRes.json().trackCount).toBe(1);
+
+    const delRunRes = await bundle.app.inject({
+      method: 'DELETE',
+      url: `/api/release-radar/runs/${encodeURIComponent(run.id)}`,
+    });
+    expect(delRunRes.statusCode).toBe(200);
+
+    const afterDelLatest = await bundle.app.inject({
+      method: 'GET',
+      url: '/api/release-radar/latest',
+    });
+    expect(afterDelLatest.json().latest).toBeNull();
   });
 });

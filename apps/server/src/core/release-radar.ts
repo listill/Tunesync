@@ -29,7 +29,7 @@ import {
   releaseRadarRuns,
   type DbContext,
 } from '../db/index.js';
-import { classifyTrackByRules, toSimplifiedChinese } from './classifier/rules.js';
+import { classifyTrackByRules, cleanTrackTitle, toSimplifiedChinese } from './classifier/rules.js';
 import {
   DailyDiscoveryError,
   DailyDiscoveryService,
@@ -38,7 +38,13 @@ import {
   normalizeArtistKey,
   normalizeDiscoveryToken,
 } from './daily-discovery.js';
-import { hasCjkChars, matchTrackAcrossPlatforms } from './matcher.js';
+import { buildLibraryIndex } from './library.js';
+import {
+  artistSimilarity,
+  getArtistAliases,
+  hasCjkChars,
+  matchTrackAcrossPlatforms,
+} from './matcher.js';
 import { dispatchNotification } from './notifier.js';
 import { prematchFreeMetadata } from './prematch.js';
 import type { SyncService } from './sync-engine.js';
@@ -110,6 +116,38 @@ function normalizeReleaseType(raw?: string | null, trackCount?: number): Release
   return 'album';
 }
 
+const EXCLUDED_RADAR_ALBUM_RE =
+  /(原声带|原聲帶|影视原声|影視原聲|电影原声|電影原聲|电视剧|電視劇|网剧|網劇|动漫原声|動漫原聲|游戏原声|遊戲原聲|精选|精選|合辑|合輯|金曲|珍藏|全记录|全記錄|群星|音综|音綜|综艺|綜藝|我是歌手|歌手\s*20\d{2}|声生不息|聲生不息|天赐的声音|天賜的聲音|时光音乐会|時光音樂會|乐队的夏天|樂隊的夏天|中国好声音|中國好聲音|我们的歌|我們的歌|披荆斩棘|乘风破浪|跨年演唱会|跨年晚会|春晚|演唱会|演唱會|巡回|巡迴|音乐节|音樂節|音乐会|音樂會|现场|現場|重制|重製|重录|重錄|纪念版|紀念版|周年版|週年版|典藏版|不插电|不插電|精选集|精選集|soundtrack|original\s+(?:motion\s+picture|television|series|game|drama)\s+soundtrack|\bo\.?s\.?t\.?\b|various\s+artists|compilation|\bcompile\b|greatest\s+hits|best\s+of|the\s+very\s+best|anthology|essential\s+collection|ultimate\s+collection|singles\s+collection|top\s+hits|hits\s+collection|now\s+that'?s\s+what\s+i\s+call|live\s+at|live\s+in|live\s+from|in\s+concert|world\s+tour|mtv\s+unplugged|\bunplugged\b|tiny\s+desk|first\s+take|remaster(?:ed)?|re-?recorded|taylor'?s\s+version|anniversary|deluxe\s+edition|expanded\s+edition|reissue)/i;
+
+const EXCLUDED_RADAR_TRACK_RE =
+  /(伴奏|卡拉\s*ok|消音|和声伴奏|试听版|铃声|翻唱|重制|重製|重录|重錄|重新编曲|纪念版|紀念版|周年版|週年版|典藏版|不插电|不插電|现场|現場|演唱会|演唱會|dj版|慢摇|串烧|20\d{2}\s*版|karaoke|backing\s*track|instrumental|off\s*vocal|sped\s*up|slowed|reverb|8d|ringtone|remaster(?:ed)?|re-?recorded|taylor'?s\s+version|anniversary|deluxe|reissue|unplugged|acoustic|\blive\b|\bdemo\b|\bremix\b|\bcover\b|\bintro\b|\boutro\b|\binterlude\b|\bskit\b)/i;
+
+const GENERIC_COLLECTIVE_ARTIST_RE =
+  /^(群星|华语群星|華語群星|群星合唱|未知歌手|影视原声|影視原聲|various\s+artists|various|soundtrack|original\s+soundtrack|ost|unknown\s+artist)$/i;
+
+function isExcludedRadarAlbum(albumName: string | undefined | null, albumType?: string | null): boolean {
+  const hay = `${albumName ?? ''} ${albumType ?? ''}`.trim();
+  if (!hay) return false;
+  return EXCLUDED_RADAR_ALBUM_RE.test(hay);
+}
+
+function isArtistMatchingSeed(candidateArtists: string[], seedArtist: string): boolean {
+  const seedKey = normalizeArtistKey(seedArtist);
+  if (!seedKey) return false;
+  const seedAliases = new Set(getArtistAliases(seedArtist).map(normalizeArtistKey).filter(Boolean));
+  seedAliases.add(seedKey);
+
+  for (const a of candidateArtists) {
+    const aKey = normalizeArtistKey(a);
+    if (!aKey) continue;
+    if (seedAliases.has(aKey)) return true;
+    const candAliases = getArtistAliases(a).map(normalizeArtistKey);
+    if (candAliases.some((ca) => seedAliases.has(ca))) return true;
+    if (artistSimilarity([a], [seedArtist]) >= 0.85) return true;
+  }
+  return false;
+}
+
 function isJunkNewReleaseTrack(track: RawNewReleaseTrack): boolean {
   const combined = `${track.title} ${track.subtitle ?? ''} ${track.album}`;
   const cls = classifyTrackByRules({
@@ -121,15 +159,10 @@ function isJunkNewReleaseTrack(track: RawNewReleaseTrack): boolean {
     album: track.album,
     durationMs: track.durationMs,
   });
-  if (cls.versionType === 'INSTRUMENTAL') return true;
-  if (
-    /伴奏|卡拉OK|消音|karaoke|backing\s*track|dj版|慢摇|串烧|sped\s*up|slowed|reverb|8d|ringtone|铃声|和声伴奏|试听版|翻唱/i.test(
-      combined,
-    )
-  ) {
-    return true;
-  }
-  if (track.durationMs && track.durationMs < 55_000) return true;
+  // Strict "New Studio Song" gate: reject LIVE, REMIX, INSTRUMENTAL, ACOUSTIC
+  if (cls.versionType !== 'STUDIO') return true;
+  if (EXCLUDED_RADAR_TRACK_RE.test(combined)) return true;
+  if (track.durationMs && (track.durationMs < 60_000 || track.durationMs > 9 * 60_000)) return true;
   return false;
 }
 
@@ -384,7 +417,7 @@ export class ReleaseRadarService {
     cutoffMs: number,
     nowMs: number,
   ): Promise<RawNewReleaseTrack[]> {
-    const cacheKey = `radar:qq:v1:${normalizeArtistKey(artistName)}`;
+    const cacheKey = `radar:qq:v2:${normalizeArtistKey(artistName)}`;
     const cached = this.readCache<RawNewReleaseTrack[]>(cacheKey);
     if (cached) {
       return cached.filter((t) => {
@@ -442,7 +475,9 @@ export class ReleaseRadarService {
       const recent90dCutoff = nowMs - 90 * 86_400_000;
       const recentAlbums = albums.filter((a) => {
         const ms = parseReleaseDateMs(a.publishDate);
-        return ms !== null && ms >= recent90dCutoff && ms <= nowMs + 7 * 86_400_000;
+        if (ms === null || ms < recent90dCutoff || ms > nowMs + 7 * 86_400_000) return false;
+        if (isExcludedRadarAlbum(a.albumName, a.albumType)) return false;
+        return true;
       });
 
       const out: RawNewReleaseTrack[] = [];
@@ -496,16 +531,24 @@ export class ReleaseRadarService {
         const releaseType = normalizeReleaseType(alb.albumType, alb.totalNum ?? songList.length);
         const coverUrl = `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`;
 
+        // Personal album integrity check: only keep tracks sung by seedArtist, and reject multi-artist/OST compilations
+        const albumParsedTracks: RawNewReleaseTrack[] = [];
+        let ownedBySeedCount = 0;
+        let validSongCount = 0;
+
         for (const item of songList) {
           const s = item.songInfo;
           const mid = s?.mid?.trim();
           const title = (s?.title || s?.name || '').trim();
           if (!mid || !title) continue;
+          validSongCount++;
           const artists = (s?.singer ?? [])
             .map((a) => a.name?.trim())
             .filter((n): n is string => Boolean(n));
-          if (artists.length === 0) artists.push(artistName);
-          out.push({
+          if (artists.length === 0) continue;
+          if (!isArtistMatchingSeed(artists, artistName)) continue;
+          ownedBySeedCount++;
+          albumParsedTracks.push({
             title,
             ...(s?.subtitle?.trim() ? { subtitle: s.subtitle.trim() } : {}),
             artists,
@@ -525,6 +568,12 @@ export class ReleaseRadarService {
             },
           });
         }
+
+        // If album has >= 4 songs and seedArtist only participates in < 60% of them, it's a compilation/OST -> skip entire album
+        if (validSongCount >= 4 && ownedBySeedCount / validSongCount < 0.6) {
+          continue;
+        }
+        out.push(...albumParsedTracks);
       }
 
       this.writeCache(cacheKey, out);
@@ -542,7 +591,7 @@ export class ReleaseRadarService {
     cutoffMs: number,
     nowMs: number,
   ): Promise<RawNewReleaseTrack[]> {
-    const cacheKey = `radar:dz:v1:${normalizeArtistKey(artistName)}`;
+    const cacheKey = `radar:dz:v2:${normalizeArtistKey(artistName)}`;
     const cached = this.readCache<RawNewReleaseTrack[]>(cacheKey);
     if (cached) {
       return cached.filter((t) => {
@@ -562,9 +611,8 @@ export class ReleaseRadarService {
         data?: Array<{ id?: number | string; name?: string }>;
       };
       const items = searchJson.data ?? [];
-      const targetKey = normalizeArtistKey(artistName);
-      const exact = items.find((i) => normalizeArtistKey(i.name ?? '') === targetKey);
-      const artistId = (exact ?? items[0])?.id;
+      const matchedArtist = items.find((i) => isArtistMatchingSeed([i.name ?? ''], artistName));
+      const artistId = matchedArtist?.id;
       if (!artistId) return [];
 
       const albRes = await fetchWithRetry(
@@ -586,7 +634,10 @@ export class ReleaseRadarService {
       const recent90dCutoff = nowMs - 90 * 86_400_000;
       const recentAlbums = (albJson.data ?? []).filter((a) => {
         const ms = parseReleaseDateMs(a.release_date);
-        return ms !== null && ms >= recent90dCutoff && ms <= nowMs + 7 * 86_400_000;
+        if (ms === null || ms < recent90dCutoff || ms > nowMs + 7 * 86_400_000) return false;
+        if ((a.record_type || '').toLowerCase() === 'compile') return false;
+        if (isExcludedRadarAlbum(a.title, a.record_type)) return false;
+        return true;
       });
 
       const out: RawNewReleaseTrack[] = [];
@@ -614,12 +665,19 @@ export class ReleaseRadarService {
         const releaseDate = alb.release_date.trim().slice(0, 10);
         const coverUrl = alb.cover_medium || alb.cover || undefined;
 
+        const albumParsedTracks: RawNewReleaseTrack[] = [];
+        let ownedBySeedCount = 0;
+        let validSongCount = 0;
+
         for (const s of tracks) {
           const tid = s.id !== undefined && s.id !== null ? String(s.id) : '';
           const title = s.title?.trim() || '';
           if (!tid || !title) continue;
-          const aName = s.artist?.name?.trim() || artistName;
-          out.push({
+          validSongCount++;
+          const aName = s.artist?.name?.trim() || '';
+          if (!aName || !isArtistMatchingSeed([aName], artistName)) continue;
+          ownedBySeedCount++;
+          albumParsedTracks.push({
             title,
             artists: [aName],
             album: alb.title?.trim() || title,
@@ -639,6 +697,11 @@ export class ReleaseRadarService {
             },
           });
         }
+
+        if (validSongCount >= 4 && ownedBySeedCount / validSongCount < 0.6) {
+          continue;
+        }
+        out.push(...albumParsedTracks);
       }
 
       this.writeCache(cacheKey, out);
@@ -733,8 +796,43 @@ export class ReleaseRadarService {
         : cfg.artistLimit;
     const cutoffMs = nowMs - windowDays * 86_400_000;
 
-    const affinity = this.dailyDiscoveryService.computeArtistAffinities(artistLimit + 10);
-    const seedArtists = affinity.artists.filter((a) => !a.blocked).slice(0, artistLimit);
+    const affinity = this.dailyDiscoveryService.computeArtistAffinities(Math.max(80, artistLimit * 2));
+    // Library preference & artist commitment gate: exclude 1-song viral noise and generic collective names
+    const nonBlocked = affinity.artists.filter(
+      (a) => !a.blocked && !GENERIC_COLLECTIVE_ARTIST_RE.test(a.name.trim()),
+    );
+    const strongArtists = nonBlocked.filter(
+      (a) =>
+        a.pinned ||
+        a.trackCount >= 3 ||
+        (a.trackCount >= 2 && (a.starredCount >= 1 || (a.recentTrackCount ?? 0) >= 1)),
+    );
+    const qualifiedArtists =
+      strongArtists.length >= 5
+        ? strongArtists
+        : nonBlocked.filter((a) => a.pinned || a.trackCount >= 2);
+    const seedArtists = qualifiedArtists.slice(0, artistLimit);
+    const artistMetaMap = new Map(
+      seedArtists.map((a) => [normalizeArtistKey(a.name), a]),
+    );
+
+    // Build owned (cleanTitle::artistKey -> Set<normAlbum>) index to reject old-song reissues on different albums
+    const lib = buildLibraryIndex(this.ctx);
+    const ownedAlbumsByTitleArtist = new Map<string, Set<string>>();
+    for (const entry of lib.entries) {
+      const cleanNormTitle = normalizeDiscoveryToken(cleanTrackTitle(entry.dto.title));
+      const normAlb = normalizeDiscoveryToken(entry.dto.album ?? '');
+      if (!cleanNormTitle) continue;
+      for (const a of entry.dto.artists) {
+        const aKey = normalizeArtistKey(a);
+        if (!aKey) continue;
+        const compositeKey = `${cleanNormTitle}::${aKey}`;
+        const set = ownedAlbumsByTitleArtist.get(compositeKey) ?? new Set<string>();
+        if (normAlb) set.add(normAlb);
+        ownedAlbumsByTitleArtist.set(compositeKey, set);
+      }
+    }
+
     const runId = options?.existingRunId || `radar_${crypto.randomBytes(8).toString('hex')}`;
 
     const updateProgress = (msg: string, scannedCount?: number) => {
@@ -788,33 +886,47 @@ export class ReleaseRadarService {
     });
     await Promise.all(workers);
 
-    // Filter release types, junk tracks, and deduplicate (prefer album over single when same track appears in both)
+    // Filter release types, junk/non-new tracks, old-song reissues, and deduplicate (prefer album over single)
     const dedupMap = new Map<string, ReleaseRadarTrackDto>();
     const typePriority: Record<ReleaseRadarType, number> = { album: 3, ep: 2, single: 1 };
 
     for (const { raw, seedArtist } of collected) {
       if (raw.releaseType === 'single' && !cfg.includeSingles) continue;
       if ((raw.releaseType === 'album' || raw.releaseType === 'ep') && !cfg.includeAlbums) continue;
+      if (isExcludedRadarAlbum(raw.album)) continue;
+      if (!isArtistMatchingSeed(raw.artists, seedArtist)) continue;
       if (isJunkNewReleaseTrack(raw)) continue;
 
       const primaryArtist = raw.artists[0] ?? seedArtist;
-      const key = makeDiscoveryTrackKey(raw.title, primaryArtist);
+      const key = makeDiscoveryTrackKey(cleanTrackTitle(raw.title), primaryArtist);
       if (!key) continue;
 
+      // Check library ownership & reject old-song reissues (same title by same artist already owned on an earlier/different album)
+      const normCleanTitle = normalizeDiscoveryToken(cleanTrackTitle(raw.title));
+      const normCandAlbum = normalizeDiscoveryToken(raw.album);
       let inLibrary = false;
+      let isOldSongReissue = false;
+
       if (raw.isrc && affinity.ownedIsrcs.has(raw.isrc)) {
         inLibrary = true;
-      } else {
-        const normTitle = normalizeDiscoveryToken(raw.title);
-        for (const a of raw.artists) {
-          const aKey = normalizeArtistKey(a);
-          if (affinity.ownedTitleArtistKeys.has(`${normTitle}::${aKey}`)) {
-            inLibrary = true;
+      }
+
+      for (const a of [...raw.artists, seedArtist]) {
+        const aKey = normalizeArtistKey(a);
+        if (!aKey) continue;
+        const ownedAlbums = ownedAlbumsByTitleArtist.get(`${normCleanTitle}::${aKey}`);
+        if (ownedAlbums) {
+          if (normCandAlbum && ownedAlbums.size > 0 && !ownedAlbums.has(normCandAlbum)) {
+            isOldSongReissue = true;
             break;
           }
+          inLibrary = true;
         }
       }
 
+      if (isOldSongReissue) continue;
+
+      const meta = artistMetaMap.get(normalizeArtistKey(seedArtist));
       const existing = dedupMap.get(key);
       if (!existing) {
         dedupMap.set(key, {
@@ -829,6 +941,8 @@ export class ReleaseRadarService {
           coverUrl: raw.coverUrl ?? null,
           previewUrl: raw.previewUrl ?? null,
           seedArtist,
+          seedArtistTrackCount: meta?.trackCount,
+          seedArtistPinned: meta?.pinned,
           inLibrary,
           platformLinks: { ...raw.platformLinks },
           savedToPlaylists: [],
@@ -846,10 +960,40 @@ export class ReleaseRadarService {
       }
     }
 
-    const tracks = Array.from(dedupMap.values()).sort((a, b) => {
+    // Rank by composite score (library artist preference + recency) and cap per-album / per-artist flooding
+    const maxAffinityScore = Math.max(1, ...seedArtists.map((a) => a.affinityScore));
+    const scoreRadarTrack = (tr: ReleaseRadarTrackDto): number => {
+      const meta = artistMetaMap.get(normalizeArtistKey(tr.seedArtist));
+      const affinityNorm = meta ? meta.affinityScore / maxAffinityScore : 0.3;
+      const pinnedBonus = meta?.pinned ? 0.35 : 0;
+      const releaseMs = parseReleaseDateMs(tr.releaseDate) ?? nowMs;
+      const ageDays = Math.max(0, (nowMs - releaseMs) / 86_400_000);
+      const recencyNorm = Math.max(0, 1 - ageDays / Math.max(14, windowDays));
+      return recencyNorm * 0.55 + affinityNorm * 0.45 + pinnedBonus;
+    };
+
+    const sortedCandidates = Array.from(dedupMap.values()).sort((a, b) => {
+      const diff = scoreRadarTrack(b) - scoreRadarTrack(a);
+      if (Math.abs(diff) > 0.001) return diff;
       if (b.releaseDate !== a.releaseDate) return b.releaseDate.localeCompare(a.releaseDate);
       return a.seedArtist.localeCompare(b.seedArtist);
     });
+
+    const MAX_PER_ALBUM = 5;
+    const MAX_PER_ARTIST = 6;
+    const albumCounts = new Map<string, number>();
+    const artistCounts = new Map<string, number>();
+    const tracks: ReleaseRadarTrackDto[] = [];
+    for (const tr of sortedCandidates) {
+      const aKey = normalizeArtistKey(tr.seedArtist);
+      const albKey = `${aKey}::${normalizeDiscoveryToken(tr.album)}`;
+      const aCnt = artistCounts.get(aKey) ?? 0;
+      const albCnt = albumCounts.get(albKey) ?? 0;
+      if (aCnt >= MAX_PER_ARTIST || albCnt >= MAX_PER_ALBUM) continue;
+      artistCounts.set(aKey, aCnt + 1);
+      albumCounts.set(albKey, albCnt + 1);
+      tracks.push(tr);
+    }
 
     const uniqueReleases = new Set(
       tracks.map((t) => `${normalizeArtistKey(t.seedArtist)}::${normalizeDiscoveryToken(t.album)}`),
@@ -1133,6 +1277,72 @@ export class ReleaseRadarService {
       .where(and(eq(releaseRadarRuns.id, runId), eq(releaseRadarRuns.userId, getCurrentUserId())))
       .run();
     return res.changes > 0;
+  }
+
+  deleteTrackFromRun(runId: string, trackId: string): ReleaseRadarRunDto | null {
+    const row = this.ctx.db
+      .select()
+      .from(releaseRadarRuns)
+      .where(and(eq(releaseRadarRuns.id, runId), eq(releaseRadarRuns.userId, getCurrentUserId())))
+      .get();
+    if (!row) return null;
+    const tracks = safeParseJson<ReleaseRadarTrackDto[]>(row.tracksJson, []);
+    const nextTracks = tracks.filter((t) => t.id !== trackId);
+    if (nextTracks.length === tracks.length) return this.mapRunRow(row);
+
+    const uniqueReleases = new Set(
+      nextTracks.map((t) => `${normalizeArtistKey(t.seedArtist)}::${normalizeDiscoveryToken(t.album)}`),
+    );
+    this.ctx.db
+      .update(releaseRadarRuns)
+      .set({
+        tracksJson: JSON.stringify(nextTracks),
+        trackCount: nextTracks.length,
+        releaseCount: uniqueReleases.size,
+      })
+      .where(eq(releaseRadarRuns.id, row.id))
+      .run();
+
+    const updated = this.ctx.db
+      .select()
+      .from(releaseRadarRuns)
+      .where(eq(releaseRadarRuns.id, row.id))
+      .get()!;
+    return this.mapRunRow(updated);
+  }
+
+  removeArtistFromRun(runId: string, artistName: string): ReleaseRadarRunDto | null {
+    const row = this.ctx.db
+      .select()
+      .from(releaseRadarRuns)
+      .where(and(eq(releaseRadarRuns.id, runId), eq(releaseRadarRuns.userId, getCurrentUserId())))
+      .get();
+    if (!row) return null;
+    const tracks = safeParseJson<ReleaseRadarTrackDto[]>(row.tracksJson, []);
+    const nextTracks = tracks.filter(
+      (t) =>
+        !isArtistMatchingSeed([t.seedArtist], artistName) &&
+        !isArtistMatchingSeed(t.artists, artistName),
+    );
+    const uniqueReleases = new Set(
+      nextTracks.map((t) => `${normalizeArtistKey(t.seedArtist)}::${normalizeDiscoveryToken(t.album)}`),
+    );
+    this.ctx.db
+      .update(releaseRadarRuns)
+      .set({
+        tracksJson: JSON.stringify(nextTracks),
+        trackCount: nextTracks.length,
+        releaseCount: uniqueReleases.size,
+      })
+      .where(eq(releaseRadarRuns.id, row.id))
+      .run();
+
+    const updated = this.ctx.db
+      .select()
+      .from(releaseRadarRuns)
+      .where(eq(releaseRadarRuns.id, row.id))
+      .get()!;
+    return this.mapRunRow(updated);
   }
 
   getLatest(limit = 10): { latest: ReleaseRadarRunDto | null; history: ReleaseRadarRunDto[] } {

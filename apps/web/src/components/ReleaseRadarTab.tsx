@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   Bell,
   BookmarkPlus,
   Calendar,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Music2,
   Pause,
+  Pin,
   Play,
   Plus,
   Radio,
@@ -19,6 +21,7 @@ import {
   Save,
   Settings2,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DailyDiscoveryTargetMode,
@@ -230,8 +233,39 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
   const handleDeleteRun = async (runId: string) => {
     try {
       await api.deleteReleaseRadarRun(runId);
-      setHistory((prev) => prev.filter((r) => r.id !== runId));
-      setSelectedRun((prev) => (prev?.id === runId ? null : prev));
+      setHistory((prev) => {
+        const next = prev.filter((r) => r.id !== runId);
+        setSelectedRun((cur) => (cur?.id === runId ? (next[0] ?? null) : cur));
+        return next;
+      });
+      onNotify(t('releaseRadar.runDeleted'));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleDeleteTrack = async (track: ReleaseRadarTrackDto) => {
+    if (!selectedRun) return;
+    try {
+      const updated = await api.deleteReleaseRadarTrack(selectedRun.id, track.id);
+      setSelectedRun(updated);
+      setHistory((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      onNotify(t('releaseRadar.trackDeleted', { title: track.title }));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleBlockSeedArtist = async (track: ReleaseRadarTrackDto) => {
+    if (!selectedRun) return;
+    const artist = track.seedArtist || track.artists[0];
+    if (!artist) return;
+    try {
+      await api.toggleDailyDiscoveryBlockArtist(artist, true);
+      const updated = await api.removeReleaseRadarArtistFromRun(selectedRun.id, artist);
+      setSelectedRun(updated);
+      setHistory((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      onNotify(t('releaseRadar.artistBlocked', { artist }));
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     }
@@ -616,7 +650,7 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
       )}
 
       {/* History selector strip */}
-      {history.length > 1 && (
+      {history.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">
             {t('releaseRadar.historyLabel')}
@@ -624,19 +658,38 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
           {history.map((run) => {
             const active = selectedRun?.id === run.id;
             return (
-              <button
+              <div
                 key={run.id}
-                type="button"
-                onClick={() => setSelectedRun(run)}
                 className={cn(
-                  'px-2.5 py-1 rounded-full text-xs font-medium border transition-colors shrink-0',
+                  'inline-flex items-center rounded-full text-xs font-medium border transition-colors shrink-0',
                   active
                     ? 'bg-blue-600 text-white border-blue-600'
                     : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800',
                 )}
               >
-                {formatDateTime(run.scannedAt)} · {run.trackCount}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRun(run)}
+                  className="pl-2.5 pr-1.5 py-1 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {run.status === 'RUNNING' && <Loader2 className="size-3 animate-spin" />}
+                  <span>
+                    {formatDateTime(run.scannedAt)} · {run.status === 'RUNNING' ? t('playlistPolish.runningTag') : run.trackCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteRun(run.id)}
+                  title={t('common.delete')}
+                  aria-label={t('common.delete')}
+                  className={cn(
+                    'pr-2 pl-0.5 py-1 cursor-pointer opacity-70 hover:opacity-100',
+                    active ? 'text-white' : 'text-slate-400 hover:text-rose-500',
+                  )}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -766,6 +819,16 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
                           </span>
                           {renderReleaseTypeBadge(tr.releaseType)}
                           <Pill tone="neutral">{tr.releaseDate}</Pill>
+                          {tr.seedArtistPinned ? (
+                            <Pill tone="info">
+                              <Pin className="size-3" />
+                              {t('releaseRadar.pinnedArtistBadge')}
+                            </Pill>
+                          ) : tr.seedArtistTrackCount ? (
+                            <Pill tone="neutral">
+                              {t('releaseRadar.artistDepthBadge', { count: tr.seedArtistTrackCount })}
+                            </Pill>
+                          ) : null}
                           {tr.inLibrary && (
                             <Pill tone="success">
                               <Check className="size-3" />
@@ -814,6 +877,26 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
                             : t('releaseRadar.saveBtn')}
                         </Button>
                       )}
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        onClick={() => void handleBlockSeedArtist(tr)}
+                        title={t('releaseRadar.blockArtistBtn', { artist: tr.seedArtist })}
+                        aria-label={t('releaseRadar.blockArtistBtn', { artist: tr.seedArtist })}
+                      >
+                        <Ban className="size-3.5 text-slate-400 hover:text-amber-600" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        onClick={() => void handleDeleteTrack(tr)}
+                        title={t('releaseRadar.deleteTrackBtn')}
+                        aria-label={t('releaseRadar.deleteTrackBtn')}
+                      >
+                        <Trash2 className="size-3.5 text-slate-400 hover:text-rose-500" />
+                      </Button>
                     </div>
                   </div>
                 );

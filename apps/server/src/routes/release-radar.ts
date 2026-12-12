@@ -118,6 +118,23 @@ export function registerReleaseRadarRoutes(
     return { ok: true };
   });
 
+  app.delete('/api/release-radar/runs/:runId/tracks/:trackId', async (req, reply) => {
+    const { runId, trackId } = req.params as { runId: string; trackId: string };
+    const updated = releaseRadarService.deleteTrackFromRun(runId, trackId);
+    if (!updated) return reply.code(404).send({ error: '扫描记录不存在' });
+    return updated;
+  });
+
+  app.post('/api/release-radar/runs/:runId/block-artist', async (req, reply) => {
+    const { runId } = req.params as { runId: string };
+    const body = (req.body as { artistName?: string } | undefined) ?? {};
+    const artistName = body.artistName?.trim();
+    if (!artistName) return reply.code(400).send({ error: '歌手名称不能为空' });
+    const updated = releaseRadarService.removeArtistFromRun(runId, artistName);
+    if (!updated) return reply.code(404).send({ error: '扫描记录不存在' });
+    return updated;
+  });
+
   app.post('/api/release-radar/targets/create-playlist', async (req, reply) => {
     const parsed = CreateRadarTargetSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
