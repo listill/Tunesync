@@ -3284,5 +3284,8 @@
   "household.currentPassword": "当前密码",
   "household.newPassword": "新密码（至少 6 位）",
   "household.updatePasswordBtn": "保存新密码",
-  "household.ownPasswordUpdated": "登录密码已更新"
+  "household.ownPasswordUpdated": "登录密码已更新",
+  "accounts.dragToReorder": "拖拽调整账号顺序（全局下拉列表同步生效）",
+  "accounts.moveUp": "上移",
+  "accounts.moveDown": "下移"
 }

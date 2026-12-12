@@ -22,6 +22,7 @@ export const platformAccounts = sqliteTable('platform_accounts', {
   healthStatus: text('health_status').notNull().default('UNVERIFIED'),
   healthMessage: text('health_message'),
   lastCheckedAt: integer('last_checked_at'),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 });
 

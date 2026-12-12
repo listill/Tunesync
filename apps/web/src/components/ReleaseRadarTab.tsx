@@ -30,7 +30,7 @@ import type {
   ReleaseRadarTrackDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { PlatformBadge, formatDuration } from './Badges';
+import { PlatformBadge, formatDuration, getPlatformLabel } from './Badges';
 import { Button, Card, CardBody, CardHeader, EmptyState, Input, Modal, Pill, Select, cn } from './ui';
 import { useI18n, type TranslationKey } from '../lib/i18n';
 
@@ -76,7 +76,7 @@ const WEEKDAY_OPTIONS: Array<{ value: number; labelKey: TranslationKey }> = [
 ];
 
 export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -564,7 +564,7 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
                   >
                     {writableAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
-                        {acc.displayName} ({acc.platform})
+                        {acc.displayName} · {getPlatformLabel(acc.platform, isEn)}
                       </option>
                     ))}
                   </Select>
@@ -811,7 +811,7 @@ export function ReleaseRadarTab({ accounts, onNotify }: ReleaseRadarTabProps) {
                 >
                   {writableAccounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
-                      {acc.displayName} ({acc.platform})
+                      {acc.displayName} · {getPlatformLabel(acc.platform, isEn)}
                     </option>
                   ))}
                 </Select>

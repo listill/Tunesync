@@ -118,6 +118,7 @@ export function exportBackupData(
       authMode: row.authMode,
       credentials: exportCreds,
       hasCredentials: includeCredentials || publicOnly,
+      sortOrder: row.sortOrder ?? 0,
       createdAt: row.createdAt,
     };
   });
@@ -463,6 +464,7 @@ export function importBackupData(
           healthStatus,
           healthMessage,
           lastCheckedAt: null,
+          sortOrder: acc.sortOrder ?? 0,
           createdAt: acc.createdAt ?? now,
         })
         .onConflictDoUpdate({
@@ -475,6 +477,7 @@ export function importBackupData(
             credentialsEncrypted: encrypted,
             healthStatus,
             healthMessage,
+            sortOrder: acc.sortOrder ?? 0,
           },
         })
         .run();

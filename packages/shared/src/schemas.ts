@@ -717,6 +717,10 @@ export const UpdateSyncRuleSchema = CreateSyncRuleSchema.partial().extend({
   resetMappingsOnEndpointChange: z.boolean().optional(),
 });
 
+export const ReorderAccountsSchema = z.object({
+  accountIds: z.array(z.string().min(1)).min(1).max(200),
+});
+
 export const ReorderSyncRulesSchema = z.object({
   ruleIds: z.array(z.string().min(1)).min(1).max(500),
 });
@@ -796,6 +800,7 @@ export const BackupAccountSchema = z.object({
   authMode: z.string().default('default'),
   credentials: z.record(z.unknown()).optional(),
   hasCredentials: z.boolean().default(false),
+  sortOrder: z.number().int().optional(),
   createdAt: z.number().int().optional(),
 });
 

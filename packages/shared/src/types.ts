@@ -37,6 +37,7 @@ export interface PlatformAccountDto {
   healthStatus: AuthHealthStatus;
   healthMessage: string | null;
   lastCheckedAt: number | null;
+  sortOrder?: number;
   createdAt: number;
   cookieSanitizeSummary?: {
     keptKeys: string[];

@@ -3284,5 +3284,8 @@
   "household.currentPassword": "Current Password",
   "household.newPassword": "New Password (min 6 chars)",
   "household.updatePasswordBtn": "Update Password",
-  "household.ownPasswordUpdated": "Password updated"
+  "household.ownPasswordUpdated": "Password updated",
+  "accounts.dragToReorder": "Drag to reorder accounts (applies to all account dropdowns)",
+  "accounts.moveUp": "Move up",
+  "accounts.moveDown": "Move down"
 }

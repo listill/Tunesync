@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ExternalLink,
+  GripVertical,
   HardDrive,
   KeyRound,
   Pencil,
@@ -220,6 +223,46 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [retryingAccountId, setRetryingAccountId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [orderedAccounts, setOrderedAccounts] = useState<PlatformAccountDto[]>(accounts);
+  const [draggingAccountId, setDraggingAccountId] = useState<string | null>(null);
+  const [dragOverAccountId, setDragOverAccountId] = useState<string | null>(null);
+  const [reorderingAccounts, setReorderingAccounts] = useState(false);
+
+  useEffect(() => {
+    setOrderedAccounts(accounts);
+  }, [accounts]);
+
+  const commitAccountOrder = async (nextList: PlatformAccountDto[]) => {
+    setOrderedAccounts(nextList);
+    setReorderingAccounts(true);
+    try {
+      await api.reorderAccounts(nextList.map((a) => a.id));
+      await onRefresh();
+    } catch (err) {
+      setOrderedAccounts(accounts);
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setReorderingAccounts(false);
+    }
+  };
+
+  const moveAccountByIndex = (fromIdx: number, toIdx: number) => {
+    if (
+      reorderingAccounts ||
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= orderedAccounts.length ||
+      toIdx >= orderedAccounts.length
+    ) {
+      return;
+    }
+    const next = [...orderedAccounts];
+    const [moved] = next.splice(fromIdx, 1);
+    if (!moved) return;
+    next.splice(toIdx, 0, moved);
+    void commitAccountOrder(next);
+  };
 
   // QQ Music form
   const [qqName, setQqName] = useState(() => t('accounts.defaultName.qqmusic'));
@@ -3806,14 +3849,60 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
             />
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-zinc-800">
-              {accounts.map((acc) => {
+              {orderedAccounts.map((acc, idx) => {
                 const platformLabel = getPlatformLabel(acc.platform, isEn);
+                const isDragging = draggingAccountId === acc.id;
+                const isDragOver = dragOverAccountId === acc.id && draggingAccountId !== acc.id;
 
                 return (
-                  <div key={acc.id} className="px-4 py-4 sm:px-5 space-y-3">
-                    {/* Top Row: Real Platform Logo + Name/Subtitle + Health */}
+                  <div
+                    key={acc.id}
+                    draggable={orderedAccounts.length > 1 && !reorderingAccounts}
+                    onDragStart={(e) => {
+                      setDraggingAccountId(acc.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', acc.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!draggingAccountId || draggingAccountId === acc.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverAccountId !== acc.id) setDragOverAccountId(acc.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverAccountId === acc.id) setDragOverAccountId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const srcId = draggingAccountId || e.dataTransfer.getData('text/plain');
+                      setDraggingAccountId(null);
+                      setDragOverAccountId(null);
+                      if (!srcId || srcId === acc.id) return;
+                      const fromIdx = orderedAccounts.findIndex((a) => a.id === srcId);
+                      const toIdx = orderedAccounts.findIndex((a) => a.id === acc.id);
+                      moveAccountByIndex(fromIdx, toIdx);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingAccountId(null);
+                      setDragOverAccountId(null);
+                    }}
+                    className={cn(
+                      'px-4 py-4 sm:px-5 space-y-3 transition-colors',
+                      isDragging && 'opacity-50 bg-slate-50 dark:bg-zinc-900',
+                      isDragOver && 'ring-2 ring-inset ring-blue-500/70 bg-blue-50/40 dark:bg-blue-950/20',
+                    )}
+                  >
+                    {/* Top Row: Drag Handle + Real Platform Logo + Name/Subtitle + Reorder + Health */}
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {orderedAccounts.length > 1 && (
+                          <span
+                            className="mt-2 text-slate-300 hover:text-slate-500 dark:text-zinc-600 dark:hover:text-zinc-400 cursor-grab active:cursor-grabbing shrink-0"
+                            title={t('accounts.dragToReorder')}
+                          >
+                            <GripVertical className="size-4" />
+                          </span>
+                        )}
                         <div className="size-9 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
                           <PlatformLogo platform={acc.platform} className="size-6" />
                         </div>
@@ -3846,7 +3935,33 @@ export function AccountsPage({ accounts, onRefresh, onNotify }: Props) {
                         </div>
                       </div>
 
-                      <div className="shrink-0 pt-0.5">
+                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        {orderedAccounts.length > 1 && (
+                          <div className="inline-flex items-center mr-1">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly
+                              disabled={idx === 0 || reorderingAccounts}
+                              onClick={() => moveAccountByIndex(idx, idx - 1)}
+                              title={t('accounts.moveUp')}
+                              aria-label={t('accounts.moveUp')}
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              iconOnly
+                              disabled={idx === orderedAccounts.length - 1 || reorderingAccounts}
+                              onClick={() => moveAccountByIndex(idx, idx + 1)}
+                              title={t('accounts.moveDown')}
+                              aria-label={t('accounts.moveDown')}
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </Button>
+                          </div>
+                        )}
                         <HealthBadge status={acc.healthStatus} />
                       </div>
                     </div>

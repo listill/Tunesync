@@ -19,7 +19,7 @@ import type {
   VersionUpgradeScanResultDto,
 } from '@tunesync/shared';
 import { api } from '../api';
-import { formatDuration, VersionBadge } from './Badges';
+import { formatDuration, getPlatformLabel, VersionBadge } from './Badges';
 import { Button, Card, CardBody, CardHeader, EmptyState, Pill, Select, cn } from './ui';
 import { useI18n, type TranslationKey } from '../lib/i18n';
 
@@ -50,7 +50,7 @@ const UPGRADE_KIND_OPTIONS: Array<{ value: VersionUpgradeKind; labelKey: Transla
 ];
 
 export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolishPanelProps) {
-  const { t } = useI18n();
+  const { t, isEn } = useI18n();
   const writableAccounts = useMemo(() => accounts.filter(isWritableAccount), [accounts]);
 
   const [accountId, setAccountId] = useState('');
@@ -286,7 +286,7 @@ export function PlaylistPolishPanel({ mode, accounts, onNotify }: PlaylistPolish
               >
                 {writableAccounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    {acc.displayName} ({acc.platform})
+                    {acc.displayName} · {getPlatformLabel(acc.platform, isEn)}
                   </option>
                 ))}
               </Select>

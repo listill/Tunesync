@@ -420,6 +420,11 @@ export const api = {
 
   // Accounts
   getAccounts: () => request<PlatformAccountDto[]>('/api/accounts'),
+  reorderAccounts: (accountIds: string[]) =>
+    request<{ ok: boolean; accountIds: string[] }>('/api/accounts/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ accountIds }),
+    }),
   createQQAccount: (body: {
     displayName: string;
     mode: 'public_only' | 'cookie';

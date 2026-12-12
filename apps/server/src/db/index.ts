@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   health_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
   health_message TEXT,
   last_checked_at INTEGER,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -514,6 +515,18 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
 
   // Idempotent multi-user isolation column migrations (all existing rows belong to 'default' admin space)
+  const accCols = sqlite.prepare('PRAGMA table_info(platform_accounts)').all() as Array<{ name: string }>;
+  if (accCols.length > 0 && !accCols.some((c) => c.name === 'sort_order')) {
+    sqlite.exec('ALTER TABLE platform_accounts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+    const existingAccIds = sqlite
+      .prepare('SELECT id FROM platform_accounts ORDER BY created_at DESC')
+      .all() as Array<{ id: string }>;
+    const updateAccSort = sqlite.prepare('UPDATE platform_accounts SET sort_order = ? WHERE id = ?');
+    existingAccIds.forEach((row, idx) => {
+      updateAccSort.run(idx, row.id);
+    });
+  }
+
   const userScopedTables = [
     'platform_accounts',
     'sync_rules',

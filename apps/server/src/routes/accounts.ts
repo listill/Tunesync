@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import {
   ConnectBilibiliSchema,
   ConnectDeezerSchema,
@@ -16,6 +16,7 @@ import {
   CreateQQMusicAccountSchema,
   CreateSpotifyAccountSchema,
   CreateYouTubeMusicAccountSchema,
+  ReorderAccountsSchema,
   RetryNotFoundRequestSchema,
   sanitizePlatformCookie,
   UpdateAccountCredentialsSchema,
@@ -120,6 +121,7 @@ function toAccountDto(
     healthStatus: row.healthStatus as PlatformAccountDto['healthStatus'],
     healthMessage: row.healthMessage,
     lastCheckedAt: row.lastCheckedAt,
+    sortOrder: row.sortOrder ?? 0,
     createdAt: row.createdAt,
   };
 }
@@ -136,9 +138,48 @@ export function registerAccountRoutes(
       .select()
       .from(platformAccounts)
       .where(eq(platformAccounts.userId, getCurrentUserId()))
-      .orderBy(desc(platformAccounts.createdAt))
+      .orderBy(asc(platformAccounts.sortOrder), desc(platformAccounts.createdAt))
       .all();
     return rows.map((r) => toAccountDto(r, ctx.dataDir));
+  });
+
+  app.put('/api/accounts/reorder', async (req, reply) => {
+    const parsed = ReorderAccountsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    const uid = getCurrentUserId();
+    const existing = ctx.db
+      .select({ id: platformAccounts.id })
+      .from(platformAccounts)
+      .where(eq(platformAccounts.userId, uid))
+      .orderBy(asc(platformAccounts.sortOrder), desc(platformAccounts.createdAt))
+      .all();
+    const existingSet = new Set(existing.map((a) => a.id));
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of parsed.data.accountIds) {
+      if (existingSet.has(id) && !seen.has(id)) {
+        seen.add(id);
+        orderedIds.push(id);
+      }
+    }
+    for (const a of existing) {
+      if (!seen.has(a.id)) {
+        seen.add(a.id);
+        orderedIds.push(a.id);
+      }
+    }
+    const stmt = ctx.sqlite.prepare(
+      'UPDATE platform_accounts SET sort_order = ? WHERE id = ? AND user_id = ?',
+    );
+    const tx = ctx.sqlite.transaction((ids: string[]) => {
+      ids.forEach((accId, idx) => {
+        stmt.run(idx, accId, uid);
+      });
+    });
+    tx(orderedIds);
+    return { ok: true, accountIds: orderedIds };
   });
 
   app.post('/api/accounts/qqmusic', async (req, reply) => {
