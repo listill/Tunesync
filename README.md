@@ -51,6 +51,18 @@ No extra streaming paywalls, broad catalog coverage, and rich live stages & offi
 
 ---
 
+## Spotlight: Daily Discovery, Release Radar & AI Taste Curator
+
+Go beyond syncing existing playlists by turning your cross-platform library into a personalized music discovery engine with zero paid music-graph subscriptions:
+
+| Feature | Highlights |
+| --- | --- |
+| **Daily Discovery Mix** | Ranks artist affinity from your real library (log-compressed depth, 30-day recency boost, 3-day cooldown, save-feedback weighting, optional Spotify/ListenBrainz recent listening fusion); supports stage taste focus tags, Hits / Balanced / Deep Cuts depth, optional weekly theme rotation, seed playlist scoping, scheduled daily push to QQ Music / Spotify / any writable app, and a searchable local archive |
+| **Followed Artists Release Radar** | Tracks new personal studio singles & albums from your pinned and deeply collected artists (strictly rejects OSTs, compilations, Live/Remaster/reissues, and 1-song viral noise); runs persistently in the background with live progress, 1-click playlist push, release notifications, and instant track removal or artist blocking |
+| **AI Taste Curator** | Step-by-step curation by language, era, genre (incl. ACG, Game OST, Vocaloid, Instrumental), mood, and version preference powered by your Cloud LLM; runs in the background, verifies real catalog availability across selected platforms, supports "Generate Another Batch", and exports to multiple music apps in one click |
+
+---
+
 ## Interface Showcase
 
 > Captured from an isolated demo instance with synthetic data. Supports **Light / Dark themes** and **English / 简体中文** switching.
@@ -111,15 +123,16 @@ No extra streaming paywalls, broad catalog coverage, and rich live stages & offi
 
 | Area | Capabilities |
 | --- | --- |
-| **Sync Topologies & Automation** | `APPEND_ONLY` · `MIRROR` (30% anti-wipe circuit breaker) · 3-way snapshot `BIDIRECTIONAL` · `1 → N` fan-out · `N → 1` aggregation · Dry Run preview · Live SSE terminal |
+| **Sync Topologies & Automation** | `APPEND_ONLY` · `MIRROR` (30% anti-wipe circuit breaker) · 3-way snapshot `BIDIRECTIONAL` · `1 → N` fan-out · `N → 1` aggregation · Drag-and-drop rule & account ordering · Dry Run preview · Live SSE terminal |
+| **Daily Discovery & Release Radar** | Library-driven Daily Discovery Mix (taste focus, obscurity depth, weekly rotation, playlist scoping & local archive) · Followed Artists Release Radar (personal studio new-release gate, background scan & push) · Cloud LLM AI Taste Curator with multi-platform export |
 | **Smart Rules & Ephemeral Archives** | Smart Dynamic Playlists (tags/version/language/decade/duration/stars) · Auto-archiving for ephemeral mixes (NetEase Daily/Radar, Spotify Discover Weekly/Release Radar, Apple Music mixes, YT Music Home, Deezer Flow, QQ Radar) |
 | **Local Libraries & Folder Scan** | Direct **Navidrome / Jellyfin / Plex** sync (zero rate limits) · Zero-dep local music folder tag scanner (FLAC/ALAC/MP3/M4A/OGG/Opus/WAV) · Local-path `.m3u8` export & purchase wishlist (Bandcamp / Qobuz / Discogs) |
-| **Matching & Pluggable AI** | Studio / Live / Strict version policies · ISRC & MusicBrainz backfill · CJK/English alias alignment (`opencc-js`) · Pluggable AI (Disabled / Ollama / OpenAI-compatible) · Official MV/audio priority, view-count weighting & AI Non-Music Purifier |
+| **Matching & Pluggable AI** | Coexisting priority version order (Studio / Live / Remaster) · ISRC & MusicBrainz backfill · CJK/English alias alignment (`opencc-js`) · Knockoff & duet guards · Pluggable AI (Disabled / Ollama / OpenAI-compatible with scoped engines) · AI Batch Review Triage with full preview & pagination |
 | **Library & Quality Audit** | Tracks / Artists / Albums views · Custom tags & AI auto-tagging · Floating bulk organizer · Multi-source LRC lyrics (LRCLIB / NetEase / QQ) & full-text lyrics search · 30s previews · Duplicate/cover/mismatch audit with **Confirm Match** alias learning |
-| **Monitoring, Insights & Rescue** | Scheduled dead/grayed-out track scanner & cross-platform rescue · Live playlist Diff & safe dedup · Shift-click review queue · ECharts coverage & gap analytics · **ListenBrainz / Last.fm** scrobble chart sync |
+| **Playlist Health, Polish & Upgrades** | Unified scheduled & background audits: dead/grayed-out track rescue · In-playlist deduplication & sorting (date/artist/title/duration) · Version Upgrade Audit (Compilation → Studio Album, Live → Studio, Remaster/Hi-Res) with safe add-before-remove swap · ECharts coverage & ListenBrainz/Last.fm charts |
 | **Transfer & Interop** | `.m3u8` / `.csv` / TXT / **Apple Music `Library.xml`** bidirectional transfer · Public share link parser (incl. Qishui & Bilibili/YT chapters) · **Discogs** vinyl/CD collection import |
 | **Alerts & Missing-Track Webhook** | Feishu / DingTalk / Discord / Slack Webhooks · Telegram Bot · Bark (iOS) · **Missing-Track Webhook** (notifies self-hosted library workflows when tracks fail to match) |
-| **Security, Backup & Ops** | Local AES-256-GCM credential encryption · Cookie Sanitizer & in-place credential refresh · Password lock screen & rate limiting · Rolling local + **WebDAV passphrase-encrypted backups** · Bilingual UI & Light/Dark themes · Online GitHub Releases update check · 504-proof async jobs |
+| **Security, Household & Ops** | Local AES-256-GCM encryption · Optional **Lightweight Multi-User / Household Spaces** (isolated accounts, rules, library & discovery per member) · Password lock screen & rate limiting · Rolling local + **WebDAV encrypted backups** · NAS Docker `PUID`/`PGID`/`UMASK` · Bilingual UI & Light/Dark themes · 504-proof async jobs |
 
 ---
 

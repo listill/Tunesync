@@ -4,6 +4,7 @@ import {
   Loader2,
   Shield,
   Trash2,
+  User,
   UserCheck,
   UserPlus,
   Users,
@@ -263,6 +264,11 @@ export function HouseholdUsersCard({
                 className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-zinc-800"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
+                  {u.role === 'admin' ? (
+                    <Shield className="size-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  ) : (
+                    <User className="size-4 text-slate-400 dark:text-zinc-500 shrink-0" />
+                  )}
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
                       {u.displayName}
