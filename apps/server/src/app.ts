@@ -196,8 +196,20 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
         pathname === '/api/auth/multi-user' ||
         pathname === '/api/auth/configure' ||
         pathname === '/api/auth/logout-all' ||
-        pathname.startsWith('/api/backup') ||
-        pathname.startsWith('/api/mcp') ||
+        pathname === '/api/backup' ||
+        pathname.startsWith('/api/backup/') ||
+        pathname === '/api/mcp' ||
+        pathname.startsWith('/api/mcp/') ||
+        pathname === '/api/settings/notifications' ||
+        pathname.startsWith('/api/settings/notifications/') ||
+        pathname === '/api/settings/auto-backup' ||
+        pathname.startsWith('/api/settings/auto-backup/') ||
+        pathname === '/api/settings/discogs' ||
+        pathname.startsWith('/api/settings/discogs/') ||
+        pathname === '/api/settings/musicbrainz' ||
+        pathname.startsWith('/api/settings/musicbrainz/') ||
+        pathname === '/api/settings/scrobble' ||
+        pathname.startsWith('/api/settings/scrobble/') ||
         (pathname.startsWith('/api/settings') && req.method !== 'GET');
       if (isAdminOnly) {
         void reply.code(403).send({

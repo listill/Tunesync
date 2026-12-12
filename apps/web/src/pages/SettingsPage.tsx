@@ -182,7 +182,11 @@ export function SettingsPage({
     },
   ];
 
+  const isAdmin =
+    !authStatus?.multiUserEnabled || (authStatus?.currentUser?.role ?? 'admin') === 'admin';
+
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (!isAdmin) return 'security';
     if (typeof window === 'undefined') return 'ai';
     const saved = window.sessionStorage.getItem(SETTINGS_TAB_STORAGE_KEY);
     if (
@@ -198,6 +202,12 @@ export function SettingsPage({
     }
     return 'ai';
   });
+
+  useEffect(() => {
+    if (!isAdmin && activeTab !== 'security' && activeTab !== 'about') {
+      setActiveTab('security');
+    }
+  }, [isAdmin, activeTab]);
 
   const handleSelectTab = (tab: SettingsTab) => {
     setActiveTab(tab);
@@ -289,7 +299,7 @@ export function SettingsPage({
   }, [initialSettings, dirty]);
 
   useEffect(() => {
-    if (initialSettings) return;
+    if (!isAdmin || initialSettings) return;
     let active = true;
     api
       .getAiSettings()
@@ -305,7 +315,7 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [initialSettings, onSaved]);
+  }, [isAdmin, initialSettings, onSaved]);
 
   useEffect(() => {
     if (initialNotificationSettings && !notifDirty) {
@@ -315,7 +325,7 @@ export function SettingsPage({
   }, [initialNotificationSettings, notifDirty]);
 
   useEffect(() => {
-    if (initialNotificationSettings) return;
+    if (!isAdmin || initialNotificationSettings) return;
     let active = true;
     api
       .getNotificationSettings()
@@ -331,9 +341,10 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [initialNotificationSettings, onNotificationSaved]);
+  }, [isAdmin, initialNotificationSettings, onNotificationSaved]);
 
   useEffect(() => {
+    if (!isAdmin) return;
     let active = true;
     api
       .getMusicBrainzSettings()
@@ -656,16 +667,18 @@ export function SettingsPage({
     }
   };
 
-  const settingsTabs: Array<{
+  const allSettingsTabs: Array<{
     id: SettingsTab;
     label: string;
     icon: typeof Sparkles;
     dotTone?: 'blue' | 'emerald';
+    adminOnly?: boolean;
   }> = [
     {
       id: 'ai',
       label: t('settings.aiMetadata'),
       icon: Sparkles,
+      adminOnly: true,
       dotTone:
         (loaded && settings.mode !== 'disabled') || (mbLoaded && mbSettings.enabled)
           ? 'blue'
@@ -675,6 +688,7 @@ export function SettingsPage({
       id: 'notifications',
       label: t('settings.notifications'),
       icon: Bell,
+      adminOnly: true,
       dotTone: notifLoaded && notif.enabled ? 'emerald' : undefined,
     },
     {
@@ -687,16 +701,19 @@ export function SettingsPage({
       id: 'backup',
       label: t('settings.importExport'),
       icon: DatabaseBackup,
+      adminOnly: true,
     },
     {
       id: 'auto-backup',
       label: t('settings.scheduledBackup'),
       icon: Clock,
+      adminOnly: true,
     },
     {
       id: 'mcp',
       label: t('settings.tabMcp'),
       icon: Plug,
+      adminOnly: true,
     },
     {
       id: 'about',
@@ -705,6 +722,9 @@ export function SettingsPage({
       dotTone: versionStatus?.hasUpdate ? ('blue' as const) : undefined,
     },
   ];
+  const settingsTabs = isAdmin
+    ? allSettingsTabs
+    : allSettingsTabs.filter((tab) => !tab.adminOnly);
 
   return (
     <div className="space-y-6">
@@ -765,7 +785,7 @@ export function SettingsPage({
 
       <div key={activeTab} className="max-w-3xl space-y-6 animate-ts-page">
         {/* Tab 1: Coexisting Dual-Model AI & Scope Routing */}
-        {activeTab === 'ai' && (
+        {isAdmin && activeTab === 'ai' && (
           <div className="space-y-6">
           <form onSubmit={handleSave}>
           <Card>
@@ -1344,7 +1364,7 @@ export function SettingsPage({
         )}
 
         {/* Tab 2: Notification Push Settings */}
-        {activeTab === 'notifications' && (
+        {isAdmin && activeTab === 'notifications' && (
           <form onSubmit={handleSaveNotif}>
           <Card>
             <CardHeader
@@ -1684,6 +1704,7 @@ export function SettingsPage({
         {/* Tab 3: Access Password & Public Cloud Security Card */}
         {activeTab === 'security' && (
           <div className="space-y-6">
+          {isAdmin && (
           <Card>
           <CardHeader
             title={
@@ -2069,6 +2090,7 @@ export function SettingsPage({
             </div>
           </CardBody>
         </Card>
+          )}
 
         <HouseholdUsersCard
           authStatus={authStatus}
@@ -2079,7 +2101,7 @@ export function SettingsPage({
         )}
 
         {/* Tab 4: Manual Backup & Import Card */}
-        {activeTab === 'backup' && (
+        {isAdmin && activeTab === 'backup' && (
           <Card>
           <CardHeader
             title={t('settings.configurationMappingBackupImport')}
@@ -2692,12 +2714,12 @@ export function SettingsPage({
         )}
 
         {/* Tab 5: Scheduled Auto-Backup Card */}
-        {activeTab === 'auto-backup' && (
+        {isAdmin && activeTab === 'auto-backup' && (
           <AutoBackupSection onRefreshAll={onRefreshAll} onNotify={onNotify} />
         )}
 
         {/* Tab 6: MCP Server Integration */}
-        {activeTab === 'mcp' && <McpSettingsSection onNotify={onNotify} />}
+        {isAdmin && activeTab === 'mcp' && <McpSettingsSection onNotify={onNotify} />}
 
         {/* Tab 7: Version, Updates & Copyright */}
         {activeTab === 'about' && (

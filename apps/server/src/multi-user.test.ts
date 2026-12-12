@@ -173,6 +173,21 @@ describe('Lightweight Multi-User / Household Spaces', () => {
     });
     expect(forbiddenSettings.statusCode).toBe(403);
 
+    for (const restrictedPath of [
+      '/api/backup/export',
+      '/api/settings/notifications',
+      '/api/settings/auto-backup',
+      '/api/mcp/settings',
+    ]) {
+      const restrictedRes = await bundle.app.inject({
+        method: 'GET',
+        url: restrictedPath,
+        headers: { cookie: aliceCookie },
+      });
+      expect(restrictedRes.statusCode).toBe(403);
+      expect(restrictedRes.json().code).toBe('ADMIN_REQUIRED');
+    }
+
     // Alice creates her own account; Admin does NOT see Alice's account
     const aliceAccRes = await bundle.app.inject({
       method: 'POST',
