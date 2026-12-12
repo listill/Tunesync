@@ -134,9 +134,9 @@ export function cleanTrackTitle(title: string): string {
     /[\(（\[【][^\)）\]】]*(?:live|现场|演唱会|音乐节|音乐会|迷笛|草莓|巡演|remix|dj|伴奏|纯音乐|feat\.?|ft\.?|remaster|ver\.?|version|版|插曲|主题曲|片尾曲|片头曲|ost|电视剧|电影|动画|综艺|acoustic|unplugged|explicit|clean|国语|粤语|theme\s*song|第[一二三四五六七八九十\d]+[季期]|\d{4})[^\)）\]】]*[\)）\]】]/gi,
     ' ',
   );
-  // Remove trailing " - Live ...", " - Remastered ...", " - From ...", " - 国语", or bare trailing " Live"
+  // Remove trailing " - Live ...", " - 2013 Remaster", " - Remastered ...", " - From ...", " - 国语", or bare trailing " Live"
   cleaned = cleaned.replace(
-    /\s*[-–—]\s*(?:live|remaster|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会|国语|粤语).*$/i,
+    /\s*[-–—]\s*(?:(?:\d{4}\s+)?(?:remaster|deluxe|anniversary)|live|from\s+|acoustic|unplugged|radio\s*edit|single\s*version|album\s*version|现场|演唱会|国语|粤语).*$/i,
     '',
   );
   if (!LIVE_TITLE_FALSE_POSITIVES.some((re) => re.test(cleaned))) {

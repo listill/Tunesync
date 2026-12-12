@@ -86,6 +86,8 @@ import type {
   PaginatedMappingsDto,
   Platform,
   PlatformAccountDto,
+  PlaylistPolishPreviewDto,
+  PlaylistPolishSortBy,
   PlaylistSummary,
   ReleaseRadarConfigDto,
   ReleaseRadarRunDto,
@@ -121,6 +123,8 @@ import type {
   TrackMappingDto,
   TrackPreviewResolveDto,
   TrackVersionType,
+  VersionUpgradeKind,
+  VersionUpgradeScanResultDto,
   DurationBucket,
   TransferCommitRequest,
   TransferCommitResultDto,
@@ -1648,6 +1652,56 @@ export const api = {
         body: JSON.stringify(body),
       },
     ),
+
+  // Playlist Polish & Version Upgrade Audit
+  previewPlaylistPolish: (body: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    sortBy?: PlaylistPolishSortBy;
+  }) =>
+    request<PlaylistPolishPreviewDto>('/api/playlist-polish/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  applyPlaylistDeduplicate: (body: {
+    accountId: string;
+    playlistId: string;
+    removals: Array<{ keepTrackId: string; duplicateTrackIds: string[] }>;
+  }) =>
+    request<{ removedCount: number; restoredCount: number }>('/api/playlist-polish/deduplicate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  applyPlaylistSort: (body: {
+    accountId: string;
+    playlistId: string;
+    orderedTrackIds: string[];
+  }) =>
+    request<{ reorderedCount: number }>('/api/playlist-polish/sort', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  scanPlaylistVersionUpgrades: (body: {
+    accountId: string;
+    playlistId: string;
+    playlistName?: string;
+    kinds?: VersionUpgradeKind[];
+    maxTracks?: number;
+  }) =>
+    requestAsync<VersionUpgradeScanResultDto>('/api/playlist-polish/upgrade-scan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  applyPlaylistVersionUpgrades: (body: {
+    accountId: string;
+    playlistId: string;
+    replacements: Array<{ oldTrackId: string; newTrackId: string }>;
+  }) =>
+    request<{ replacedCount: number; skippedCount: number }>('/api/playlist-polish/upgrade-apply', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   // SSE
   subscribeProgress: (onEvent: (event: SyncProgressEvent) => void): (() => void) => {

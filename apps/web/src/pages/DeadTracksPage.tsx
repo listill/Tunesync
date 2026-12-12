@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpDown,
   CalendarClock,
   CalendarDays,
   Check,
@@ -54,6 +55,7 @@ import {
   type TranslationKey,
 } from '../lib/i18n';
 import { PlatformLogo } from '../components/PlatformLogos';
+import { PlaylistPolishPanel } from '../components/PlaylistPolishPanel';
 import { TrackOpenLinks } from '../components/TrackOpenLinks';
 import {
   AlertBanner,
@@ -83,7 +85,7 @@ interface DeadTracksPageProps {
   onRefreshBadge: (nextStatus?: DeadTrackMonitorStatusDto) => Promise<void> | void;
 }
 
-type MonitorTab = 'findings' | 'schedule';
+type MonitorTab = 'findings' | 'polish' | 'upgrade' | 'schedule';
 type StatusFilter = 'ALL' | DeadTrackStatus;
 
 const ALL_PLATFORMS: Platform[] = [
@@ -1214,6 +1216,52 @@ export function DeadTracksPage({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'polish'}
+            onClick={() => setActiveTab('polish')}
+            className={cn(
+              'flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+              activeTab === 'polish'
+                ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+            )}
+          >
+            <ArrowUpDown
+              className={cn(
+                'size-4 shrink-0',
+                activeTab === 'polish'
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-400 dark:text-zinc-500',
+              )}
+            />
+            <span>{t('playlistPolish.tabPolish')}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'upgrade'}
+            onClick={() => setActiveTab('upgrade')}
+            className={cn(
+              'flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40',
+              activeTab === 'upgrade'
+                ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-xs ring-1 ring-slate-200/80 dark:ring-zinc-700'
+                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 hover:bg-white/60 dark:hover:bg-zinc-800/50',
+            )}
+          >
+            <Sparkles
+              className={cn(
+                'size-4 shrink-0',
+                activeTab === 'upgrade'
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-400 dark:text-zinc-500',
+              )}
+            />
+            <span>{t('playlistPolish.tabUpgrade')}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'schedule'}
             onClick={() => setActiveTab('schedule')}
             className={cn(
@@ -1241,6 +1289,14 @@ export function DeadTracksPage({
           </button>
         </div>
       </div>
+
+      {/* Tab: Playlist Polish & Version Upgrade */}
+      {activeTab === 'polish' && (
+        <PlaylistPolishPanel mode="polish" accounts={accounts} onNotify={onNotify} />
+      )}
+      {activeTab === 'upgrade' && (
+        <PlaylistPolishPanel mode="upgrade" accounts={accounts} onNotify={onNotify} />
+      )}
 
       {/* Tab 1: Abnormal Tracks Findings List */}
       {activeTab === 'findings' && (

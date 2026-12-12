@@ -1726,3 +1726,78 @@ export interface ReleaseRadarRunDto {
   notified: boolean;
   summary: string;
 }
+
+// Playlist Polish (Sort & Deduplicate) + Version Upgrade Audit
+export type PlaylistPolishSortBy =
+  | 'release_date_desc'
+  | 'release_date_asc'
+  | 'artist_asc'
+  | 'title_asc'
+  | 'duration_asc';
+
+export interface PlaylistPolishTrackItemDto {
+  index: number;
+  trackId: string;
+  title: string;
+  artists: string[];
+  album: string;
+  durationMs?: number;
+  releaseDate?: string | null;
+  versionType: TrackVersionType;
+  isCompilationAlbum: boolean;
+  duplicateGroupKey?: string | null;
+  isDuplicateOccurrence: boolean;
+}
+
+export interface PlaylistPolishDuplicateGroupDto {
+  key: string;
+  title: string;
+  artists: string[];
+  keepTrackId: string;
+  duplicateTrackIds: string[];
+  occurrences: PlaylistPolishTrackItemDto[];
+}
+
+export interface PlaylistPolishPreviewDto {
+  accountId: string;
+  platform: Platform;
+  accountName: string;
+  playlistId: string;
+  playlistName: string;
+  sortBy: PlaylistPolishSortBy;
+  totalTracks: number;
+  duplicateCount: number;
+  duplicateGroups: PlaylistPolishDuplicateGroupDto[];
+  tracks: PlaylistPolishTrackItemDto[];
+  proposedOrder: PlaylistPolishTrackItemDto[];
+  orderChanged: boolean;
+  canModify: boolean;
+}
+
+export type VersionUpgradeKind =
+  | 'COMPILATION_TO_ALBUM'
+  | 'LIVE_TO_STUDIO'
+  | 'REMASTER_OR_HIRES';
+
+export interface VersionUpgradeFindingDto {
+  id: string;
+  currentTrack: CanonicalTrack;
+  currentVersionType: TrackVersionType;
+  kind: VersionUpgradeKind;
+  candidateTrack: CanonicalTrack;
+  candidateVersionType: TrackVersionType;
+  score: number;
+  reason: string;
+}
+
+export interface VersionUpgradeScanResultDto {
+  accountId: string;
+  platform: Platform;
+  accountName: string;
+  playlistId: string;
+  playlistName: string;
+  scannedCount: number;
+  totalTracks: number;
+  findings: VersionUpgradeFindingDto[];
+  scannedAt: number;
+}

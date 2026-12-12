@@ -15,6 +15,7 @@ import { DeadTrackMonitorService } from './core/dead-track-monitor.js';
 import { LocalMusicFolderService } from './core/local-folder.js';
 import { MCP_TOOL_COUNT } from './core/mcp-server.js';
 import { McpSettingsManager } from './core/mcp-settings.js';
+import { PlaylistPolishService } from './core/playlist-polish.js';
 import { PlaylistTransferService } from './core/playlist-transfer.js';
 import { ReleaseRadarService } from './core/release-radar.js';
 import { SmartPlaylistService } from './core/smart-playlists.js';
@@ -25,6 +26,7 @@ import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDailyDiscoveryRoutes } from './routes/daily-discovery.js';
 import { registerDeadTrackRoutes } from './routes/dead-tracks.js';
+import { registerPlaylistPolishRoutes } from './routes/playlist-polish.js';
 import { registerReleaseRadarRoutes } from './routes/release-radar.js';
 import { registerRuleRoutes } from './routes/rules.js';
 import { registerReviewRoutes } from './routes/reviews.js';
@@ -74,6 +76,7 @@ export interface ServerBundle {
   scheduler: SyncScheduler;
   autoBackupService: AutoBackupService;
   deadTrackMonitor: DeadTrackMonitorService;
+  playlistPolishService: PlaylistPolishService;
   playlistTransferService: PlaylistTransferService;
   smartPlaylistService: SmartPlaylistService;
   localFolderService: LocalMusicFolderService;
@@ -100,6 +103,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   const syncService = new SyncService(ctx, adapters);
   const autoBackupService = new AutoBackupService(ctx, syncService);
   const deadTrackMonitor = new DeadTrackMonitorService(ctx, adapters, syncService);
+  const playlistPolishService = new PlaylistPolishService(ctx, adapters, syncService);
   const playlistTransferService = new PlaylistTransferService(ctx, adapters, syncService);
   const localFolderService = new LocalMusicFolderService(ctx, adapters, syncService);
   const smartPlaylistService = new SmartPlaylistService(
@@ -186,6 +190,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
   registerReviewRoutes(app, ctx, syncService);
   registerSettingsRoutes(app, ctx, syncService, scheduler, autoBackupService);
   registerDeadTrackRoutes(app, deadTrackMonitor, scheduler);
+  registerPlaylistPolishRoutes(app, playlistPolishService);
   registerLibraryRoutes(app, ctx, adapters, syncService);
   registerLocalFolderRoutes(app, localFolderService);
   registerVideoLibraryRoutes(
@@ -238,6 +243,7 @@ export async function buildServer(options: ServerOptions = {}): Promise<ServerBu
     scheduler,
     autoBackupService,
     deadTrackMonitor,
+    playlistPolishService,
     playlistTransferService,
     smartPlaylistService,
     localFolderService,
