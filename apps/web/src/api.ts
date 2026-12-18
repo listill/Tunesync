@@ -711,6 +711,7 @@ export const api = {
     skipInstrumental?: boolean;
     skipRemix?: boolean;
     skipNonMusic?: boolean;
+    includeUnavailable?: boolean;
     excludeKeywords?: string | null;
     deleteCircuitRatio?: number;
     notFoundRetryDays?: number;

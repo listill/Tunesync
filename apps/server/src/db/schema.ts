@@ -58,6 +58,7 @@ export const syncRules = sqliteTable('sync_rules', {
   skipInstrumental: integer('skip_instrumental', { mode: 'boolean' }).notNull().default(false),
   skipRemix: integer('skip_remix', { mode: 'boolean' }).notNull().default(false),
   skipNonMusic: integer('skip_non_music', { mode: 'boolean' }).notNull().default(false),
+  includeUnavailable: integer('include_unavailable', { mode: 'boolean' }).notNull().default(false),
   excludeKeywords: text('exclude_keywords'),
   deleteCircuitRatio: integer('delete_circuit_ratio').notNull().default(30),
   notFoundRetryDays: integer('not_found_retry_days').notNull().default(7),

@@ -1991,6 +1991,7 @@ export class SyncService {
         prematchEnricher,
         lookupCachedTargetByIsrc,
         videoOptions: ruleVideoOptions,
+        includeUnavailable: Boolean(rule.includeUnavailable),
       });
 
       const alreadyInTarget = Boolean(
@@ -2101,6 +2102,7 @@ export class SyncService {
           prematchEnricher: reversePrematchEnricher,
           lookupCachedTargetByIsrc: reverseIsrcLookup,
           videoOptions: ruleVideoOptions,
+          includeUnavailable: Boolean(rule.includeUnavailable),
         });
         const alreadyInSource = Boolean(
           outcome.selectedCandidate && existingSourceIds.has(outcome.selectedCandidate.track.trackId),
@@ -2854,6 +2856,7 @@ export class SyncService {
             lookupCachedTargetByIsrc,
             quotaSaverMode: useFreePrematch,
             videoOptions: ruleVideoOptions,
+            includeUnavailable: Boolean(rule.includeUnavailable),
           });
           consecutiveTrackErrors = 0;
           if (isVideoTarget && outcome.zeroRawCandidates) {
@@ -3456,6 +3459,7 @@ export class SyncService {
                   prematchEnricher: reversePrematchEnricher,
                   lookupCachedTargetByIsrc: reverseIsrcLookup,
                   videoOptions: ruleVideoOptions,
+                  includeUnavailable: Boolean(rule.includeUnavailable),
                 });
                 revConsecutiveErrors = 0;
               } catch (err) {
@@ -5595,6 +5599,7 @@ export class SyncService {
             prematchEnricher,
             lookupCachedTargetByIsrc,
             videoOptions: ruleVideoOptions,
+            includeUnavailable: Boolean(rule.includeUnavailable),
           });
           if (
             (outcome.status === 'SYNCED' || outcome.status === 'DEGRADED') &&

@@ -2250,6 +2250,8 @@
   "rules.skipInstrumentalKaraoke": "跳过纯音乐 / 伴奏",
   "rules.skipNonMusic": "排除非音乐",
   "rules.skipNonMusicDesc": "适用于 YouTube / YouTube Music / B 站混合歌单：自动识别并跳过播客、Vlog、乐评 Reaction、教程、游戏解说等非音乐视频，并永久遵守你在「AI 音乐提纯」中的手动标记。",
+  "rules.includeUnavailableTitle": "匹配不可播放曲目",
+  "rules.includeUnavailableDesc": "当目标平台没有可播放版本时，允许将不可用候选（如版权灰歌）作为兜底匹配。同步「我喜欢的音乐」时很有用；注意已同步的灰歌后续可能会被下架巡检标记。",
   "rules.skipNonMusicTitle": "自动排除非音乐视频（AI + 规则）",
   "rules.skipRemix": "跳过 Remix",
   "rules.skipRemixDjEdits": "跳过 Remix / DJ 混音",

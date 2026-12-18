@@ -112,6 +112,7 @@ export interface SyncRuleDto {
   skipInstrumental?: boolean;
   skipRemix?: boolean;
   skipNonMusic?: boolean;
+  includeUnavailable?: boolean;
   excludeKeywords?: string | null;
   deleteCircuitRatio?: number;
   notFoundRetryDays?: number;

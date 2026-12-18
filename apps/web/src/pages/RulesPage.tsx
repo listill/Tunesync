@@ -514,6 +514,7 @@ export function RulesPage({
   const [idleStartTime, setIdleStartTime] = useState('00:00');
   const [idleEndTime, setIdleEndTime] = useState('07:00');
   const [skipNonMusic, setSkipNonMusic] = useState(false);
+  const [includeUnavailable, setIncludeUnavailable] = useState(false);
   const [videoOptions, setVideoOptions] = useState<VideoMatchOptions>(DEFAULT_VIDEO_MATCH_OPTIONS);
   const [editVideoOptions, setEditVideoOptions] = useState<VideoMatchOptions>(
     DEFAULT_VIDEO_MATCH_OPTIONS,
@@ -701,6 +702,7 @@ export function RulesPage({
   const [editSkipInstrumental, setEditSkipInstrumental] = useState(false);
   const [editSkipRemix, setEditSkipRemix] = useState(false);
   const [editSkipNonMusic, setEditSkipNonMusic] = useState(false);
+  const [editIncludeUnavailable, setEditIncludeUnavailable] = useState(false);
   const [editExcludeKeywords, setEditExcludeKeywords] = useState('');
   const [editDeleteCircuitRatio, setEditDeleteCircuitRatio] = useState(30);
   const [editNotFoundRetryDays, setEditNotFoundRetryDays] = useState(7);
@@ -1013,6 +1015,7 @@ export function RulesPage({
           idleEndTime,
           enabled: true,
           skipNonMusic,
+          includeUnavailable,
           videoOptions: dstAcc && isVideoPlatform(dstAcc.platform) ? videoOptions : undefined,
         });
       }
@@ -1026,6 +1029,7 @@ export function RulesPage({
       setIdleStartTime('00:00');
       setIdleEndTime('07:00');
       setSkipNonMusic(false);
+      setIncludeUnavailable(false);
       setVideoOptions(DEFAULT_VIDEO_MATCH_OPTIONS);
       userToggledCreateRef.current = true;
       setCreateOpen(false);
@@ -1075,6 +1079,7 @@ export function RulesPage({
     setEditSkipInstrumental(Boolean(rule.skipInstrumental));
     setEditSkipRemix(Boolean(rule.skipRemix));
     setEditSkipNonMusic(Boolean(rule.skipNonMusic));
+    setEditIncludeUnavailable(Boolean(rule.includeUnavailable));
     setEditExcludeKeywords(rule.excludeKeywords ?? '');
     setEditDeleteCircuitRatio(rule.deleteCircuitRatio ?? 30);
     setEditNotFoundRetryDays(rule.notFoundRetryDays ?? 7);
@@ -1291,6 +1296,7 @@ export function RulesPage({
         skipInstrumental: editSkipInstrumental,
         skipRemix: editSkipRemix,
         skipNonMusic: editSkipNonMusic,
+        includeUnavailable: editIncludeUnavailable,
         excludeKeywords: editExcludeKeywords.trim() || null,
         deleteCircuitRatio: Math.min(Math.max(Number(editDeleteCircuitRatio) || 30, 10), 100),
         notFoundRetryDays: Math.min(Math.max(Number(editNotFoundRetryDays) || 7, 1), 90),
@@ -2569,6 +2575,21 @@ export function RulesPage({
                 </label>
               );
             })()}
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
+                  {t('rules.includeUnavailableTitle')}
+                </div>
+                <div className="text-[11px] text-stone-500 dark:text-zinc-400">
+                  {t('rules.includeUnavailableDesc')}
+                </div>
+              </div>
+              <Switch
+                checked={includeUnavailable}
+                onChange={setIncludeUnavailable}
+                ariaLabel={t('rules.includeUnavailableTitle')}
+              />
+            </div>
           </CardBody>
 
           <CardFooter>
@@ -3457,6 +3478,22 @@ export function RulesPage({
                           </div>
                         </div>
                       </label>
+
+                      <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50 sm:col-span-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
+                            {t('rules.includeUnavailableTitle')}
+                          </div>
+                          <div className="text-[11px] text-stone-500 dark:text-zinc-400">
+                            {t('rules.includeUnavailableDesc')}
+                          </div>
+                        </div>
+                        <Switch
+                          checked={editIncludeUnavailable}
+                          onChange={setEditIncludeUnavailable}
+                          ariaLabel={t('rules.includeUnavailableTitle')}
+                        />
+                      </div>
                     </div>
 
                     <FormField

@@ -386,6 +386,7 @@ function buildSamplePayload(): TunesyncBackupPayload {
         skipInstrumental: false,
         skipRemix: false,
         skipNonMusic: false,
+        includeUnavailable: false,
         excludeKeywords: null,
         deleteCircuitRatio: 30,
         notFoundRetryDays: 7,

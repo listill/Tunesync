@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS sync_rules (
   notes TEXT,
   skip_instrumental INTEGER NOT NULL DEFAULT 0,
   skip_remix INTEGER NOT NULL DEFAULT 0,
+  include_unavailable INTEGER NOT NULL DEFAULT 0,
   exclude_keywords TEXT,
   delete_circuit_ratio INTEGER NOT NULL DEFAULT 30,
   not_found_retry_days INTEGER NOT NULL DEFAULT 7,
@@ -620,6 +621,11 @@ export function createDb(dataDir: string, dbFileName = 'tunesync.db'): DbContext
   }
   if (!ruleColNames.has('skip_non_music')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN skip_non_music INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!ruleColNames.has('include_unavailable')) {
+    sqlite.exec(
+      'ALTER TABLE sync_rules ADD COLUMN include_unavailable INTEGER NOT NULL DEFAULT 0',
+    );
   }
   if (!ruleColNames.has('exclude_keywords')) {
     sqlite.exec('ALTER TABLE sync_rules ADD COLUMN exclude_keywords TEXT');
