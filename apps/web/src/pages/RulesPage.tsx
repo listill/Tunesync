@@ -2557,22 +2557,21 @@ export function RulesPage({
                 });
               if (!hasMixedSource) return null;
               return (
-                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipNonMusic}
-                    onChange={(e) => setSkipNonMusic(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-[#b9481d] focus:ring-[#d85a2b]/30"
-                  />
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
                       {t('rules.skipNonMusicTitle')}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    <div className="text-[11px] text-stone-500 dark:text-zinc-400">
                       {t('rules.skipNonMusicDesc')}
                     </div>
                   </div>
-                </label>
+                  <Switch
+                    checked={skipNonMusic}
+                    onChange={setSkipNonMusic}
+                    ariaLabel={t('rules.skipNonMusicTitle')}
+                  />
+                </div>
               );
             })()}
             <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50">
@@ -3428,56 +3427,53 @@ export function RulesPage({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700">
-                        <input
-                          type="checkbox"
-                          checked={editSkipInstrumental}
-                          onChange={(e) => setEditSkipInstrumental(e.target.checked)}
-                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-[#b9481d] focus:ring-[#d85a2b]/30"
-                        />
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
                             {t('rules.skipInstrumentalKaraoke')}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          <div className="text-[11px] text-stone-500 dark:text-zinc-400">
                             {t('rules.filtersOutTracksTagged')}
                           </div>
                         </div>
-                      </label>
-
-                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700">
-                        <input
-                          type="checkbox"
-                          checked={editSkipRemix}
-                          onChange={(e) => setEditSkipRemix(e.target.checked)}
-                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-[#b9481d] focus:ring-[#d85a2b]/30"
+                        <Switch
+                          checked={editSkipInstrumental}
+                          onChange={setEditSkipInstrumental}
+                          ariaLabel={t('rules.skipInstrumentalKaraoke')}
                         />
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
                             {t('rules.skipRemixDjEdits')}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          <div className="text-[11px] text-stone-500 dark:text-zinc-400">
                             {t('rules.filtersOutRemixDj')}
                           </div>
                         </div>
-                      </label>
-
-                      <label className="flex items-start gap-2.5 p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 cursor-pointer hover:border-slate-300 dark:hover:border-zinc-700 sm:col-span-2">
-                        <input
-                          type="checkbox"
-                          checked={editSkipNonMusic}
-                          onChange={(e) => setEditSkipNonMusic(e.target.checked)}
-                          className="mt-0.5 rounded border-slate-300 dark:border-zinc-600 text-[#b9481d] focus:ring-[#d85a2b]/30"
+                        <Switch
+                          checked={editSkipRemix}
+                          onChange={setEditSkipRemix}
+                          ariaLabel={t('rules.skipRemixDjEdits')}
                         />
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50 sm:col-span-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-medium text-stone-900 dark:text-zinc-100">
                             {t('rules.skipNonMusicTitle')}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                          <div className="text-[11px] text-stone-500 dark:text-zinc-400">
                             {t('rules.skipNonMusicDesc')}
                           </div>
                         </div>
-                      </label>
+                        <Switch
+                          checked={editSkipNonMusic}
+                          onChange={setEditSkipNonMusic}
+                          ariaLabel={t('rules.skipNonMusicTitle')}
+                        />
+                      </div>
 
                       <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-100/60 dark:bg-zinc-800/20 border border-stone-200/80 dark:border-zinc-700/50 sm:col-span-2">
                         <div className="min-w-0 space-y-0.5">

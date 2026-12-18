@@ -428,6 +428,13 @@ export function createTunesyncMcpServer(deps: McpRuntimeDeps): McpServer {
           .optional()
           .default(false)
           .describe('Auto-exclude non-music videos (podcasts, vlogs, commentary, tutorials) via AI + rules'),
+        includeUnavailable: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            'Allow matching platform-unavailable (copyright-grey) candidates as a fallback when no playable version is available',
+          ),
         excludeKeywords: z.string().optional(),
         deleteCircuitRatio: z.number().int().min(5).max(100).optional().default(30),
         videoOptions: VideoMatchOptionsSchema.optional().describe(
