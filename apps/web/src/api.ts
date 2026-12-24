@@ -2016,11 +2016,15 @@ export const api = {
   getDashboardIntroQuiz: (params?: {
     round?: number;
     excludeKey?: string;
+    excludeKeys?: string[];
     mode?: 'mixed' | 'title' | 'artist';
   }) => {
     const qs = new URLSearchParams();
     if (params?.round !== undefined) qs.set('round', String(params.round));
     if (params?.excludeKey) qs.set('excludeKey', params.excludeKey);
+    if (params?.excludeKeys && params.excludeKeys.length > 0) {
+      qs.set('excludeKeys', params.excludeKeys.slice(0, 60).join(','));
+    }
     if (params?.mode) qs.set('mode', params.mode);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<{ quiz: DashboardIntroQuizDto | null }>(`/api/dashboard/intro-quiz${suffix}`);

@@ -34,6 +34,7 @@ import {
 } from './music-encyclopedia.js';
 import { buildDailyPassportSpotlight } from './passport-lenses.js';
 import {
+  appSettings,
   dailyDiscoveryRuns,
   dailyDiscoveryTracks,
   dailyLinerNotes,
@@ -42,6 +43,7 @@ import {
   syncRules,
   type DbContext,
 } from '../db/index.js';
+import { decryptJson, encryptJson } from '../db/crypto.js';
 import type { DailyDiscoveryService } from './daily-discovery.js';
 import {
   formatDateKeyInTimezone,
@@ -1222,6 +1224,104 @@ export class DashboardHomeService {
     };
   }
 
+  private getIntroQuizHistoryKey(userId: string): string {
+    return `intro_quiz_history:${userId}`;
+  }
+
+  private loadIntroQuizHistory(userId: string): {
+    recentKeys: string[];
+    recentArtists: string[];
+    dailyDateKey?: string;
+    dailyQuiz?: DashboardIntroQuizDto;
+  } {
+    const row = this.ctx.db
+      .select()
+      .from(appSettings)
+      .where(eq(appSettings.key, this.getIntroQuizHistoryKey(userId)))
+      .get();
+    if (!row?.valueEncrypted) {
+      return { recentKeys: [], recentArtists: [] };
+    }
+    try {
+      const parsed = decryptJson<{
+        recentKeys?: unknown;
+        recentArtists?: unknown;
+        dailyDateKey?: unknown;
+        dailyQuiz?: DashboardIntroQuizDto;
+      }>(row.valueEncrypted, this.ctx.dataDir);
+      return {
+        recentKeys: Array.isArray(parsed.recentKeys)
+          ? parsed.recentKeys.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0).slice(0, 240)
+          : [],
+        recentArtists: Array.isArray(parsed.recentArtists)
+          ? parsed.recentArtists.filter((a: unknown): a is string => typeof a === 'string' && a.length > 0).slice(0, 6)
+          : [],
+        ...(typeof parsed.dailyDateKey === 'string' ? { dailyDateKey: parsed.dailyDateKey } : {}),
+        ...(parsed.dailyQuiz && typeof parsed.dailyQuiz === 'object' ? { dailyQuiz: parsed.dailyQuiz } : {}),
+      };
+    } catch {
+      return { recentKeys: [], recentArtists: [] };
+    }
+  }
+
+  private saveIntroQuizHistory(
+    userId: string,
+    history: {
+      recentKeys: string[];
+      recentArtists: string[];
+      dailyDateKey?: string;
+      dailyQuiz?: DashboardIntroQuizDto;
+    },
+  ): void {
+    const key = this.getIntroQuizHistoryKey(userId);
+    const now = Date.now();
+    const valueEncrypted = encryptJson(
+      {
+        recentKeys: history.recentKeys.slice(0, 240),
+        recentArtists: history.recentArtists.slice(0, 6),
+        ...(history.dailyDateKey ? { dailyDateKey: history.dailyDateKey } : {}),
+        ...(history.dailyQuiz ? { dailyQuiz: history.dailyQuiz } : {}),
+      },
+      this.ctx.dataDir,
+    );
+    this.ctx.db
+      .insert(appSettings)
+      .values({ key, valueEncrypted, updatedAt: now })
+      .onConflictDoUpdate({
+        target: appSettings.key,
+        set: { valueEncrypted, updatedAt: now },
+      })
+      .run();
+  }
+
+  private recordIntroQuizServed(
+    userId: string,
+    history: {
+      recentKeys: string[];
+      recentArtists: string[];
+      dailyDateKey?: string;
+      dailyQuiz?: DashboardIntroQuizDto;
+    },
+    quiz: DashboardIntroQuizDto,
+    pinAsDailyDateKey?: string,
+  ): void {
+    const answerKey = quiz.answerKey;
+    const primaryArtist = (quiz.answer.artists[0] || '').trim().toLowerCase();
+    const nextKeys = [answerKey, ...history.recentKeys.filter((k) => k !== answerKey)].slice(0, 240);
+    const nextArtists = primaryArtist
+      ? [primaryArtist, ...history.recentArtists.filter((a) => a !== primaryArtist)].slice(0, 6)
+      : history.recentArtists;
+    this.saveIntroQuizHistory(userId, {
+      recentKeys: nextKeys,
+      recentArtists: nextArtists,
+      ...(pinAsDailyDateKey
+        ? { dailyDateKey: pinAsDailyDateKey, dailyQuiz: quiz }
+        : history.dailyDateKey
+          ? { dailyDateKey: history.dailyDateKey, dailyQuiz: history.dailyQuiz }
+          : {}),
+    });
+  }
+
   getHome(
     options: { shuffle?: number; lens?: number; excludeLens?: string; locale?: 'zh' | 'en' } = {},
   ): DashboardHomeDto {
@@ -1236,7 +1336,23 @@ export class DashboardHomeService {
 
     const passport = this.buildPassport(userId, entries, dateKey, lens, options.excludeLens);
     const onThisDay = buildOnThisDay(entries, dateKey);
-    const introQuiz = buildIntroQuiz(userId, entries, dateKey, 0);
+    const quizHistory = this.loadIntroQuizHistory(userId);
+    let introQuiz: DashboardIntroQuizDto | null = null;
+    if (
+      quizHistory.dailyDateKey === dateKey &&
+      quizHistory.dailyQuiz &&
+      entries.some((e) => e.dto.cacheKey === quizHistory.dailyQuiz!.answerKey)
+    ) {
+      introQuiz = quizHistory.dailyQuiz;
+    } else {
+      introQuiz = buildIntroQuiz(userId, entries, dateKey, 0, undefined, 'mixed', {
+        excludeKeys: quizHistory.recentKeys,
+        recentArtists: quizHistory.recentArtists,
+      });
+      if (introQuiz) {
+        this.recordIntroQuizServed(userId, quizHistory, introQuiz, dateKey);
+      }
+    }
     const todayPulse = this.buildTodayPulse(userId);
     const timeCapsule = this.buildTimeCapsule(userId, entries, dateKey, shuffle);
     const lightStatus = this.buildLightStatus(userId);
@@ -1350,6 +1466,7 @@ export class DashboardHomeService {
   getIntroQuizRound(options: {
     round?: number;
     excludeKey?: string;
+    excludeKeys?: string[];
     mode?: 'mixed' | 'title' | 'artist';
   } = {}): DashboardIntroQuizDto | null {
     const userId = getCurrentUserId();
@@ -1358,7 +1475,29 @@ export class DashboardHomeService {
     const round = Number.isFinite(options.round) ? Math.floor(options.round!) : 0;
     const mode =
       options.mode === 'title' || options.mode === 'artist' ? options.mode : 'mixed';
-    return buildIntroQuiz(userId, lib.entries, dateKey, round, options.excludeKey, mode);
+    const history = this.loadIntroQuizHistory(userId);
+    const mergedExcludeKeys: string[] = [];
+    const seen = new Set<string>();
+    const addKey = (k?: string) => {
+      const clean = k?.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      mergedExcludeKeys.push(clean);
+    };
+    addKey(options.excludeKey);
+    if (options.excludeKeys) {
+      for (const k of options.excludeKeys) addKey(k);
+    }
+    for (const k of history.recentKeys) addKey(k);
+
+    const quiz = buildIntroQuiz(userId, lib.entries, dateKey, round, options.excludeKey, mode, {
+      excludeKeys: mergedExcludeKeys,
+      recentArtists: history.recentArtists,
+    });
+    if (quiz) {
+      this.recordIntroQuizServed(userId, history, quiz);
+    }
+    return quiz;
   }
 
   async generateLinerNote(options: {

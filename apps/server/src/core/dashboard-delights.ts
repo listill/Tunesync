@@ -278,6 +278,13 @@ function medianYearOf(years: number[]): number | undefined {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+export interface IntroQuizHistoryContext {
+  /** Recently served answer cacheKeys ordered most-recent-first. */
+  excludeKeys?: string[];
+  /** Recently served primary artist keys (lowercased), ordered most-recent-first. */
+  recentArtists?: string[];
+}
+
 export function buildIntroQuiz(
   userId: string,
   entries: EnrichedLibraryEntry[],
@@ -285,8 +292,9 @@ export function buildIntroQuiz(
   round = 0,
   excludeKey?: string,
   mode: DashboardIntroQuizMode = 'mixed',
+  history?: IntroQuizHistoryContext,
 ): DashboardIntroQuizDto | null {
-  const usable = entries.filter(
+  const rawUsable = entries.filter(
     (e) =>
       !e.dto.archived &&
       e.dto.title.trim().length > 0 &&
@@ -294,7 +302,50 @@ export function buildIntroQuiz(
       (e.dto.artists[0] || '').trim().length > 0 &&
       e.dto.versionType !== 'INSTRUMENTAL',
   );
+  if (rawUsable.length < 4) return null;
+
+  // Deduplicate by normalized (primaryArtist, title) keeping the richest metadata copy
+  // so duplicate platform versions of the same song cannot appear repeatedly in the quiz deck.
+  const dedupedBySong = new Map<string, EnrichedLibraryEntry>();
+  const quickMetaScore = (e: EnrichedLibraryEntry): number =>
+    (e.dto.previewUrl ? 4 : 0) + (e.dto.isrc ? 2 : 0) + (e.dto.coverUrl ? 1 : 0);
+  for (const e of rawUsable) {
+    const aKey = (e.dto.artists[0] || '').trim().toLowerCase();
+    const tKey = e.dto.title
+      .trim()
+      .toLowerCase()
+      .replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const songKey = `${aKey}::${tKey || e.dto.title.trim().toLowerCase()}`;
+    const prev = dedupedBySong.get(songKey);
+    if (!prev || quickMetaScore(e) > quickMetaScore(prev)) {
+      dedupedBySong.set(songKey, e);
+    }
+  }
+  const usable = dedupedBySong.size >= 4 ? [...dedupedBySong.values()] : rawUsable;
   if (usable.length < 4) return null;
+
+  // Build ordered de-duplicated history lists (most recent first)
+  const orderedExcludeKeys: string[] = [];
+  const seenExcludeKey = new Set<string>();
+  const pushExcludeKey = (k?: string) => {
+    const clean = k?.trim();
+    if (!clean || seenExcludeKey.has(clean)) return;
+    seenExcludeKey.add(clean);
+    orderedExcludeKeys.push(clean);
+  };
+  pushExcludeKey(excludeKey);
+  if (history?.excludeKeys) {
+    for (const k of history.excludeKeys) pushExcludeKey(k);
+  }
+  const recentArtistCooldownSet = new Set<string>();
+  if (history?.recentArtists) {
+    for (const a of history.recentArtists.slice(0, 4)) {
+      const clean = a.trim().toLowerCase();
+      if (clean) recentArtistCooldownSet.add(clean);
+    }
+  }
 
   // Group tracks by primary artist (deduplicated by normalized title per artist)
   interface ArtistProfile {
@@ -415,6 +466,78 @@ export function buildIntroQuiz(
     };
   };
 
+  const pickArtistBalancedAnswer = (
+    pool: EnrichedLibraryEntry[],
+    fallbackPool?: EnrichedLibraryEntry[],
+  ): EnrichedLibraryEntry | undefined => {
+    const activePool = pool.length > 0 ? pool : (fallbackPool ?? []);
+    if (activePool.length === 0) return undefined;
+
+    const fullExcludeSet = new Set(orderedExcludeKeys);
+    // Tier 1: fresh track + artist not in recent cooldown
+    let candidates = activePool.filter((e) => {
+      if (fullExcludeSet.has(e.dto.cacheKey)) return false;
+      const aKey = (e.dto.artists[0] || '').trim().toLowerCase();
+      return !recentArtistCooldownSet.has(aKey);
+    });
+    // Tier 2: fresh track, relaxing artist cooldown
+    if (candidates.length === 0) {
+      candidates = activePool.filter((e) => !fullExcludeSet.has(e.dto.cacheKey));
+    }
+    // Tier 3: graceful deck reset once the whole pool has been played — keep only the most
+    // recent half (capped at 30) excluded so the oldest played songs rotate back smoothly.
+    if (candidates.length === 0) {
+      const keepRecentCount = Math.min(Math.max(1, Math.floor(activePool.length / 2)), 30);
+      const shortExcludeSet = new Set(orderedExcludeKeys.slice(0, keepRecentCount));
+      candidates = activePool.filter((e) => !shortExcludeSet.has(e.dto.cacheKey));
+    }
+    if (candidates.length === 0) {
+      candidates = excludeKey
+        ? activePool.filter((e) => e.dto.cacheKey !== excludeKey)
+        : activePool;
+    }
+    if (candidates.length === 0) candidates = activePool;
+
+    // Group surviving candidates by primary artist and sample artist-first with sublinear
+    // sqrt weight (capped at 3.5) so mega-artists never dominate the quiz deck.
+    const byArtist = new Map<string, EnrichedLibraryEntry[]>();
+    for (const e of candidates) {
+      const aKey = (e.dto.artists[0] || '').trim().toLowerCase() || e.dto.cacheKey;
+      const list = byArtist.get(aKey) ?? [];
+      list.push(e);
+      byArtist.set(aKey, list);
+    }
+    const artistBuckets = [...byArtist.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    const artistWeights = artistBuckets.map(([, list]) => {
+      const prof = artistProfiles.get(list[0] ? (list[0].dto.artists[0] || '').trim().toLowerCase() : '');
+      const baseWeight = Math.min(3.5, Math.sqrt(list.length));
+      return prof?.generic ? baseWeight * 0.35 : baseWeight;
+    });
+    const totalArtistWeight = artistWeights.reduce((sum, w) => sum + w, 0);
+    let r = rand() * totalArtistWeight;
+    let chosenBucket = artistBuckets[0]![1];
+    for (let idx = 0; idx < artistBuckets.length; idx += 1) {
+      r -= artistWeights[idx]!;
+      if (r <= 0) {
+        chosenBucket = artistBuckets[idx]![1];
+        break;
+      }
+    }
+
+    // Within the chosen artist, sample across ALL their eligible tracks (no top-N truncation)
+    // with only a gentle metadata quality nudge so every deep cut gets a real turn.
+    const trackWeights = chosenBucket.map(
+      (e) => 1 + (e.dto.previewUrl ? 0.35 : 0) + (e.dto.coverUrl ? 0.25 : 0) + (e.dto.isrc ? 0.15 : 0),
+    );
+    const totalTrackWeight = trackWeights.reduce((sum, w) => sum + w, 0);
+    let tr = rand() * totalTrackWeight;
+    for (let idx = 0; idx < chosenBucket.length; idx += 1) {
+      tr -= trackWeights[idx]!;
+      if (tr <= 0) return chosenBucket[idx];
+    }
+    return chosenBucket[chosenBucket.length - 1];
+  };
+
   // --- MODE A: GUESS ARTIST (4 distinct high-confusion peer artists with matching vocal timbre) ---
   if (questionType === 'guess_artist') {
     const scoreVocalMatch = (answerVocal: ArtistVocalGender, peerVocal: ArtistVocalGender): number => {
@@ -429,49 +552,52 @@ export function buildIntroQuiz(
         if (peerVocal === 'unknown') return 10;
         return -20;
       }
+      // For artists outside the hardcoded gender table (e.g. indie/J-pop/Western),
+      // prefer peer artists of similar unknown-gender status so pools stay broad and fair.
+      if (peerVocal === 'unknown') return 22;
       return 0;
     };
 
     const countSameVocalPeers = (e: EnrichedLibraryEntry): number => {
       const aKey = (e.dto.artists[0] || '').trim().toLowerCase();
       const vocal = classifyArtistVocalGender(e.dto.artists);
-      if (vocal !== 'female' && vocal !== 'male') return 0;
       const script = classifyQuizScript(e.dto.title, e.dto.artists);
       let count = 0;
       for (const p of artistProfiles.values()) {
         if (p.key === aKey || p.generic) continue;
-        if (p.vocalGender === vocal && p.dominantScript === script) {
-          count += 1;
+        if (vocal === 'female' || vocal === 'male') {
+          if (p.vocalGender === vocal && p.dominantScript === script) {
+            count += 1;
+          }
+        } else if (vocal === 'unknown') {
+          if (p.dominantScript === script) {
+            count += 1;
+          }
         }
       }
       return count;
     };
 
     const baseArtistCandidates = [...usable].filter((e) => {
-      if (excludeKey && e.dto.cacheKey === excludeKey) return false;
       const aKey = (e.dto.artists[0] || '').trim().toLowerCase();
       const prof = artistProfiles.get(aKey);
       return cleanArtistCount >= 4 ? !prof?.generic : true;
     });
 
-    // Prefer solo/single-artist tracks that have >= 3 same-gender peer artists in the library
-    // so we never serve an obvious 3-male + 1-female giveaway or a confusing male+female duet.
+    // Prefer solo/single-artist tracks that have >= 3 well-matched peers in the library
+    // (strict same-gender peers for known male/female artists, same-script peers for others)
+    // without slicing to a tiny top-160 subset!
     const wellMatchedCandidates = baseArtistCandidates.filter((e) => {
       const vocal = classifyArtistVocalGender(e.dto.artists);
-      if (e.dto.artists.length > 1 && vocal === 'mixed') return false;
+      if (e.dto.artists.length > 1) return false;
+      if (vocal === 'mixed') return false;
       return countSameVocalPeers(e) >= 3;
     });
 
-    const artistAnswerCandidates = (
-      wellMatchedCandidates.length >= 4 ? wellMatchedCandidates : baseArtistCandidates
-    ).sort((a, b) => {
-      const soloDiff = (a.dto.artists.length === 1 ? 0 : 1) - (b.dto.artists.length === 1 ? 0 : 1);
-      if (soloDiff !== 0) return soloDiff;
-      return rankQuality(b) - rankQuality(a);
-    });
-
-    const slice = artistAnswerCandidates.slice(0, Math.min(160, artistAnswerCandidates.length));
-    const answerEntry = slice[Math.floor(rand() * slice.length)] ?? slice[0];
+    const answerEntry = pickArtistBalancedAnswer(
+      wellMatchedCandidates.length >= 4 ? wellMatchedCandidates : baseArtistCandidates,
+      baseArtistCandidates,
+    );
     if (!answerEntry) return null;
 
     const answerArtistSet = new Set(
@@ -547,18 +673,14 @@ export function buildIntroQuiz(
   const prolificArtists = [...artistProfiles.values()].filter(
     (p) => p.distinctTitles >= 4 && !p.generic,
   );
-  const wantSameArtistChallenge = prolificArtists.length > 0 && rand() < 0.55;
+  const wantSameArtistChallenge = prolificArtists.length > 0 && rand() < 0.38;
 
   let answerEntry: EnrichedLibraryEntry | undefined;
   let sameArtistChallenge = false;
 
   if (wantSameArtistChallenge) {
-    const eligibleTracks = prolificArtists
-      .flatMap((p) => p.tracks)
-      .filter((e) => !excludeKey || e.dto.cacheKey !== excludeKey)
-      .sort((a, b) => rankQuality(b) - rankQuality(a));
-    const slice = eligibleTracks.slice(0, Math.min(140, eligibleTracks.length));
-    answerEntry = slice[Math.floor(rand() * slice.length)] ?? slice[0];
+    const eligibleTracks = prolificArtists.flatMap((p) => p.tracks);
+    answerEntry = pickArtistBalancedAnswer(eligibleTracks);
     if (answerEntry) {
       const aKey = (answerEntry.dto.artists[0] || '').trim().toLowerCase();
       const prof = artistProfiles.get(aKey);
@@ -569,11 +691,14 @@ export function buildIntroQuiz(
   }
 
   if (!answerEntry) {
-    const rankedAnswers = [...usable]
-      .filter((e) => !excludeKey || e.dto.cacheKey !== excludeKey)
-      .sort((a, b) => rankQuality(b) - rankQuality(a));
-    const slice = rankedAnswers.slice(0, Math.min(160, rankedAnswers.length));
-    answerEntry = slice[Math.floor(rand() * slice.length)] ?? slice[0];
+    const cleanUsable = usable.filter((e) => {
+      const aKey = (e.dto.artists[0] || '').trim().toLowerCase();
+      return !artistProfiles.get(aKey)?.generic;
+    });
+    answerEntry = pickArtistBalancedAnswer(
+      cleanUsable.length >= 4 ? cleanUsable : usable,
+      usable,
+    );
   }
   if (!answerEntry) return null;
 

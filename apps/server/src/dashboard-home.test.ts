@@ -462,4 +462,89 @@ describe('Music Home (Dashboard Redesign)', () => {
     });
     expect(badProxy.statusCode).toBe(400);
   });
+
+  it('draws from the full library with artist-balanced sampling and zero repeats across 60 rounds', () => {
+    const now = Date.now();
+    const makeEntry = (id: string, title: string, artist: string, hasPreview: boolean) => ({
+      dto: {
+        cacheKey: `netease:${id}`,
+        platform: 'netease' as const,
+        trackId: id,
+        title,
+        artists: [artist],
+        album: `${artist} Album`,
+        releaseDate: '2018-06-01',
+        coverUrl: `https://example.com/${id}.jpg`,
+        ...(hasPreview ? { previewUrl: `https://example.com/${id}.mp3` } : {}),
+        versionType: 'STUDIO' as const,
+        classifierSource: 'RULE' as const,
+        versionConfidence: 0.95,
+        updatedAt: now,
+        isDead: false,
+        rules: [],
+        mappedPlatforms: ['netease' as const],
+        mappings: [],
+        otherVersions: [],
+        tags: [],
+        starred: false,
+        archived: false,
+        language: 'zh' as const,
+        decade: '2010s' as const,
+      },
+      memberKeys: new Set([`netease:${id}`]),
+      ruleIds: new Set<string>(),
+      accountIds: new Set<string>(),
+      platforms: new Set(['netease' as const]),
+      versionTypes: new Set(['STUDIO' as const]),
+      searchHaystack: `${title} ${artist}`,
+      normalizedArtists: new Set([artist.toLowerCase()]),
+      normalizedAlbum: `${artist} Album`,
+    });
+
+    // 1 mega-artist with 120 tracks (all having previewUrl) + 29 diverse artists with 6 tracks each (no previewUrl)
+    // Previously the top-140 rankQuality slice trapped 90% of quizzes inside the mega-artist!
+    const largeLib = [];
+    for (let i = 0; i < 120; i += 1) {
+      largeLib.push(makeEntry(`mega-${i}`, `热门曲目 ${i}`, '周杰伦', true));
+    }
+    for (let a = 1; a <= 29; a += 1) {
+      for (let t = 0; t < 6; t += 1) {
+        largeLib.push(makeEntry(`a${a}-t${t}`, `独立单曲 ${a}-${t}`, `独立音乐人${a}`, false));
+      }
+    }
+
+    const recentKeys: string[] = [];
+    const recentArtists: string[] = [];
+    const seenKeys = new Set<string>();
+    const seenArtists = new Set<string>();
+    let backToBackSameArtist = 0;
+    let prevArtist = '';
+
+    for (let r = 0; r < 60; r += 1) {
+      const quiz = buildIntroQuiz(
+        'u1',
+        largeLib,
+        '2026-12-24',
+        r,
+        recentKeys[0],
+        'mixed',
+        { excludeKeys: recentKeys, recentArtists },
+      );
+      expect(quiz).not.toBeNull();
+      seenKeys.add(quiz!.answerKey);
+      const primaryArtist = (quiz!.answer.artists[0] || '').trim().toLowerCase();
+      seenArtists.add(primaryArtist);
+      if (prevArtist && primaryArtist === prevArtist) {
+        backToBackSameArtist += 1;
+      }
+      prevArtist = primaryArtist;
+      recentKeys.unshift(quiz!.answerKey);
+      recentArtists.unshift(primaryArtist);
+    }
+
+    // All 60 rounds must be 100% distinct songs (0 repeats), broad artist spread, and zero back-to-back repeats
+    expect(seenKeys.size).toBe(60);
+    expect(seenArtists.size).toBeGreaterThanOrEqual(20);
+    expect(backToBackSameArtist).toBe(0);
+  });
 });

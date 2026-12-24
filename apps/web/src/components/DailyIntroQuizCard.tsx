@@ -41,6 +41,31 @@ interface PersistedQuizState {
 
 const STREAK_KEY_PREFIX = 'tunesync:intro-quiz-streak:';
 const STATE_KEY_PREFIX = 'tunesync:intro-quiz-state:';
+const SEEN_KEYS_PREFIX = 'tunesync:intro-quiz-seen:';
+
+function readSeenQuizKeys(userId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${SEEN_KEYS_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 80)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordSeenQuizKey(userId: string, answerKey: string): string[] {
+  const prev = readSeenQuizKeys(userId);
+  const next = [answerKey, ...prev.filter((k) => k !== answerKey)].slice(0, 80);
+  try {
+    localStorage.setItem(`${SEEN_KEYS_PREFIX}${userId}`, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
 const OPTION_INDICES = ['01', '02', '03', '04'] as const;
 const LAUNCH_ORDER: Platform[] = [
   'spotify',
@@ -364,12 +389,17 @@ export function DailyIntroQuizCard({
     setLoadingNext(true);
     setNoPreview(false);
     try {
+      const seenKeys = quiz?.answerKey
+        ? recordSeenQuizKey(currentUserId, quiz.answerKey)
+        : readSeenQuizKeys(currentUserId);
       const res = await api.getDashboardIntroQuiz({
         round: nextRound,
         excludeKey: quiz?.answerKey,
+        excludeKeys: seenKeys.slice(0, 50),
         mode: nextMode,
       });
       if (res.quiz) {
+        recordSeenQuizKey(currentUserId, res.quiz.answerKey);
         const saved = readPersistedQuizState(currentUserId, res.quiz.dateKey);
         const existingAns = saved?.answers[res.quiz.quizId];
         setQuiz(res.quiz);
