@@ -3495,4 +3495,233 @@ describe('End-to-End Fastify Server & APPEND_ONLY Sync Engine', () => {
       await app.close();
     }
   });
+
+  it('skips only the copyright-unavailable track instead of aborting the entire sync round (single-track & multi-track batches)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tunesync-copyright-skip-'));
+    const addedSingleMode: string[] = [];
+    const addedBatchMode: string[] = [];
+
+    const sourceTracks: CanonicalTrack[] = [
+      {
+        platform: 'qqmusic',
+        trackId: 'qq-1',
+        title: '晴天',
+        artists: ['周杰伦'],
+        album: '叶惠美',
+        durationMs: 269000,
+      },
+      {
+        platform: 'qqmusic',
+        trackId: 'qq-2',
+        title: '区域无版权曲目',
+        artists: ['测试歌手'],
+        album: '限定专',
+        durationMs: 220000,
+      },
+      {
+        platform: 'qqmusic',
+        trackId: 'qq-3',
+        title: '七里香',
+        artists: ['周杰伦'],
+        album: '七里香',
+        durationMs: 299000,
+      },
+    ];
+
+    const targetCatalog: Record<string, CanonicalTrack> = {
+      晴天: {
+        platform: 'apple_music',
+        trackId: 'am-1',
+        title: '晴天',
+        artists: ['周杰伦'],
+        album: '叶惠美',
+        durationMs: 269000,
+      },
+      区域无版权曲目: {
+        platform: 'apple_music',
+        trackId: 'am-blocked',
+        title: '区域无版权曲目',
+        artists: ['测试歌手'],
+        album: '限定专',
+        durationMs: 220000,
+      },
+      七里香: {
+        platform: 'apple_music',
+        trackId: 'am-3',
+        title: '七里香',
+        artists: ['周杰伦'],
+        album: '七里香',
+        durationMs: 299000,
+      },
+    };
+
+    const mockQqAdapter: MusicPlatformAdapter<PlatformCredentials> = {
+      platform: 'qqmusic',
+      async checkAuthHealth() {
+        return { status: 'ACTIVE', message: 'ok' };
+      },
+      async listUserPlaylists() {
+        return [{ id: 'pl-src', name: 'Source', trackCount: 3 }];
+      },
+      async getPlaylistFingerprint() {
+        return 'fp-src-3';
+      },
+      async getPlaylistTracks() {
+        return sourceTracks;
+      },
+      async searchByIsrc() {
+        return new Map();
+      },
+      async searchTracks() {
+        return [];
+      },
+      async addTracks() {},
+    };
+
+    const mockAppleAdapter: MusicPlatformAdapter<PlatformCredentials> = {
+      platform: 'apple_music',
+      async checkAuthHealth() {
+        return { status: 'ACTIVE', message: 'ok', storefront: 'cn' };
+      },
+      async listUserPlaylists() {
+        return [
+          { id: 'apple_music:favorite_songs', name: '收藏歌曲', trackCount: 0 },
+          { id: 'p.normal', name: '普通歌单', trackCount: 0 },
+        ];
+      },
+      async getPlaylistFingerprint() {
+        return 'fp-empty';
+      },
+      async getPlaylistTracks() {
+        return [];
+      },
+      async searchByIsrc() {
+        return new Map();
+      },
+      async searchTracks(_acc, query) {
+        const hit = targetCatalog[query.title];
+        return hit ? [hit] : [];
+      },
+      async addTracks(_acc, playlistId, trackIds) {
+        if (trackIds.includes('am-blocked')) {
+          throw new Error(
+            trackIds.length === 1
+              ? '该曲目在当前 Apple Music 账号区域（cn）无版权或已下架，无法添加到收藏歌曲'
+              : `待写入的 ${trackIds.length} 首曲目在当前 Apple Music 账号区域（cn）均无版权或已下架，无法写入歌单`,
+          );
+        }
+        if (playlistId === 'apple_music:favorite_songs') {
+          addedSingleMode.push(...trackIds);
+        } else {
+          addedBatchMode.push(...trackIds);
+        }
+      },
+    };
+
+    const registry = new AdapterRegistry({
+      qqmusic: mockQqAdapter,
+      apple_music: mockAppleAdapter,
+    });
+
+    const { app } = await buildServer({
+      dataDir: dir,
+      adapters: registry,
+      enableScheduler: false,
+    });
+
+    try {
+      const qqRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/qqmusic',
+        payload: { displayName: 'QQ', mode: 'public_only' },
+      });
+      expect(qqRes.statusCode).toBe(201);
+      const qqAcc = qqRes.json() as { id: string };
+
+      const amRes = await app.inject({
+        method: 'POST',
+        url: '/api/accounts/applemusic',
+        payload: {
+          displayName: 'Apple CN',
+          authMode: 'web_token',
+          developerToken: 'dev-token-123456',
+          mediaUserToken: 'user-token-123456',
+          storefront: 'cn',
+        },
+      });
+      expect(amRes.statusCode).toBe(201);
+      const amAcc = amRes.json() as { id: string };
+
+      // 1. Single-track flush target (Apple Music Favorites: flushBatchSize = 1)
+      const favRule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ -> AM Favorites',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'pl-src',
+            targetAccountId: amAcc.id,
+            targetPlaylistId: 'apple_music:favorite_songs',
+            syncMode: 'APPEND_ONLY',
+          },
+        })
+      ).json() as { id: string };
+
+      const favSyncRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${favRule.id}/sync`,
+        payload: { force: true },
+      });
+      expect(favSyncRes.statusCode).toBe(200);
+      const favRun = favSyncRes.json() as {
+        status: string;
+        addedCount: number;
+        notFoundCount: number;
+        errorSummary: string | null;
+      };
+      expect(favRun.status).toBe('PARTIAL');
+      expect(favRun.errorSummary).toBeFalsy();
+      expect(favRun.addedCount).toBe(2);
+      expect(favRun.notFoundCount).toBe(1);
+      expect(addedSingleMode).toEqual(['am-1', 'am-3']);
+
+      // 2. Multi-track batch flush target (normal playlist)
+      const batchRule = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/rules',
+          payload: {
+            name: 'QQ -> AM Playlist',
+            sourceAccountId: qqAcc.id,
+            sourcePlaylistId: 'pl-src',
+            targetAccountId: amAcc.id,
+            targetPlaylistId: 'p.normal',
+            syncMode: 'APPEND_ONLY',
+          },
+        })
+      ).json() as { id: string };
+
+      const batchSyncRes = await app.inject({
+        method: 'POST',
+        url: `/api/rules/${batchRule.id}/sync`,
+        payload: { force: true },
+      });
+      expect(batchSyncRes.statusCode).toBe(200);
+      const batchRun = batchSyncRes.json() as {
+        status: string;
+        addedCount: number;
+        notFoundCount: number;
+        errorSummary: string | null;
+      };
+      expect(batchRun.status).toBe('PARTIAL');
+      expect(batchRun.errorSummary).toBeFalsy();
+      expect(batchRun.addedCount).toBe(2);
+      expect(batchRun.notFoundCount).toBe(1);
+      expect(addedBatchMode).toEqual(['am-1', 'am-3']);
+    } finally {
+      await app.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

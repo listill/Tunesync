@@ -498,6 +498,14 @@ export function localizeRunError(
       'Wrote $1 track(s); target playlist write failed ($2); aborted run to prevent empty loop',
     )
     .replace(
+      /已跳过无版权\/下架曲目「([^」]+)」[：:]\s*/g,
+      'Skipped unavailable/no-copyright track "$1": ',
+    )
+    .replace(
+      /目标平台当前区域无版权或已下架，已跳过写入[（(](.+?)[）)]/g,
+      'Unavailable or no copyright in target region; skipped write ($1)',
+    )
+    .replace(
       /已先写入\s*(\d+)\s*首[；;]\s*反向同步触发限流[（(](.+?)[）)][，,]\s*剩余曲目将在下次同步自动续传/g,
       'Wrote $1 track(s); reverse sync rate limited ($2); remaining tracks will resume next sync',
     )

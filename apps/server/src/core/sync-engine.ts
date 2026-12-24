@@ -167,6 +167,18 @@ async function prefetchBatchIsrcsSafe(params: {
   }
 }
 
+function isTrackCopyrightWriteError(errMsg: string): boolean {
+  // Never misclassify auth/cookie expiration, rate-limit, or WAF blocks as per-track copyright skips
+  if (
+    /code=(524|80105|1000|301|401|403)|HTTP (401|403|429)|Cookie|登录态|过期|风控/i.test(errMsg)
+  ) {
+    return false;
+  }
+  return /无版权|已下架|copyright|no copyright|not available in.*region|unavailable in.*storefront/i.test(
+    errMsg,
+  );
+}
+
 function isPublicOnlyReadOnlyAccount(account: { platform: Platform; authMode: string }): boolean {
   return (
     (account.platform === 'qqmusic' ||
@@ -2727,8 +2739,13 @@ export class SyncService {
       const isVideoTarget = isVideoPlatform(targetAccount.platform);
       const maxAutoRateLimitWaits = isVideoTarget ? 3 : 0;
       const targetPlatformLabel = formatPlatformDisplayName(targetAccount.platform);
-      const toWriteTargetIds: string[] = [];
-      const pendingWriteCommits: Array<() => void> = [];
+      type PendingWriteEntry = {
+        targetId: string;
+        trackTitle: string;
+        commitSuccess: () => void;
+        commitCopyrightSkip: (reason: string) => void;
+      };
+      const pendingWrites: PendingWriteEntry[] = [];
       const resolveArtistAliases = this.makeArtistAliasResolver(aiSettings);
       const useFreePrematch = this.shouldUseFreePrematch(targetAccount);
       const prematchEnricher = useFreePrematch ? prematchFreeMetadata : undefined;
@@ -2768,19 +2785,76 @@ export class SyncService {
       });
 
       flushPendingWrites = async () => {
-        if (toWriteTargetIds.length === 0) return;
-        const batch = toWriteTargetIds.splice(0, toWriteTargetIds.length);
-        const commits = pendingWriteCommits.splice(0, pendingWriteCommits.length);
+        if (pendingWrites.length === 0) return;
+        const batch = pendingWrites.splice(0, pendingWrites.length);
+        const batchIds = batch.map((item) => item.targetId);
         try {
-          await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, batch);
+          await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, batchIds);
           flushedWriteCount += batch.length;
           consecutiveFlushErrors = 0;
           consecutiveRateLimitWaits = 0;
-          commitPendingBatch(commits);
+          commitPendingBatch(batch.map((item) => item.commitSuccess));
         } catch (err) {
+          if (err instanceof RateLimitError) {
+            pendingWrites.unshift(...batch);
+            throw err;
+          }
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (isTrackCopyrightWriteError(errMsg)) {
+            if (batch.length === 1) {
+              const single = batch[0]!;
+              commitPendingBatch([() => single.commitCopyrightSkip(errMsg)]);
+              consecutiveFlushErrors = 0;
+              syncEventBus.emit({
+                type: 'track_processed',
+                ruleId: rule.id,
+                runId,
+                trackTitle: single.trackTitle,
+                status: 'NOT_FOUND',
+                message: `已跳过无版权/下架曲目「${single.trackTitle}」：${errMsg}`,
+                timestamp: Date.now(),
+              });
+              return;
+            }
+            // Isolate copyright-unavailable tracks in a multi-track batch so valid tracks still write
+            for (let idx = 0; idx < batch.length; idx++) {
+              const item = batch[idx]!;
+              try {
+                await targetAdapter.addTracks(targetAccount, rule.targetPlaylistId, [
+                  item.targetId,
+                ]);
+                flushedWriteCount += 1;
+                consecutiveRateLimitWaits = 0;
+                commitPendingBatch([item.commitSuccess]);
+              } catch (singleErr) {
+                if (singleErr instanceof RateLimitError) {
+                  pendingWrites.unshift(...batch.slice(idx));
+                  throw singleErr;
+                }
+                const singleMsg =
+                  singleErr instanceof Error ? singleErr.message : String(singleErr);
+                if (isTrackCopyrightWriteError(singleMsg)) {
+                  commitPendingBatch([() => item.commitCopyrightSkip(singleMsg)]);
+                  syncEventBus.emit({
+                    type: 'track_processed',
+                    ruleId: rule.id,
+                    runId,
+                    trackTitle: item.trackTitle,
+                    status: 'NOT_FOUND',
+                    message: `已跳过无版权/下架曲目「${item.trackTitle}」：${singleMsg}`,
+                    timestamp: Date.now(),
+                  });
+                  continue;
+                }
+                pendingWrites.unshift(...batch.slice(idx));
+                throw singleErr;
+              }
+            }
+            consecutiveFlushErrors = 0;
+            return;
+          }
           // Put unwritten tracks & DB commits back so failed writes are NEVER falsely marked SYNCED!
-          toWriteTargetIds.unshift(...batch);
-          pendingWriteCommits.unshift(...commits);
+          pendingWrites.unshift(...batch);
           throw err;
         }
       };
@@ -2958,7 +3032,7 @@ export class SyncService {
         const needsTargetWrite = Boolean(
           targetIdToAppend &&
             !existingTargetIds.has(targetIdToAppend) &&
-            !toWriteTargetIds.includes(targetIdToAppend),
+            !pendingWrites.some((item) => item.targetId === targetIdToAppend),
         );
 
         const prevMapping = mappingBySource.get(sourceKey);
@@ -3054,10 +3128,61 @@ export class SyncService {
           }
         };
 
+        const commitCopyrightSkip = (skipErrMsg: string) => {
+          const skipReason = `目标平台当前区域无版权或已下架，已跳过写入（${skipErrMsg}）`;
+          this.ctx.db
+            .insert(syncTrackMappings)
+            .values({
+              id: mappingId,
+              ruleId: rule.id,
+              sourceTrackKey: sourceKey,
+              targetTrackKey: null,
+              status: 'NOT_FOUND',
+              matchScore: 0,
+              matchReason: skipReason,
+              retryCount: (prevMapping?.retryCount ?? 0) + 1,
+              nextRetryAt: ts + notFoundRetryMs,
+              lastSyncedAt: ts,
+            })
+            .onConflictDoUpdate({
+              target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+              set: {
+                targetTrackKey: null,
+                status: 'NOT_FOUND',
+                matchScore: 0,
+                matchReason: skipReason,
+                retryCount: (prevMapping?.retryCount ?? 0) + 1,
+                nextRetryAt: ts + notFoundRetryMs,
+                lastSyncedAt: ts,
+              },
+            })
+            .run();
+
+          this.upsertUnresolvedReviewRow(
+            mappingId,
+            JSON.stringify(outcome.candidates),
+            'NOT_FOUND',
+            ts,
+          );
+
+          notFoundCount++;
+          if (
+            (!prevMapping || prevMapping.status !== 'NOT_FOUND') &&
+            !seenNewlyNotFoundKeys.has(sourceKey)
+          ) {
+            seenNewlyNotFoundKeys.add(sourceKey);
+            newlyNotFoundTracks.push(track);
+          }
+        };
+
         if (needsTargetWrite && targetIdToAppend) {
           // Defer SQLite SYNCED/DEGRADED commit until targetAdapter.addTracks() actually succeeds!
-          toWriteTargetIds.push(targetIdToAppend);
-          pendingWriteCommits.push(commitMappingAndStats);
+          pendingWrites.push({
+            targetId: targetIdToAppend,
+            trackTitle: track.title,
+            commitSuccess: commitMappingAndStats,
+            commitCopyrightSkip,
+          });
         } else {
           commitMappingAndStats();
 
@@ -3119,7 +3244,7 @@ export class SyncService {
           : isVideoTarget
             ? 3
             : WRITE_FLUSH_BATCH_SIZE;
-        if (toWriteTargetIds.length >= flushBatchSize) {
+        if (pendingWrites.length >= flushBatchSize) {
           let flushDone = false;
           while (!flushDone) {
             try {
@@ -3142,7 +3267,7 @@ export class SyncService {
               consecutiveFlushErrors++;
               const errMsg = err instanceof Error ? err.message : String(err);
               const isHardWriteFailure =
-                /code=(524|80105|301|401|403)|HTTP (401|403)|Cookie|风控|无版权/i.test(errMsg) ||
+                /code=(524|80105|301|401|403)|HTTP (401|403)|Cookie|风控/i.test(errMsg) ||
                 consecutiveFlushErrors >= 2;
               if (isHardWriteFailure) {
                 stopNotice = `已实际写入 ${flushedWriteCount} 首；写入目标歌单失败（${errMsg}），已中止本轮同步以防继续空跑`;
@@ -3403,20 +3528,82 @@ export class SyncService {
               signal: abortController.signal,
             });
 
-            const toWriteSourceIds: string[] = [];
+            type PendingReverseWriteEntry = {
+              sourceId: string;
+              trackTitle: string;
+              commitSuccess: () => void;
+              commitCopyrightSkip: (reason: string) => void;
+            };
+            const pendingReverseWrites: PendingReverseWriteEntry[] = [];
             const reversePrematchEnricher = this.shouldUseFreePrematch(sourceAccount)
               ? prematchFreeMetadata
               : undefined;
             const reverseIsrcLookup = this.makeCachedIsrcLookup(sourceAccount.platform);
 
             const flushReverseWrites = async () => {
-              if (toWriteSourceIds.length === 0) return;
-              const batch = toWriteSourceIds.splice(0, toWriteSourceIds.length);
+              if (pendingReverseWrites.length === 0) return;
+              const batch = pendingReverseWrites.splice(0, pendingReverseWrites.length);
+              const batchIds = batch.map((item) => item.sourceId);
               try {
-                await sourceAdapter.addTracks(sourceAccount, rule.sourcePlaylistId, batch);
+                await sourceAdapter.addTracks(sourceAccount, rule.sourcePlaylistId, batchIds);
                 flushedWriteCount += batch.length;
+                commitPendingBatch(batch.map((item) => item.commitSuccess));
               } catch (err) {
-                toWriteSourceIds.unshift(...batch);
+                if (err instanceof RateLimitError) {
+                  pendingReverseWrites.unshift(...batch);
+                  throw err;
+                }
+                const errMsg = err instanceof Error ? err.message : String(err);
+                if (isTrackCopyrightWriteError(errMsg)) {
+                  if (batch.length === 1) {
+                    const single = batch[0]!;
+                    commitPendingBatch([() => single.commitCopyrightSkip(errMsg)]);
+                    syncEventBus.emit({
+                      type: 'track_processed',
+                      ruleId: rule.id,
+                      runId,
+                      trackTitle: single.trackTitle,
+                      status: 'NOT_FOUND',
+                      message: `[B→A] 已跳过无版权/下架曲目「${single.trackTitle}」：${errMsg}`,
+                      timestamp: Date.now(),
+                    });
+                    return;
+                  }
+                  for (let idx = 0; idx < batch.length; idx++) {
+                    const item = batch[idx]!;
+                    try {
+                      await sourceAdapter.addTracks(sourceAccount, rule.sourcePlaylistId, [
+                        item.sourceId,
+                      ]);
+                      flushedWriteCount += 1;
+                      commitPendingBatch([item.commitSuccess]);
+                    } catch (singleErr) {
+                      if (singleErr instanceof RateLimitError) {
+                        pendingReverseWrites.unshift(...batch.slice(idx));
+                        throw singleErr;
+                      }
+                      const singleMsg =
+                        singleErr instanceof Error ? singleErr.message : String(singleErr);
+                      if (isTrackCopyrightWriteError(singleMsg)) {
+                        commitPendingBatch([() => item.commitCopyrightSkip(singleMsg)]);
+                        syncEventBus.emit({
+                          type: 'track_processed',
+                          ruleId: rule.id,
+                          runId,
+                          trackTitle: item.trackTitle,
+                          status: 'NOT_FOUND',
+                          message: `[B→A] 已跳过无版权/下架曲目「${item.trackTitle}」：${singleMsg}`,
+                          timestamp: Date.now(),
+                        });
+                        continue;
+                      }
+                      pendingReverseWrites.unshift(...batch.slice(idx));
+                      throw singleErr;
+                    }
+                  }
+                  return;
+                }
+                pendingReverseWrites.unshift(...batch);
                 throw err;
               }
             };
@@ -3511,77 +3698,133 @@ export class SyncService {
               ) {
                 const aTrack = outcome.selectedCandidate.track;
                 const aKey = this.upsertTrackCache(aTrack);
+                const needsReverseWrite =
+                  !existingSourceIds.has(aTrack.trackId) &&
+                  !pendingReverseWrites.some((item) => item.sourceId === aTrack.trackId);
 
-                if (!existingSourceIds.has(aTrack.trackId)) {
-                  toWriteSourceIds.push(aTrack.trackId);
-                  addedToSourceIds.push(aTrack.trackId);
-                  existingSourceIds.add(aTrack.trackId);
-                }
+                const commitReverseSuccess = () => {
+                  if (!existingSourceIds.has(aTrack.trackId)) {
+                    addedToSourceIds.push(aTrack.trackId);
+                    existingSourceIds.add(aTrack.trackId);
+                  }
 
-                // Clear any previous unmatched REVERSE row for bKey before saving canonical FORWARD pair (A, B)
-                if (prevRev) {
+                  // Clear any previous unmatched REVERSE row for bKey before saving canonical FORWARD pair (A, B)
+                  if (prevRev) {
+                    this.ctx.db
+                      .delete(syncTrackMappings)
+                      .where(eq(syncTrackMappings.id, prevRev.id))
+                      .run();
+                  }
+
+                  const mappingId = crypto.randomUUID();
                   this.ctx.db
-                    .delete(syncTrackMappings)
-                    .where(eq(syncTrackMappings.id, prevRev.id))
-                    .run();
-                }
-
-                const mappingId = crypto.randomUUID();
-                this.ctx.db
-                  .insert(syncTrackMappings)
-                  .values({
-                    id: mappingId,
-                    ruleId: rule.id,
-                    sourceTrackKey: aKey,
-                    targetTrackKey: bKey,
-                    direction: 'FORWARD',
-                    status: outcome.status,
-                    matchScore: outcome.selectedCandidate.score,
-                    matchReason: `[B→A] ${outcome.reason}`,
-                    retryCount: 0,
-                    nextRetryAt: null,
-                    lastSyncedAt: ts,
-                  })
-                  .onConflictDoUpdate({
-                    target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
-                    set: {
+                    .insert(syncTrackMappings)
+                    .values({
+                      id: mappingId,
+                      ruleId: rule.id,
+                      sourceTrackKey: aKey,
                       targetTrackKey: bKey,
                       direction: 'FORWARD',
                       status: outcome.status,
-                      matchScore: outcome.selectedCandidate.score,
+                      matchScore: outcome.selectedCandidate!.score,
                       matchReason: `[B→A] ${outcome.reason}`,
                       retryCount: 0,
                       nextRetryAt: null,
                       lastSyncedAt: ts,
-                    },
-                  })
-                  .run();
+                    })
+                    .onConflictDoUpdate({
+                      target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+                      set: {
+                        targetTrackKey: bKey,
+                        direction: 'FORWARD',
+                        status: outcome.status,
+                        matchScore: outcome.selectedCandidate!.score,
+                        matchReason: `[B→A] ${outcome.reason}`,
+                        retryCount: 0,
+                        nextRetryAt: null,
+                        lastSyncedAt: ts,
+                      },
+                    })
+                    .run();
 
-                if (outcome.status === 'DEGRADED') {
-                  addedCount++;
-                  degradedCount++;
-                  if (rule.reviewOnVersionFallback) {
-                    const savedRow = this.ctx.db
-                      .select()
-                      .from(syncTrackMappings)
-                      .where(
-                        and(
-                          eq(syncTrackMappings.ruleId, rule.id),
-                          eq(syncTrackMappings.sourceTrackKey, aKey),
-                        ),
-                      )
-                      .get();
-                    if (savedRow) {
-                      this.upsertUnresolvedReviewRow(
-                        savedRow.id,
-                        JSON.stringify(outcome.candidates),
-                        'VERSION_DEGRADED',
-                        ts,
-                      );
+                  if (outcome.status === 'DEGRADED') {
+                    addedCount++;
+                    degradedCount++;
+                    if (rule.reviewOnVersionFallback) {
+                      const savedRow = this.ctx.db
+                        .select()
+                        .from(syncTrackMappings)
+                        .where(
+                          and(
+                            eq(syncTrackMappings.ruleId, rule.id),
+                            eq(syncTrackMappings.sourceTrackKey, aKey),
+                          ),
+                        )
+                        .get();
+                      if (savedRow) {
+                        this.upsertUnresolvedReviewRow(
+                          savedRow.id,
+                          JSON.stringify(outcome.candidates),
+                          'VERSION_DEGRADED',
+                          ts,
+                        );
+                      }
                     }
+                  } else {
+                    addedCount++;
                   }
+                };
+
+                const commitReverseCopyrightSkip = (skipErrMsg: string) => {
+                  const mappingId = prevRev?.id ?? crypto.randomUUID();
+                  const skipReason = `[B→A] 目标平台当前区域无版权或已下架，已跳过写入（${skipErrMsg}）`;
+                  this.ctx.db
+                    .insert(syncTrackMappings)
+                    .values({
+                      id: mappingId,
+                      ruleId: rule.id,
+                      sourceTrackKey: bKey,
+                      targetTrackKey: null,
+                      direction: 'REVERSE',
+                      status: 'NOT_FOUND',
+                      matchScore: 0,
+                      matchReason: skipReason,
+                      retryCount: (prevRev?.retryCount ?? 0) + 1,
+                      nextRetryAt: ts + notFoundRetryMs,
+                      lastSyncedAt: ts,
+                    })
+                    .onConflictDoUpdate({
+                      target: [syncTrackMappings.ruleId, syncTrackMappings.sourceTrackKey],
+                      set: {
+                        targetTrackKey: null,
+                        direction: 'REVERSE',
+                        status: 'NOT_FOUND',
+                        matchScore: 0,
+                        matchReason: skipReason,
+                        retryCount: (prevRev?.retryCount ?? 0) + 1,
+                        nextRetryAt: ts + notFoundRetryMs,
+                        lastSyncedAt: ts,
+                      },
+                    })
+                    .run();
+                  this.upsertUnresolvedReviewRow(
+                    mappingId,
+                    JSON.stringify(outcome.candidates),
+                    'NOT_FOUND',
+                    ts,
+                  );
+                  notFoundCount++;
+                };
+
+                if (needsReverseWrite) {
+                  pendingReverseWrites.push({
+                    sourceId: aTrack.trackId,
+                    trackTitle: bTrack.title,
+                    commitSuccess: commitReverseSuccess,
+                    commitCopyrightSkip: commitReverseCopyrightSkip,
+                  });
                 } else {
-                  addedCount++;
+                  commitReverseSuccess();
                 }
               } else {
                 // Unmatched reverse track -> save with direction='REVERSE' so Review Queue knows to write to Side A!
@@ -3643,7 +3886,7 @@ export class SyncService {
                   isAppleMusicFavoriteSongsId(rule.sourcePlaylistId))
                   ? 1
                   : WRITE_FLUSH_BATCH_SIZE;
-              if (toWriteSourceIds.length >= reverseFlushBatchSize) {
+              if (pendingReverseWrites.length >= reverseFlushBatchSize) {
                 try {
                   await flushReverseWrites();
                 } catch (err) {
@@ -3677,7 +3920,15 @@ export class SyncService {
             }
 
             if (!stopNotice) {
-              await flushReverseWrites();
+              try {
+                await flushReverseWrites();
+              } catch (err) {
+                if (err instanceof RateLimitError) {
+                  stopNotice = `已写入 ${flushedWriteCount} 首；反向尾批写入触发限流（${err.message}）`;
+                } else {
+                  throw err;
+                }
+              }
             }
           }
         }
