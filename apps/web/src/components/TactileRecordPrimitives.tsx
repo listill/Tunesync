@@ -374,6 +374,8 @@ export function TurntablePlatter({
     >
       {/* Recessed aluminum platter rim + interactive draggable vinyl disc */}
       <div
+        draggable={false}
+        onDragStart={(e) => e.preventDefault()}
         onPointerDown={handleDiscPointerDown}
         onPointerMove={handleDiscPointerMove}
         onPointerUp={handleDiscPointerUp}
@@ -417,9 +419,10 @@ export function TurntablePlatter({
                 src={coverUrl!}
                 alt=""
                 draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className="absolute inset-0 w-full h-full object-cover pointer-events-none" loading="lazy" decoding="async"
+                className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none [-webkit-user-drag:none]" loading="lazy" decoding="async"
               />
             )}
             <span className="relative z-10 w-[7px] h-[7px] rounded-full bg-gradient-to-br from-stone-100 to-stone-500 shadow-[inset_0_1px_1px_rgba(0,0,0,0.5)] ring-1 ring-black/40" />

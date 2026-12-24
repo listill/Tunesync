@@ -297,8 +297,10 @@ function TurntablePlatter({
       <button
         type="button"
         disabled={!slot}
+        draggable={false}
         onClick={onClickPlatter}
         onPointerDown={onPlatterPointerDown}
+        onDragStart={(e) => e.preventDefault()}
         title={slot ? playTooltip : undefined}
         className={cn(
           'group/platter relative size-[196px] sm:size-[216px] rounded-full p-[9px] transition-all duration-300 ease-out focus:outline-none',
@@ -370,14 +372,16 @@ function TurntablePlatter({
             />
 
             {/* Center Circular Album Label (intact artwork, zero artificial hole) */}
-            <div className="absolute inset-0 m-auto size-[84px] sm:size-[94px] rounded-full overflow-hidden ring-[3px] ring-[#0c0c0e] bg-[#242429] shadow-[0_3px_14px_rgba(0,0,0,0.65)] grid place-items-center">
+            <div className="pointer-events-none select-none absolute inset-0 m-auto size-[84px] sm:size-[94px] rounded-full overflow-hidden ring-[3px] ring-[#0c0c0e] bg-[#242429] shadow-[0_3px_14px_rgba(0,0,0,0.65)] grid place-items-center">
               {slot?.coverUrl && !imgFailed ? (
                 <img
                   src={slot.coverUrl}
                   alt={slot.title}
+                  draggable={false}
+                  onDragStart={(e) => e.preventDefault()}
                   referrerPolicy="no-referrer"
                   onError={() => setImgFailed(true)}
-                  className="size-full object-cover" loading="lazy" decoding="async"
+                  className="pointer-events-none select-none [-webkit-user-drag:none] size-full object-cover" loading="lazy" decoding="async"
                 />
               ) : slot ? (
                 <div className="size-full flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-zinc-100 to-zinc-300 text-zinc-800 px-2">
